@@ -1,0 +1,25 @@
+# OrderFlow Engineering Roadmap
+
+## Phase 1 — Backend Foundation (PR Stages 01–12)
+
+| Stage | Area | Status | Notes |
+| --- | --- | --- | --- |
+| 01 | Monorepo Foundation | Completed | pnpm workspaces, ESM, NestJS 12, TypeScript 6 |
+| 02 | Code Quality & CI | Completed | Oxlint (`--type-aware`), Prettier, Vitest, GitHub Actions |
+| 03 | Configuration Management | Completed | Fail-fast Zod env configs |
+| 04 | HTTP Foundation | Completed | Request ID, Helmet, CORS, CSRF, Zod pipes/serializers, API versioning |
+| 05 | Error Handling & Logging | Completed | RFC 9457 Problem Details, Problem Registry, Pino structured logging |
+| 06 | Database Infrastructure | Completed | PostgreSQL 17, `pg` Pool, Drizzle ORM, migrations, serializable helper |
+| 07 | Redis & Health Checks | Completed | Redis client, global rate limiting, `/api/health/live` & `/api/health/ready` |
+| 08 | Authentication | Completed | Better Auth, `__Host-` cookies, email verification, password reset, mail transport |
+| 09 | Authorization & Multi-tenancy | Completed | `@repo/authz-policy`, Global/Org RBAC, `@Authorize()`, fail-closed guard, P0 org-creation gate |
+| 10 | OpenAPI & API Contracts | Completed | Scalar `/docs`, separated Business/Auth OpenAPI, offline export, drift & `oasdiff` CI |
+| 11 | Architecture Enforcement | Completed | `dependency-cruiser`, architecture tests, ADRs, `AGENTS.md`, `ARCHITECTURE.md` |
+| 12 | Foundation Verification | Next | Local Docker Compose, DB pool/hardening review, full readiness audit |
+
+## Phase 2 — Core Commerce Domain (Post-Foundation)
+
+- **Merchant Onboarding:** Controlled merchant application & admin approval workflow creating approved organizations without opening self-service Better Auth organization creation.
+- **Catalog & Stores:** Multi-store storefront isolation, product catalog, inventory reservations.
+- **Multi-Store Cart & Checkout:** Single checkout splitting sub-orders per store atomically inside serializable/transactional boundaries.
+- **Payments, Fulfillment & Client Apps:** Payment gateway integration, `packages/api-client` (Orval), storefront, merchant dashboard, and admin portal.
