@@ -1,11 +1,22 @@
 import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2';
 import type { ConfigType } from '@nestjs/config';
+import {
+  DEFAULT_GLOBAL_ROLE,
+  DEFAULT_ORG_CREATOR_ROLE,
+  GLOBAL_ADMIN_ROLES,
+} from '@repo/authz-policy';
 import { betterAuth } from 'better-auth';
 import { admin, openAPI, organization } from 'better-auth/plugins';
 import type { PinoLogger } from 'nestjs-pino';
 import type { RedisClientType } from 'redis';
 
 import { authConfig, securityConfig } from '../../config/index.js';
+import { globalRoles } from '../authorization/access-control.js';
+import {
+  globalAccessControl,
+  organizationAccessControl,
+  organizationRoles,
+} from '../authorization/access-control.js';
 import type { Database } from '../database/database.types.js';
 import * as schema from '../database/schema/index.js';
 import type { AuthMailService } from '../mail/auth-mail.service.js';
@@ -13,6 +24,35 @@ import { createAuthRateLimitStorage } from './auth-rate-limit.storage.js';
 
 type AuthConfig = ConfigType<typeof authConfig> &
   Pick<ConfigType<typeof securityConfig>, 'trustedOrigins'>;
+
+/**
+ * Only platform users whose global role grants `organization:create` may
+ * invoke Better Auth's public organization creation endpoint directly.
+ */
+export function canCreateOrganization(user: {
+  id?: string;
+  role?: unknown;
+}): boolean {
+  const roleValue = typeof user.role === 'string' ? user.role : '';
+  const names = roleValue
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean);
+
+  if (
+    names.length === 0 ||
+    names.some((name) => !Object.hasOwn(globalRoles, name))
+  ) {
+    return false;
+  }
+
+  return names.some(
+    (name) =>
+      globalRoles[name as keyof typeof globalRoles]!.authorize({
+        organization: ['create'],
+      }).success,
+  );
+}
 
 export const createAuth = (
   config: AuthConfig,
@@ -72,11 +112,19 @@ export const createAuth = (
     },
 
     plugins: [
-      admin(),
+      admin({
+        ac: globalAccessControl,
+        roles: globalRoles,
+        defaultRole: DEFAULT_GLOBAL_ROLE,
+        adminRoles: [...GLOBAL_ADMIN_ROLES],
+      }),
 
       organization({
+        ac: organizationAccessControl,
+        roles: organizationRoles,
+        creatorRole: DEFAULT_ORG_CREATOR_ROLE,
         disableOrganizationDeletion: true,
-        allowUserToCreateOrganization: config.allowUserToCreateOrganization,
+        allowUserToCreateOrganization: (user) => canCreateOrganization(user),
       }),
 
       openAPI({
