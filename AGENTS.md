@@ -12,8 +12,9 @@ Instructions for AI coding assistants working in the `order-flow` repository.
 
 1. **Enforce Module Boundaries:**
    - Controllers must never import repositories (`*.repository.ts`), `drizzle-orm`, `pg`, or `src/infrastructure/database/` directly.
-   - Modules must never import another module's internal files (`*.repository.ts`, `*.service.ts`, etc.). Cross-module access is allowed only via `index.ts`, `*.module.ts`, `*.facade.ts`, `*.contract.ts`, `public/`, `contracts/`, or `events/`.
-   - `src/common/` and `src/infrastructure/` must never import from `src/modules/`.
+   - Modules must never import another module's internal files (`*.repository.ts`, `*.service.ts`, `*.tables.ts`, `events/*.handler.ts`, etc.). Cross-module access is allowed only via `index.ts`, `*.module.ts`, `*.facade.ts`, `*.contract.ts`, `public/`, `contracts/`, or `events/*.event.ts`.
+   - `src/common/`, `src/config/`, and `src/infrastructure/` must never import from `src/modules/` (and `common/` and `config/` must never import from `src/infrastructure/`).
+   - Keep Better Auth tables under `src/infrastructure/database/schema/` and module domain tables in `src/modules/<name>/<name>.tables.ts`, composed into Drizzle in `src/database.schema.ts`.
    - `packages/*` must never import from `apps/*`.
    - Production files must never import test files or testing libraries (except `src/openapi/export-openapi.ts` for offline DI overrides).
    - Never introduce circular dependencies.
@@ -32,7 +33,7 @@ Instructions for AI coding assistants working in the `order-flow` repository.
 
 ## Verification Checklist Before Finishing Any Task
 
-Run from the repository root (`/home/adnan/code/projects/order-flow`):
+Run from the repository root:
 
 ```bash
 pnpm format:check

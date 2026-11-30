@@ -15,7 +15,7 @@
 | 09 | Authorization & Multi-tenancy | Completed | `@repo/authz-policy`, Global/Org RBAC, `@Authorize()`, fail-closed guard, P0 org-creation gate |
 | 10 | OpenAPI & API Contracts | Completed | Scalar `/docs`, separated Business/Auth OpenAPI, offline export, drift & `oasdiff` CI |
 | 11 | Architecture Enforcement | Completed | `dependency-cruiser`, architecture tests, ADRs, `AGENTS.md`, `ARCHITECTURE.md` |
-| 12 | Foundation Verification | Next | Local Docker Compose, DB pool/hardening review, full readiness audit |
+| 12 | Foundation Verification | Completed | Local Compose, Redis global rate limiting, prod auth/pool/docs hardening, readiness audit |
 
 ## Phase 2 — Core Commerce Domain (Post-Foundation)
 

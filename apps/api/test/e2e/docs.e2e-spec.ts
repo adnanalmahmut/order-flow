@@ -149,4 +149,30 @@ describe('OpenAPI documentation & Scalar UI (E2E)', () => {
     );
     expect(api.headers['content-security-policy']).not.toContain('nonce-');
   });
+
+  it('disables /docs and OpenAPI endpoints when DOCS_ENABLED=false', async () => {
+    const previous = process.env.DOCS_ENABLED;
+    process.env.DOCS_ENABLED = 'false';
+
+    const restricted = await createTestApp({
+      options: { disableLogger: true },
+    });
+
+    try {
+      await request(restricted.app.getHttpServer()).get('/docs').expect(404);
+      await request(restricted.app.getHttpServer())
+        .get('/docs-json')
+        .expect(404);
+      await request(restricted.app.getHttpServer())
+        .get('/docs-auth-json')
+        .expect(404);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.DOCS_ENABLED;
+      } else {
+        process.env.DOCS_ENABLED = previous;
+      }
+      await restricted.close();
+    }
+  });
 });

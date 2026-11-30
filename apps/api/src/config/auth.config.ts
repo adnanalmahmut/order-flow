@@ -1,6 +1,9 @@
 import { registerAs } from '@nestjs/config';
 import { z } from 'zod';
 
+export const DEFAULT_DEVELOPMENT_AUTH_SECRET =
+  'development-only-change-me-at-least-32-characters';
+
 const schema = z
   .object({
     NODE_ENV: z
@@ -49,6 +52,28 @@ const schema = z
         code: 'custom',
         path: ['BETTER_AUTH_URL'],
         message: 'HTTPS is required in production and staging',
+      });
+    }
+    if (
+      (env.NODE_ENV === 'production' || env.NODE_ENV === 'staging') &&
+      !env.BETTER_AUTH_RATE_LIMIT_ENABLED
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_RATE_LIMIT_ENABLED'],
+        message:
+          'Auth rate limiting cannot be disabled in production or staging',
+      });
+    }
+    if (
+      (env.NODE_ENV === 'production' || env.NODE_ENV === 'staging') &&
+      env.BETTER_AUTH_SECRET === DEFAULT_DEVELOPMENT_AUTH_SECRET
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_SECRET'],
+        message:
+          'Default development auth secret cannot be used in production or staging',
       });
     }
 

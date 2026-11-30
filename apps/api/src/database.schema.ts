@@ -1,7 +1,17 @@
 import { defineRelations } from 'drizzle-orm';
-import * as schema from './auth.schema.js';
+import * as authSchema from './infrastructure/database/schema/auth.schema.js';
 
-export const appRelations = defineRelations(schema, (r) => ({
+/**
+ * Single source of truth for Drizzle schemas and relations across the application.
+ *
+ * Infrastructure tables (Better Auth) remain under `infrastructure/database/schema/`,
+ * while future business modules own `modules/<name>/<name>.tables.ts` and compose here.
+ */
+export const databaseSchema = {
+  ...authSchema,
+};
+
+export const appRelations = defineRelations(databaseSchema, (r) => ({
   user: {
     sessions: r.many.session(),
     accounts: r.many.account(),
