@@ -1,26 +1,102 @@
-# Order Flow
+# OrderFlow
 
-TypeScript ESM monorepo built with pnpm workspaces and NestJS.
+Multi-store e-commerce backend platform built as a NestJS 12 modular monolith with PostgreSQL 17, Drizzle ORM, Redis 8, Better Auth, Zod, and OpenAPI/Scalar.
 
-## Structure
+## Repository Structure
 
-- `apps/api` (`@app/api`): NestJS ESM API application
-- `packages/*`: Shared workspace packages (added incrementally)
+```text
+.
+├── apps/
+│   └── api/                   # NestJS 12 HTTP API (@app/api)
+├── packages/
+│   └── authz-policy/          # Shared RBAC permission statements and roles (@repo/authz-policy)
+├── docs/                      # Development guide, roadmap, and ADRs
+├── infra/
+│   └── compose/               # Local PostgreSQL 17 and Redis 8 Docker Compose stack
+├── ARCHITECTURE.md            # Layer boundaries, database ownership, and request lifecycle
+├── AGENTS.md                  # AI coding assistant constraints and checklist
+└── .dependency-cruiser.cjs    # Automated module boundary enforcement
+```
 
-## Requirements
+## Prerequisites
 
-- Node.js `26.13.1` (see `.nvmrc`)
-- `pnpm`
+- **Node.js:** `26.13.1` (see `.nvmrc`)
+- **pnpm:** `>= 10`
+- **Docker & Docker Compose:** required for local infrastructure and integration/E2E Testcontainers suites
 
-## Common Scripts
+## Quickstart
+
+1. Install dependencies:
 
 ```bash
 pnpm install
-pnpm dev:api
-pnpm typecheck
-pnpm lint
-pnpm format:check
-pnpm test
-pnpm test:e2e
-pnpm build
 ```
+
+2. Create local environment files (default credentials match):
+
+```bash
+cp infra/compose/.env.development.example infra/compose/.env.development
+cp apps/api/.env.example apps/api/.env
+```
+
+3. Start PostgreSQL and Redis:
+
+```bash
+pnpm infra:dev:up
+```
+
+4. Apply database migrations:
+
+```bash
+pnpm db:migrate
+```
+
+5. Start the API server in watch mode:
+
+```bash
+pnpm dev:api
+```
+
+## Local Endpoints
+
+- API status (`v1`): `http://localhost:4000/api/v1`
+- Interactive Scalar docs (enabled by default in `development`/`test`; gated by `DOCS_ENABLED` in `staging`/`production`): `http://localhost:4000/docs`
+- Business OpenAPI 3.0 JSON: `http://localhost:4000/docs-json`
+- Better Auth OpenAPI 3.1.1 JSON: `http://localhost:4000/docs-auth-json`
+- RFC 9457 Problem Directory: `http://localhost:4000/api/v1/problems`
+- Health probes: `http://localhost:4000/api/health/live` and `http://localhost:4000/api/health/ready`
+
+## Root Scripts
+
+### Development & Build
+
+- `pnpm dev:api` — Start `@app/api` in watch mode
+- `pnpm build` — Build `@repo/authz-policy` and `@app/api`
+
+### Quality, Architecture & Contracts
+
+- `pnpm typecheck` — Typecheck workspace packages, API source, and tests
+- `pnpm lint` — Run `oxlint --type-aware` on `apps/api/src` and `apps/api/test`
+- `pnpm format` / `pnpm format:check` — Format or check TypeScript files with Prettier
+- `pnpm architecture:check` — Verify module boundaries and zero circular dependencies via `dependency-cruiser`
+- `pnpm export:openapi` — Export static `apps/api/openapi.json` without running PostgreSQL or Redis
+- `pnpm check:openapi-sync` — Verify `apps/api/openapi.json` is up to date
+
+### Testing
+
+- `pnpm test` — Unit tests, route access audit, OpenAPI document tests, problem registry checks, and architecture tests
+- `pnpm test:integration` — PostgreSQL and Redis integration tests (Testcontainers)
+- `pnpm test:e2e` — End-to-end HTTP, auth, tenant isolation, rate-limit, health, and docs tests (Testcontainers)
+
+### Infrastructure & Database
+
+- `pnpm infra:dev:up` / `pnpm infra:dev:down` / `pnpm infra:dev:reset` — Start, stop, or reset local Compose services
+- `pnpm db:generate` / `pnpm db:migrate` / `pnpm db:check` / `pnpm db:studio` — Manage Drizzle migrations
+- `pnpm db:dev:ready` / `pnpm db:dev:shell` / `pnpm db:dev:logs` — Inspect local PostgreSQL container
+
+## Documentation
+
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — System boundaries, layer rules, database ownership, and runtime pipeline
+- [AGENTS.md](./AGENTS.md) — Repository engineering and security rules
+- [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0006`)

@@ -22,7 +22,7 @@ import {
   createOpenApiDocument,
 } from './openapi/openapi.document.js';
 
-const { httpConfig, securityConfig } = configs;
+const { appConfig, httpConfig, securityConfig } = configs;
 
 export interface ConfigureAppOptions {
   /** Disable Swagger/OpenAPI documentation */
@@ -50,6 +50,7 @@ export async function configureApp(
     next();
   });
 
+  const appConf = app.get<ConfigType<typeof appConfig>>(appConfig.KEY);
   const httpConf = app.get<ConfigType<typeof httpConfig>>(httpConfig.KEY);
   const security = app.get<ConfigType<typeof securityConfig>>(
     securityConfig.KEY,
@@ -92,7 +93,8 @@ export async function configureApp(
     defaultVersion: '1',
   });
 
-  const docsDisabled = options.disableDocs ?? options.disableSwagger ?? false;
+  const docsDisabled =
+    options.disableDocs ?? options.disableSwagger ?? !appConf.docsEnabled;
   if (!docsDisabled) {
     const openApiDocument = await createOpenApiDocument(app);
     const authDocument = await createBetterAuthOpenApiDocument(app);

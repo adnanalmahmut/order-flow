@@ -45,7 +45,8 @@ apps/api/src/modules/orders/
 │   ├── create-order.dto.ts         # Zod input/output schemas (.meta({ id }))
 │   └── order-response.dto.ts
 ├── orders.controller.ts            # HTTP mapping, @Authorize(), Swagger decorators
-├── orders.service.ts               # Use-case orchestration & transactions
+├── orders.service.ts               # Use-case orchestration & serializable() transactions
+├── orders.tables.ts                # Module-owned Drizzle PostgreSQL tables
 ├── orders.repository.ts            # Drizzle queries
 ├── orders.facade.ts                # Optional public API for other modules
 └── orders.module.ts                # NestJS module wiring
@@ -55,7 +56,7 @@ Rules when building a module:
 
 1. **Access Control:** Annotate every route (or controller) with `@AllowAnonymous()`, `@AuthenticatedOnly()`, or `@Authorize({ scope, permissions })`. If `scope` is `'organization'`, include `:organizationId` in the route path. `route-access.spec.ts` will fail CI if any controller route is unclassified or conflicting.
 2. **Input & Output Contracts:** Validate inputs with `@Body({ schema })` and serialize responses with `@SerializeOptions({ schema })`. Add `@ApiOperation`, `@ApiOkResponse`/`@ApiCreatedResponse`, and `ApiProblemResponses`.
-3. **Database Access:** Inject Drizzle/Pool inside repositories or services via `getDrizzleToken()` / `runInSerializableTransaction`—never inside controllers.
+3. **Database Ownership & Access:** Define module tables in `<module>.tables.ts`, register them in `apps/api/src/database.schema.ts`, and inject Drizzle (`getDrizzleToken()`) or `serializable()` inside repositories/services—never inside controllers.
 4. **Cross-Module Calls:** Import the target module's `*.module.ts` and inject its `*.facade.ts` (or exports from `index.ts`). Never import another module's repository or internal service.
 5. **Sync Contract:** Run `pnpm export:openapi` whenever endpoints, DTOs, or error responses change.
 

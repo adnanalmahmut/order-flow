@@ -13,15 +13,20 @@ const schema = z.object({
   APP_NAME: z.string().trim().min(1).default(DEFAULT_APPLICATION_NAME),
 
   APP_URL: z.url().optional(),
+
+  DOCS_ENABLED: z.stringbool().optional(),
 });
 
 export default registerAs('app', () => {
   const env = schema.parse(process.env);
+  const docsEnabledByDefault =
+    env.NODE_ENV !== 'production' && env.NODE_ENV !== 'staging';
 
   return {
     env: env.NODE_ENV,
     port: env.PORT,
     name: env.APP_NAME,
     url: env.APP_URL,
+    docsEnabled: env.DOCS_ENABLED ?? docsEnabledByDefault,
   };
 });
