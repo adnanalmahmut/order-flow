@@ -7,10 +7,11 @@ import {
 } from '@nestjs/testing';
 
 import { AppModule } from '../../src/app.module.js';
-import { configureApp } from '../../src/app.setup.js';
+import { configureApp, type ConfigureAppOptions } from '../../src/app.setup.js';
 import { ApiExpressAdapter } from '../../src/common/http/api-express.adapter.js';
 
 export interface CreateTestAppConfig {
+  options?: ConfigureAppOptions;
   extraControllers?: Array<Type<unknown>>;
   customizeBuilder?: (builder: TestingModuleBuilder) => TestingModuleBuilder;
 }
@@ -46,7 +47,7 @@ export async function createTestApp(
     },
   );
 
-  await configureApp(app);
+  await configureApp(app, config.options);
   await app.init();
 
   return {
