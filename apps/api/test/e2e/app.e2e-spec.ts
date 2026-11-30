@@ -1,7 +1,15 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { AppModule } from '../../src/app.module.js';
 
 describe('App (E2E)', () => {
@@ -16,6 +24,8 @@ describe('App (E2E)', () => {
     await app.init();
   });
 
+  afterEach(() => vi.unstubAllEnvs());
+
   afterAll(async () => {
     if (app) {
       await app.close();
@@ -29,5 +39,15 @@ describe('App (E2E)', () => {
       service: 'order-flow-api',
       status: 'ok',
     });
+  });
+
+  it('fails fast during bootstrap when required environment variables are invalid', async () => {
+    vi.stubEnv('TRUSTED_ORIGINS', '');
+
+    await expect(
+      Test.createTestingModule({
+        imports: [AppModule],
+      }).compile(),
+    ).rejects.toThrow();
   });
 });
