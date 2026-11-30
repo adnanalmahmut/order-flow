@@ -1,0 +1,66 @@
+# Development Guide
+
+Practical workflow for developing, testing, and extending `@app/api`.
+
+## 1. Local Setup & Commands
+
+Use Node.js version pinned in `.nvmrc` and `pnpm`.
+
+```bash
+pnpm install
+cp apps/api/.env.example apps/api/.env
+```
+
+Common root commands:
+
+- `pnpm dev:api` — Start `@app/api` in watch mode
+- `pnpm build` — Build `@repo/authz-policy` and `@app/api`
+- `pnpm typecheck` — Run TypeScript typechecks across packages, `src/`, and `test/`
+- `pnpm lint` — Run `oxlint --type-aware` on `apps/api/src` and `apps/api/test`
+- `pnpm format` / `pnpm format:check` — Format or check code with Prettier
+- `pnpm architecture:check` — Validate module boundaries and circular dependencies with `dependency-cruiser`
+- `pnpm test` — Run unit and architecture tests (Vitest)
+- `pnpm test:integration` — Run PostgreSQL/Redis integration tests (requires Docker / Testcontainers)
+- `pnpm test:e2e` — Run HTTP E2E tests (requires Docker / Testcontainers)
+- `pnpm export:openapi` — Export `apps/api/openapi.json` offline using `.env.example`
+- `pnpm check:openapi-sync` — Verify committed `apps/api/openapi.json` matches code
+- `pnpm db:generate` / `pnpm db:migrate` / `pnpm db:check` / `pnpm db:studio` — Manage Drizzle PostgreSQL migrations
+
+Runtime endpoints (default port `4000`):
+
+- API root: `http://localhost:4000/api/v1`
+- Interactive Scalar docs: `http://localhost:4000/docs`
+- Business OpenAPI spec: `http://localhost:4000/docs-json`
+- Better Auth OpenAPI spec: `http://localhost:4000/docs-auth-json`
+- Problem directory: `http://localhost:4000/api/v1/problems`
+- Health probes: `http://localhost:4000/api/health/live` and `http://localhost:4000/api/health/ready`
+
+## 2. Adding a New Feature Module
+
+Place each business domain under `apps/api/src/modules/<module-name>/`:
+
+```text
+apps/api/src/modules/orders/
+├── dto/
+│   ├── create-order.dto.ts         # Zod input/output schemas (.meta({ id }))
+│   └── order-response.dto.ts
+├── orders.controller.ts            # HTTP mapping, @Authorize(), Swagger decorators
+├── orders.service.ts               # Use-case orchestration & transactions
+├── orders.repository.ts            # Drizzle queries
+├── orders.facade.ts                # Optional public API for other modules
+└── orders.module.ts                # NestJS module wiring
+```
+
+Rules when building a module:
+
+1. **Access Control:** Annotate every route (or controller) with `@AllowAnonymous()`, `@AuthenticatedOnly()`, or `@Authorize({ scope, permissions })`. If `scope` is `'organization'`, include `:organizationId` in the route path. `route-access.spec.ts` will fail CI if any controller route is unclassified or conflicting.
+2. **Input & Output Contracts:** Validate inputs with `@Body({ schema })` and serialize responses with `@SerializeOptions({ schema })`. Add `@ApiOperation`, `@ApiOkResponse`/`@ApiCreatedResponse`, and `ApiProblemResponses`.
+3. **Database Access:** Inject Drizzle/Pool inside repositories or services via `getDrizzleToken()` / `runInSerializableTransaction`—never inside controllers.
+4. **Cross-Module Calls:** Import the target module's `*.module.ts` and inject its `*.facade.ts` (or exports from `index.ts`). Never import another module's repository or internal service.
+5. **Sync Contract:** Run `pnpm export:openapi` whenever endpoints, DTOs, or error responses change.
+
+## 3. Adding Error Types
+
+1. Subclass `ApiException` with a stable `code`, HTTP status, and slug.
+2. Add the matching documentation entry to `KNOWN_PROBLEMS` in `apps/api/src/modules/problems/problem-registry.ts`.
+3. Verify status and error code alignment via `problem-registry.spec.ts`.
