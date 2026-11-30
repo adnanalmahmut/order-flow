@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { getDrizzleToken } from '@nestjs/drizzle';
 import type { InMemoryMailTransport } from '@nestjs/mail';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Session, type UserSession } from '@thallesp/nestjs-better-auth';
@@ -7,8 +8,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { authConfig } from '../../src/config/index.js';
+import { Authorize } from '../../src/infrastructure/authorization/authorize.decorator.js';
+import type { Database } from '../../src/infrastructure/database/database.types.js';
 import {
   readCookies,
+  setGlobalRole,
+  signIn,
   signUp,
   TRUSTED_ORIGIN,
 } from '../support/auth-fixtures.js';
@@ -46,10 +51,20 @@ class TestProtectedController {
   }
 }
 
-describe('Authentication (E2E)', () => {
+@Controller('test-platform-users')
+class TestPlatformUsersController {
+  @Get()
+  @Authorize({ scope: 'platform', permissions: { user: ['list'] } })
+  getUsers() {
+    return [{ id: 1, name: 'Admin' }];
+  }
+}
+
+describe('Authentication & Authorization Integration (E2E)', () => {
   let app: NestExpressApplication;
   let closeApp: () => Promise<void>;
   let mailbox: InMemoryMailTransport;
+  let db: Database;
 
   const untrustedOrigin = 'http://untrusted-domain.com';
 
@@ -60,11 +75,12 @@ describe('Authentication (E2E)', () => {
   };
 
   let sessionCookies: string[] = [];
+  let userId = '';
 
   beforeAll(async () => {
     const testContext = await createTestApp({
       options: { disableLogger: true },
-      extraControllers: [TestProtectedController],
+      extraControllers: [TestProtectedController, TestPlatformUsersController],
       customizeBuilder: (builder) =>
         builder.overrideProvider(authConfig.KEY).useFactory({
           factory: () => ({
@@ -73,12 +89,12 @@ describe('Authentication (E2E)', () => {
               ...authConfig().cookies,
               sessionTokenName: '__Host-web_session_token',
             },
-            allowUserToCreateOrganization: true,
           }),
         }),
     });
     app = testContext.app;
     mailbox = testContext.mailbox;
+    db = testContext.moduleRef.get<Database>(getDrizzleToken());
     closeApp = testContext.close;
   });
 
@@ -140,7 +156,7 @@ describe('Authentication (E2E)', () => {
         .send({
           ...testUser,
           email: 'role-escalation@example.com',
-          role: 'admin',
+          role: 'super_admin',
         })
         .expect(400);
     });
@@ -152,6 +168,7 @@ describe('Authentication (E2E)', () => {
         .send(testUser)
         .expect(200);
 
+      userId = response.body.user.id as string;
       expect(response.body).toMatchObject({
         user: {
           email: testUser.email,
@@ -226,6 +243,18 @@ describe('Authentication (E2E)', () => {
       expect(response.body.userId).toBeDefined();
     });
 
+    it('denies platform user management to a normal authenticated user', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/test-platform-users')
+        .set('Cookie', sessionCookies)
+        .expect(403);
+
+      expect(response.body).toMatchObject({
+        status: 403,
+        code: 'GLOBAL_FORBIDDEN',
+      });
+    });
+
     it('keeps urlencoded bodies and JSON size limits working on Nest routes', async () => {
       const formResponse = await request(app.getHttpServer())
         .post('/api/v1/test-protected')
@@ -242,18 +271,32 @@ describe('Authentication (E2E)', () => {
         .expect(413);
     });
 
-    it('creates an organization and loads memberships via relations-v2 adapter', async () => {
-      const created = await request(app.getHttpServer())
+    it('denies organization creation for standard users and allows only authorized platform roles', async () => {
+      const denied = await request(app.getHttpServer())
         .post('/api/auth/organization/create')
         .set('Origin', TRUSTED_ORIGIN)
         .set('Cookie', sessionCookies)
+        .send({ name: 'Unauthorized Org', slug: 'unauthorized-org' })
+        .expect(403);
+
+      expect(denied.body.code).toBe(
+        'YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION',
+      );
+
+      await setGlobalRole(db, userId, 'admin');
+      const adminCookies = await signIn(app, testUser);
+
+      const created = await request(app.getHttpServer())
+        .post('/api/auth/organization/create')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', adminCookies)
         .send({ name: 'Auth E2E organization', slug: 'auth-e2e-organization' })
         .expect(200);
 
       const response = await request(app.getHttpServer())
         .get('/api/auth/organization/get-full-organization')
         .query({ organizationId: created.body.id })
-        .set('Cookie', sessionCookies)
+        .set('Cookie', adminCookies)
         .expect(200);
 
       expect(response.body.members).toEqual(
@@ -264,6 +307,8 @@ describe('Authentication (E2E)', () => {
           }),
         ]),
       );
+
+      await setGlobalRole(db, userId, 'user');
     });
 
     it('signs out and rejects subsequent requests with old cookie', async () => {
@@ -281,42 +326,24 @@ describe('Authentication (E2E)', () => {
     });
   });
 
-  describe('Organization self-service creation policy', () => {
-    it.each([
-      { allowed: false, status: 403 },
-      { allowed: true, status: 200 },
-    ])(
-      'returns $status when self-service creation is $allowed',
-      async ({ allowed, status }) => {
-        const context = await createTestApp({
-          options: { disableLogger: true },
-          customizeBuilder: (builder) =>
-            builder.overrideProvider(authConfig.KEY).useFactory({
-              factory: () => ({
-                ...authConfig(),
-                allowUserToCreateOrganization: allowed,
-              }),
-            }),
-        });
-        try {
-          const signedIn = await signUp(context.app, {
-            name: 'Organization policy user',
-            email: `organization-policy-${allowed}@example.com`,
-            password: 'Password123!',
-          });
-          const response = await request(context.app.getHttpServer())
-            .post('/api/auth/organization/create')
-            .set('Origin', TRUSTED_ORIGIN)
-            .set('Cookie', signedIn.cookies)
-            .send({
-              name: 'Policy organization',
-              slug: `organization-policy-${allowed}`,
-            });
-          expect(response.status).toBe(status);
-        } finally {
-          await context.close();
-        }
-      },
-    );
+  describe('Organization creation policy (P0)', () => {
+    it('blocks self-service organization creation for regular users regardless of env flags', async () => {
+      const signedIn = await signUp(app, {
+        name: 'Blocked Org User',
+        email: 'blocked-org-user@example.com',
+        password: 'Password123!',
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/api/auth/organization/create')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', signedIn.cookies)
+        .send({ name: 'Blocked Org', slug: 'blocked-org' })
+        .expect(403);
+
+      expect(response.body.code).toBe(
+        'YOU_ARE_NOT_ALLOWED_TO_CREATE_A_NEW_ORGANIZATION',
+      );
+    });
   });
 });

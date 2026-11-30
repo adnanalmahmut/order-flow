@@ -13,7 +13,7 @@
     "lint": "pnpm --filter @app/api lint",
     "format": "pnpm --filter @app/api format",
     "format:check": "pnpm --filter @app/api format:check",
-    "typecheck": "pnpm --filter @app/api exec tsc --noEmit && pnpm --filter @app/api exec tsc --noEmit -p test/tsconfig.json",
+    "typecheck": "pnpm --filter @repo/authz-policy build && pnpm --filter @app/api exec tsc --noEmit && pnpm --filter @app/api exec tsc --noEmit -p test/tsconfig.json",
     "db:generate": "pnpm --filter @app/api db:generate",
     "db:migrate": "pnpm --filter @app/api db:migrate",
     "db:check": "pnpm --filter @app/api db:check",

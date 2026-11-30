@@ -1,6 +1,15 @@
 import { InMemoryMailTransport, MailTransport } from '@nestjs/mail';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
+
+import type { Database } from '../../src/infrastructure/database/database.types.js';
+import {
+  member,
+  organization,
+  session,
+  user,
+} from '../../src/infrastructure/database/schema/auth.schema.js';
 
 export const TRUSTED_ORIGIN = 'http://localhost:3000';
 
@@ -61,4 +70,70 @@ export async function signIn(
     .expect(200);
 
   return readCookies(response.headers['set-cookie']);
+}
+
+export async function seedOrganization(
+  db: Database,
+  input: { id: string; name: string; slug: string },
+): Promise<string> {
+  await db.insert(organization).values({
+    id: input.id,
+    name: input.name,
+    slug: input.slug,
+    createdAt: new Date(),
+  });
+
+  return input.id;
+}
+
+export async function seedMembership(
+  db: Database,
+  input: {
+    id: string;
+    userId: string;
+    organizationId: string;
+    role: string;
+  },
+): Promise<string> {
+  await db.insert(member).values({
+    id: input.id,
+    userId: input.userId,
+    organizationId: input.organizationId,
+    role: input.role,
+    createdAt: new Date(),
+  });
+
+  return input.id;
+}
+
+export async function setGlobalRole(
+  db: Database,
+  userId: string,
+  role: string,
+): Promise<void> {
+  await db.update(user).set({ role }).where(eq(user.id, userId));
+}
+
+export async function setActiveOrganization(
+  db: Database,
+  userId: string,
+  organizationId: string | null,
+): Promise<void> {
+  await db
+    .update(session)
+    .set({ activeOrganizationId: organizationId })
+    .where(eq(session.userId, userId));
+}
+
+export async function readActiveOrganization(
+  db: Database,
+  userId: string,
+): Promise<string | null> {
+  const [row] = await db
+    .select({ activeOrganizationId: session.activeOrganizationId })
+    .from(session)
+    .where(eq(session.userId, userId))
+    .limit(1);
+
+  return row?.activeOrganizationId ?? null;
 }
