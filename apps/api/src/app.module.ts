@@ -14,6 +14,7 @@ import { POSTGRES_POOL } from './infrastructure/database/database.constants.js';
 import { DatabaseModule } from './infrastructure/database/database.module.js';
 import { appRelations } from './infrastructure/database/schema/index.js';
 import { HealthModule } from './infrastructure/health/health.module.js';
+import { AuthenticationInfrastructureModule } from './infrastructure/authentication/authentication.module.js';
 import { LoggingModule } from './infrastructure/logging/logging.module.js';
 import { RedisInfrastructureModule } from './infrastructure/redis/redis.module.js';
 import { ProblemsModule } from './modules/problems/problems.module.js';
@@ -51,6 +52,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
         ],
       }),
     }),
+    AuthenticationInfrastructureModule,
     HealthModule,
     ProblemsModule,
   ],

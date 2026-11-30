@@ -1,12 +1,14 @@
 import { Controller, Get } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { POSTGRES_POOL } from '../../src/infrastructure/database/database.constants.js';
 import { createTestApp } from '../support/create-test-app.js';
 
+@AllowAnonymous()
 @Controller('throttle-probe')
 class ThrottleProbeController {
   @Throttle({ default: { limit: 2, ttl: 60_000 } })

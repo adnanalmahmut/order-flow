@@ -1,0 +1,114 @@
+import { drizzleAdapter } from '@better-auth/drizzle-adapter/relations-v2';
+import type { ConfigType } from '@nestjs/config';
+import { betterAuth } from 'better-auth';
+import { admin, openAPI, organization } from 'better-auth/plugins';
+import type { PinoLogger } from 'nestjs-pino';
+import type { RedisClientType } from 'redis';
+
+import { authConfig, securityConfig } from '../../config/index.js';
+import type { Database } from '../database/database.types.js';
+import * as schema from '../database/schema/index.js';
+import type { AuthMailService } from '../mail/auth-mail.service.js';
+import { createAuthRateLimitStorage } from './auth-rate-limit.storage.js';
+
+type AuthConfig = ConfigType<typeof authConfig> &
+  Pick<ConfigType<typeof securityConfig>, 'trustedOrigins'>;
+
+export const createAuth = (
+  config: AuthConfig,
+  db: Database,
+  redis: RedisClientType,
+  logger: Pick<PinoLogger, 'debug' | 'info' | 'warn' | 'error'>,
+  mail: Pick<
+    AuthMailService,
+    'sendVerificationEmail' | 'sendPasswordResetEmail'
+  >,
+) =>
+  betterAuth({
+    database: drizzleAdapter(db, {
+      provider: 'pg',
+      transaction: true,
+      schema,
+    }),
+
+    // Driver errors can embed SQL parameters, session tokens and password hashes.
+    // Keep only a fixed event and severity; never forward free-form messages/args.
+    logger: {
+      log: (level) =>
+        logger[level]({ event: 'better_auth' }, 'Better Auth event'),
+    },
+
+    rateLimit: {
+      enabled: config.rateLimitEnabled,
+      customStorage: createAuthRateLimitStorage(redis),
+    },
+
+    secret: config.secret,
+    baseURL: config.baseURL,
+    trustedOrigins: config.trustedOrigins,
+
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      revokeSessionsOnPasswordReset: true,
+      sendResetPassword: (data) => mail.sendPasswordResetEmail(data),
+    },
+
+    emailVerification: {
+      sendOnSignUp: true,
+      sendOnSignIn: true,
+      autoSignInAfterVerification: false,
+      sendVerificationEmail: (data) => mail.sendVerificationEmail(data),
+    },
+
+    user: {
+      additionalFields: {
+        preferredLocale: {
+          type: 'string',
+          required: false,
+          defaultValue: 'en',
+        },
+      },
+    },
+
+    plugins: [
+      admin(),
+
+      organization({
+        disableOrganizationDeletion: true,
+        allowUserToCreateOrganization: config.allowUserToCreateOrganization,
+      }),
+
+      openAPI({
+        disableDefaultReference: true,
+      }),
+    ],
+
+    advanced: {
+      // The session name carries its prefix; enforce Secure on every cookie via attributes.
+      useSecureCookies: false,
+      defaultCookieAttributes: { secure: true },
+      crossSubDomainCookies: {
+        enabled: false,
+      },
+      cookies: {
+        session_token: {
+          name: config.cookies.sessionTokenName,
+          attributes: {
+            httpOnly: true,
+            secure: true,
+            sameSite: 'lax',
+            path: '/',
+          },
+        },
+      },
+      database: {
+        joins: true,
+      },
+
+      disableOriginCheck: false,
+      disableCSRFCheck: false,
+    },
+  });
+
+export type AppAuth = ReturnType<typeof createAuth>;
