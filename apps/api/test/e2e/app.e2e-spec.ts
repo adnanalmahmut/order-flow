@@ -18,7 +18,9 @@ describe('App (E2E)', () => {
   let closeApp: () => Promise<void>;
 
   beforeAll(async () => {
-    const context = await createTestApp();
+    const context = await createTestApp({
+      options: { disableLogger: true },
+    });
     app = context.app;
     closeApp = context.close;
   });
