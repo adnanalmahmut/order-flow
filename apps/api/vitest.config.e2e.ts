@@ -8,6 +8,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['**/*.e2e-spec.ts'],
+    globalSetup: ['./test/support/test-environment.ts'],
     fileParallelism: false,
     env: {
       LOG_LEVEL: 'silent',
