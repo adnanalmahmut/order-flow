@@ -2,7 +2,7 @@ import { defineRelations } from 'drizzle-orm';
 import * as authSchema from './infrastructure/database/schema/auth.schema.js';
 
 /**
- * Root Drizzle schema & relations composition root.
+ * Single source of truth for Drizzle schemas and relations across the application.
  *
  * Infrastructure tables (Better Auth) remain under `infrastructure/database/schema/`,
  * while future business modules own `modules/<name>/<name>.tables.ts` and compose here.
@@ -13,31 +13,15 @@ export const databaseSchema = {
 
 export const appRelations = defineRelations(databaseSchema, (r) => ({
   user: {
-    sessions: r.many.session({
-      from: r.user.id,
-      to: r.session.userId,
-    }),
-    accounts: r.many.account({
-      from: r.user.id,
-      to: r.account.userId,
-    }),
-    members: r.many.member({
-      from: r.user.id,
-      to: r.member.userId,
-    }),
-    invitationsSent: r.many.invitation({
-      from: r.user.id,
-      to: r.invitation.inviterId,
-    }),
+    sessions: r.many.session(),
+    accounts: r.many.account(),
+    members: r.many.member(),
+    invitations: r.many.invitation(),
   },
   session: {
     user: r.one.user({
       from: r.session.userId,
       to: r.user.id,
-    }),
-    activeOrganization: r.one.organization({
-      from: r.session.activeOrganizationId,
-      to: r.organization.id,
     }),
   },
   account: {
@@ -47,23 +31,17 @@ export const appRelations = defineRelations(databaseSchema, (r) => ({
     }),
   },
   organization: {
-    members: r.many.member({
-      from: r.organization.id,
-      to: r.member.organizationId,
-    }),
-    invitations: r.many.invitation({
-      from: r.organization.id,
-      to: r.invitation.organizationId,
-    }),
+    members: r.many.member(),
+    invitations: r.many.invitation(),
   },
   member: {
-    user: r.one.user({
-      from: r.member.userId,
-      to: r.user.id,
-    }),
     organization: r.one.organization({
       from: r.member.organizationId,
       to: r.organization.id,
+    }),
+    user: r.one.user({
+      from: r.member.userId,
+      to: r.user.id,
     }),
   },
   invitation: {
