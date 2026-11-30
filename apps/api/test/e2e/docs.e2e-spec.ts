@@ -42,16 +42,60 @@ describe('OpenAPI documentation & Scalar UI (E2E)', () => {
       title: 'OrderFlow API',
       version: '1.0.0',
     });
+    expect(response.body.paths).toHaveProperty('/api/v1');
     expect(response.body.paths).toHaveProperty('/api/health/live');
     expect(response.body.paths).toHaveProperty('/api/health/ready');
     expect(response.body.paths).toHaveProperty('/api/v1/problems');
     expect(response.body.paths).toHaveProperty('/api/v1/problems/{slug}');
     expect(
+      response.body.paths['/api/v1'].get.responses['200'].content[
+        'application/json'
+      ].schema,
+    ).toEqual({ $ref: '#/components/schemas/AppStatusResponseDto' });
+    expect(
+      response.body.paths['/api/v1/problems'].get.responses['200'].content,
+    ).toEqual({
+      'application/json': {
+        schema: { $ref: '#/components/schemas/ProblemDirectoryResponseDto' },
+      },
+      'text/html': {
+        schema: { type: 'string' },
+      },
+    });
+    expect(
+      response.body.paths['/api/v1/problems/{slug}'].get.responses['200']
+        .content,
+    ).toEqual({
+      'application/json': {
+        schema: { $ref: '#/components/schemas/ProblemDocDto' },
+      },
+      'text/html': {
+        schema: { type: 'string' },
+      },
+    });
+    expect(
+      response.body.paths['/api/health/live'].get.responses,
+    ).not.toHaveProperty('429');
+    expect(
+      response.body.paths['/api/health/ready'].get.responses,
+    ).not.toHaveProperty('429');
+    expect(response.body.paths['/api/v1'].get.responses).toHaveProperty('429');
+    expect(
+      response.body.paths['/api/v1/problems'].get.responses,
+    ).toHaveProperty('429');
+    expect(
       Object.keys(response.body.paths).some((path) =>
         path.startsWith('/api/auth'),
       ),
     ).toBe(false);
+    expect(response.body.components.schemas).toHaveProperty(
+      'AppStatusResponseDto',
+    );
     expect(response.body.components.schemas).toHaveProperty('ProblemDetails');
+    expect(response.body.components.schemas).toHaveProperty(
+      'ProblemDirectoryResponseDto',
+    );
+    expect(response.body.components.schemas).toHaveProperty('ProblemDocDto');
     expect(response.body.components.schemas).toHaveProperty(
       'ValidationFieldError',
     );

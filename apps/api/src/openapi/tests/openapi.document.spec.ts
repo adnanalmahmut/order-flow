@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, SerializeOptions } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
+import { SkipThrottle } from '@nestjs/throttler';
 import { AllowAnonymous, AuthService } from '@thallesp/nestjs-better-auth';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -61,6 +62,33 @@ class BusinessController {
   updateOrganization() {
     return { ok: true };
   }
+
+  @SkipThrottle()
+  @AllowAnonymous()
+  @Get('unthrottled')
+  unthrottled() {
+    return { ok: true };
+  }
+}
+
+@Authorize({
+  scope: 'organization',
+  permissions: { member: ['read'] },
+})
+@SkipThrottle()
+@Controller('scoped-tenants/:organizationId')
+class ScopedTenantController {
+  @Get('members')
+  listMembers() {
+    return [];
+  }
+
+  @Authorize({ scope: 'platform', permissions: { user: ['list'] } })
+  @SkipThrottle({ default: false })
+  @Get('platform-override')
+  platformOverride() {
+    return [];
+  }
 }
 
 describe('OpenAPI Document Builder', () => {
@@ -72,7 +100,7 @@ describe('OpenAPI Document Builder', () => {
     });
 
     const moduleRef = await Test.createTestingModule({
-      controllers: [BusinessController],
+      controllers: [BusinessController, ScopedTenantController],
       providers: [
         {
           provide: AuthorizationService,
@@ -109,6 +137,9 @@ describe('OpenAPI Document Builder', () => {
         '/business/session-only',
         '/business/platform-admin',
         '/business/organizations/{organizationId}',
+        '/business/unthrottled',
+        '/scoped-tenants/{organizationId}/members',
+        '/scoped-tenants/{organizationId}/platform-override',
       ]);
       expect(document.components?.schemas).not.toHaveProperty('AuthOnly');
       expect(document.components?.schemas).toHaveProperty('ProblemDetails');
@@ -155,6 +186,46 @@ describe('OpenAPI Document Builder', () => {
       expect(orgOp?.['x-authorization']).toEqual({
         scope: 'organization',
         permissions: { organization: ['update'] },
+      });
+
+      const unthrottledOp = document.paths['/business/unthrottled']?.get;
+      expect(unthrottledOp?.responses).not.toHaveProperty('429');
+      expect(unthrottledOp?.responses).toHaveProperty('500');
+
+      const inheritedOp = document.paths[
+        '/scoped-tenants/{organizationId}/members'
+      ]?.get as
+        | (Record<string, unknown> & {
+            security?: unknown;
+            responses?: Record<string, unknown>;
+          })
+        | undefined;
+      expect(inheritedOp?.security).toEqual([{ cookie: [] }]);
+      expect(inheritedOp?.responses).toHaveProperty('400');
+      expect(inheritedOp?.responses).toHaveProperty('401');
+      expect(inheritedOp?.responses).toHaveProperty('403');
+      expect(inheritedOp?.responses).not.toHaveProperty('429');
+      expect(inheritedOp?.['x-authorization']).toEqual({
+        scope: 'organization',
+        permissions: { member: ['read'] },
+      });
+
+      const overriddenOp = document.paths[
+        '/scoped-tenants/{organizationId}/platform-override'
+      ]?.get as
+        | (Record<string, unknown> & {
+            security?: unknown;
+            responses?: Record<string, unknown>;
+          })
+        | undefined;
+      expect(overriddenOp?.security).toEqual([{ cookie: [] }]);
+      expect(overriddenOp?.responses).not.toHaveProperty('400');
+      expect(overriddenOp?.responses).toHaveProperty('401');
+      expect(overriddenOp?.responses).toHaveProperty('403');
+      expect(overriddenOp?.responses).toHaveProperty('429');
+      expect(overriddenOp?.['x-authorization']).toEqual({
+        scope: 'platform',
+        permissions: { user: ['list'] },
       });
     } finally {
       await app.close();
