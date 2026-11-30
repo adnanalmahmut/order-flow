@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import { startContainers, stopContainers } from './containers.js';
 
 export default async function setup() {
-  const { databaseUrl } = await startContainers();
+  const { databaseUrl, redisUrl } = await startContainers();
 
   const pool = new Pool({ connectionString: databaseUrl });
   try {
@@ -17,6 +17,7 @@ export default async function setup() {
   }
 
   process.env.DATABASE_URL = databaseUrl;
+  process.env.REDIS_URL = redisUrl;
   process.env.TRUSTED_ORIGINS ??= 'http://localhost:3000';
 
   return async () => {
