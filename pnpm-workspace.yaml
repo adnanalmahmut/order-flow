@@ -1,0 +1,11 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+allowBuilds:
+  '@scarf/scarf': true
+  cpu-features: false
+  esbuild: true
+  esbuild @scarf/scarf: true
+  protobufjs: false
+  ssh2: false
