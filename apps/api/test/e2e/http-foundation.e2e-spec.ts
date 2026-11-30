@@ -61,6 +61,7 @@ describe('HTTP Foundation (E2E)', () => {
 
   beforeAll(async () => {
     const context = await createTestApp({
+      options: { disableLogger: true },
       extraControllers: [HttpProbeController],
     });
     app = context.app;
