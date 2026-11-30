@@ -1,8 +1,9 @@
-import { Controller, Get, Req } from '@nestjs/common';
+import { Controller, Get, Post, Req } from '@nestjs/common';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { TestingModule } from '@nestjs/testing';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -10,6 +11,11 @@ import type { AuthenticatedRequest } from '../../src/infrastructure/authorizatio
 import { Authorize } from '../../src/infrastructure/authorization/authorize.decorator.js';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
 import {
+  member,
+  user,
+} from '../../src/infrastructure/database/schema/auth.schema.js';
+import {
+  TRUSTED_ORIGIN,
   readActiveOrganization,
   seedMembership,
   seedOrganization,
@@ -29,6 +35,15 @@ class TenantController {
     permissions: { organization: ['update'] },
   })
   privileged(@Req() request: AuthenticatedRequest) {
+    return request.authorization;
+  }
+
+  @Post('privileged')
+  @Authorize({
+    scope: 'organization',
+    permissions: { organization: ['update'] },
+  })
+  privilegedPost(@Req() request: AuthenticatedRequest) {
     return request.authorization;
   }
 
@@ -262,12 +277,19 @@ describe('Authorization Tenant Isolation (E2E)', () => {
   });
 
   describe('@AllowAnonymous next to @Authorize', () => {
-    it('serves the route anonymously without authorization context', async () => {
+    it('fails closed when both decorators are present on a route', async () => {
       const response = await request(app.getHttpServer())
         .get('/api/v1/test-public')
-        .expect(200);
+        .expect(500);
 
-      expect(response.body).toEqual({ authorization: null });
+      expect(response.body).toMatchObject({
+        status: 500,
+        code: 'INTERNAL_SERVER_ERROR',
+        detail: 'Internal server error',
+      });
+      expect(JSON.stringify(response.body)).not.toContain(
+        'conflicting_access_policy',
+      );
     });
   });
 
@@ -373,6 +395,275 @@ describe('Authorization Tenant Isolation (E2E)', () => {
           .set('Cookie', cookies)
           .expect(200);
         expect(tenant.body.membership.role).toBe('owner');
+      });
+    });
+  });
+
+  describe('Better Auth native endpoints & body scope isolation', () => {
+    const SEC_ORG = 'sec-org-primary';
+    const SEC_ORG_OTHER = 'sec-org-other';
+
+    const platformAdminCredentials = {
+      name: 'Sec Platform Admin',
+      email: 'sec-platform-admin@example.com',
+      password: 'Password123!',
+    };
+    const orgOwnerCredentials = {
+      name: 'Sec Org Owner',
+      email: 'sec-org-owner@example.com',
+      password: 'Password123!',
+    };
+    const orgAdminCredentials = {
+      name: 'Sec Org Admin',
+      email: 'sec-org-admin@example.com',
+      password: 'Password123!',
+    };
+    const orgMemberCredentials = {
+      name: 'Sec Org Member',
+      email: 'sec-org-member@example.com',
+      password: 'Password123!',
+    };
+    const removedMemberCredentials = {
+      name: 'Sec Removed Member',
+      email: 'sec-removed-member@example.com',
+      password: 'Password123!',
+    };
+    const otherOwnerCredentials = {
+      name: 'Sec Other Owner',
+      email: 'sec-other-owner@example.com',
+      password: 'Password123!',
+    };
+
+    let platformAdmin: SignedInUser;
+    let orgOwner: SignedInUser;
+    let orgAdmin: SignedInUser;
+    let orgMember: SignedInUser;
+    let removedMember: SignedInUser;
+    let otherOwner: SignedInUser;
+
+    beforeAll(async () => {
+      platformAdmin = await signUp(app, platformAdminCredentials);
+      await setGlobalRole(db, platformAdmin.userId, 'admin');
+      platformAdmin = {
+        ...platformAdmin,
+        cookies: await signIn(app, platformAdminCredentials),
+      };
+
+      orgOwner = await signUp(app, orgOwnerCredentials);
+      orgAdmin = await signUp(app, orgAdminCredentials);
+      orgMember = await signUp(app, orgMemberCredentials);
+      removedMember = await signUp(app, removedMemberCredentials);
+      otherOwner = await signUp(app, otherOwnerCredentials);
+
+      await seedOrganization(db, {
+        id: SEC_ORG,
+        name: 'Security Primary Org',
+        slug: 'security-primary-org',
+      });
+      await seedOrganization(db, {
+        id: SEC_ORG_OTHER,
+        name: 'Security Other Org',
+        slug: 'security-other-org',
+      });
+
+      await seedMembership(db, {
+        id: 'sec-member-owner',
+        userId: orgOwner.userId,
+        organizationId: SEC_ORG,
+        role: 'owner',
+      });
+      await seedMembership(db, {
+        id: 'sec-member-admin',
+        userId: orgAdmin.userId,
+        organizationId: SEC_ORG,
+        role: 'admin',
+      });
+      await seedMembership(db, {
+        id: 'sec-member-member',
+        userId: orgMember.userId,
+        organizationId: SEC_ORG,
+        role: 'member',
+      });
+      await seedMembership(db, {
+        id: 'sec-member-removed',
+        userId: removedMember.userId,
+        organizationId: SEC_ORG,
+        role: 'member',
+      });
+      await seedMembership(db, {
+        id: 'sec-member-other-owner',
+        userId: otherOwner.userId,
+        organizationId: SEC_ORG_OTHER,
+        role: 'owner',
+      });
+      await seedMembership(db, {
+        id: 'sec-member-owner-member-other',
+        userId: orgOwner.userId,
+        organizationId: SEC_ORG_OTHER,
+        role: 'member',
+      });
+    });
+
+    it('rejects customer attempting to create an organization with 403', async () => {
+      await request(app.getHttpServer())
+        .post('/api/auth/organization/create')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', orgMember.cookies)
+        .send({ name: 'Unauthorized Org', slug: 'unauthorized-org-check' })
+        .expect(403);
+    });
+
+    it('rejects platform admin self-promotion to super_admin with 403', async () => {
+      await request(app.getHttpServer())
+        .post('/api/auth/admin/set-role')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', platformAdmin.cookies)
+        .send({ userId: platformAdmin.userId, role: 'super_admin' })
+        .expect(403);
+
+      const [stored] = await db
+        .select({ role: user.role })
+        .from(user)
+        .where(eq(user.id, platformAdmin.userId));
+
+      expect(stored?.role).toBe('admin');
+    });
+
+    it('rejects organization admin self-promotion to owner with 403', async () => {
+      await request(app.getHttpServer())
+        .post('/api/auth/organization/update-member-role')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', orgAdmin.cookies)
+        .send({
+          organizationId: SEC_ORG,
+          memberId: 'sec-member-admin',
+          role: 'owner',
+        })
+        .expect(403);
+
+      const [stored] = await db
+        .select({ role: member.role })
+        .from(member)
+        .where(eq(member.id, 'sec-member-admin'));
+
+      expect(stored?.role).toBe('admin');
+    });
+
+    it('rejects organization member changing roles with 403', async () => {
+      await request(app.getHttpServer())
+        .post('/api/auth/organization/update-member-role')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', orgMember.cookies)
+        .send({
+          organizationId: SEC_ORG,
+          memberId: 'sec-member-member',
+          role: 'admin',
+        })
+        .expect(403);
+
+      const [stored] = await db
+        .select({ role: member.role })
+        .from(member)
+        .where(eq(member.id, 'sec-member-member'));
+
+      expect(stored?.role).toBe('member');
+    });
+
+    it('rejects old session cookie after membership removal on both Better Auth and NestJS routes', async () => {
+      await request(app.getHttpServer())
+        .get(
+          `/api/auth/organization/get-full-organization?organizationId=${SEC_ORG}`,
+        )
+        .set('Cookie', removedMember.cookies)
+        .expect(200);
+
+      await request(app.getHttpServer())
+        .get(`/api/v1/test-tenant/${SEC_ORG}/read`)
+        .set('Cookie', removedMember.cookies)
+        .expect(200);
+
+      await db.delete(member).where(eq(member.id, 'sec-member-removed'));
+
+      await request(app.getHttpServer())
+        .get(
+          `/api/auth/organization/get-full-organization?organizationId=${SEC_ORG}`,
+        )
+        .set('Cookie', removedMember.cookies)
+        .expect(403);
+
+      const nestResponse = await request(app.getHttpServer())
+        .get(`/api/v1/test-tenant/${SEC_ORG}/read`)
+        .set('Cookie', removedMember.cookies)
+        .expect(403);
+
+      expect(nestResponse.body).toMatchObject({
+        status: 403,
+        code: 'ORGANIZATION_FORBIDDEN',
+      });
+    });
+
+    it('rejects owner of one organization from managing membership of another organization', async () => {
+      const updateResponse = await request(app.getHttpServer())
+        .post('/api/auth/organization/update-member-role')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', orgOwner.cookies)
+        .send({
+          organizationId: SEC_ORG_OTHER,
+          memberId: 'sec-member-other-owner',
+          role: 'member',
+        });
+
+      expect(updateResponse.status).toBeGreaterThanOrEqual(400);
+      expect(updateResponse.status).toBeLessThan(500);
+
+      const removeResponse = await request(app.getHttpServer())
+        .post('/api/auth/organization/remove-member')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', orgOwner.cookies)
+        .send({
+          organizationId: SEC_ORG_OTHER,
+          memberIdOrEmail: 'sec-member-other-owner',
+        });
+
+      expect(removeResponse.status).toBeGreaterThanOrEqual(400);
+      expect(removeResponse.status).toBeLessThan(500);
+
+      await request(app.getHttpServer())
+        .get(
+          `/api/auth/organization/get-full-organization?organizationId=${ORG_C}`,
+        )
+        .set('Cookie', orgOwner.cookies)
+        .expect(403);
+
+      const [stillOwner] = await db
+        .select({ role: member.role })
+        .from(member)
+        .where(eq(member.id, 'sec-member-other-owner'));
+
+      expect(stillOwner?.role).toBe('owner');
+    });
+
+    it('ignores body organizationId when verifying route organization scope', async () => {
+      const memberOrgResponse = await request(app.getHttpServer())
+        .post(`/api/v1/test-tenant/${SEC_ORG_OTHER}/privileged`)
+        .set('Cookie', orgOwner.cookies)
+        .send({ organizationId: SEC_ORG })
+        .expect(403);
+
+      expect(memberOrgResponse.body).toMatchObject({
+        status: 403,
+        code: 'ORGANIZATION_FORBIDDEN',
+      });
+
+      const nonMemberOrgResponse = await request(app.getHttpServer())
+        .post(`/api/v1/test-tenant/${ORG_C}/privileged`)
+        .set('Cookie', orgOwner.cookies)
+        .send({ organizationId: SEC_ORG })
+        .expect(403);
+
+      expect(nonMemberOrgResponse.body).toMatchObject({
+        status: 403,
+        code: 'ORGANIZATION_FORBIDDEN',
       });
     });
   });

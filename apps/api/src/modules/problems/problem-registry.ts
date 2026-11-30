@@ -40,6 +40,29 @@ export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
       ],
     },
   },
+  'organization-scope-invalid': {
+    slug: 'organization-scope-invalid',
+    title: 'Organization Scope Invalid',
+    status: 400,
+    description:
+      'The :organizationId route parameter is empty or contains surrounding whitespace.',
+    possibleCauses: [
+      'Passing an empty or whitespace-only organizationId in the path.',
+      'Leading or trailing whitespace in the organizationId path segment.',
+    ],
+    howToFix: [
+      'Provide a trimmed, non-empty organization identifier in the route path.',
+    ],
+    exampleResponse: {
+      type: 'https://api.example.com/api/v1/problems/organization-scope-invalid',
+      title: 'Organization Scope Invalid',
+      status: 400,
+      detail:
+        'Route parameter :organizationId must be a non-empty string without surrounding whitespace',
+      code: 'ORGANIZATION_SCOPE_INVALID',
+      requestId: 'd2e4f6a8-1b3c-4d5e-9f0a-1234567890ab',
+    },
+  },
   'not-found': {
     slug: 'not-found',
     title: 'Resource Not Found',
@@ -132,27 +155,72 @@ export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
       requestId: 'e1f2a3b4-c5d6-e7f8-a9b0-123412341234',
     },
   },
+  'global-forbidden': {
+    slug: 'global-forbidden',
+    title: 'Global Forbidden',
+    status: 403,
+    description:
+      'The authenticated user lacks the required platform-level role or permission.',
+    possibleCauses: [
+      'Caller holds the default user role on a platform admin endpoint.',
+      'Caller role does not include the required platform action.',
+    ],
+    howToFix: [
+      'Request the required platform role from a super administrator.',
+    ],
+    exampleResponse: {
+      type: 'https://api.example.com/api/v1/problems/global-forbidden',
+      title: 'Global Forbidden',
+      status: 403,
+      detail: 'Insufficient platform permissions',
+      code: 'GLOBAL_FORBIDDEN',
+      requestId: 'a9b8c7d6-e5f4-3210-9876-abcdef123456',
+    },
+  },
+  'organization-forbidden': {
+    slug: 'organization-forbidden',
+    title: 'Organization Forbidden',
+    status: 403,
+    description:
+      'The caller is either not a member of the target organization or lacks the required role within it.',
+    possibleCauses: [
+      'User does not belong to the organization specified in the route.',
+      'User membership role (for example, member) lacks the required permission.',
+    ],
+    howToFix: [
+      'Verify the target organizationId in the request URL.',
+      'Ask an organization owner or admin for the required membership role.',
+    ],
+    exampleResponse: {
+      type: 'https://api.example.com/api/v1/problems/organization-forbidden',
+      title: 'Organization Forbidden',
+      status: 403,
+      detail: 'Insufficient permissions in this organization',
+      code: 'ORGANIZATION_FORBIDDEN',
+      requestId: 'f0e1d2c3-b4a5-9f8e-7d6c-554433221100',
+    },
+  },
   'authorization-failed': {
     slug: 'authorization-failed',
     title: 'Authorization Failed',
-    status: 403,
+    status: 500,
     description:
-      'The authenticated user lacks sufficient permissions or tenant scope.',
+      'An internal authorization evaluation, policy, or membership lookup failure prevented completing the check. Responses fail closed as HTTP 500 without exposing internal reasons.',
     possibleCauses: [
-      'User role lacks the required permission.',
-      'Resource belongs to a different organization or tenant.',
+      'Unknown or corrupted role stored on the user or membership.',
+      'Database error during organization membership lookup.',
+      'Conflicting or invalid route authorization metadata.',
     ],
     howToFix: [
-      'Request the required role or permission from an administrator.',
-      'Ensure the active organization scope is set correctly.',
+      'Provide the "requestId" to support to inspect structured server logs.',
     ],
     exampleResponse: {
-      type: 'https://api.example.com/api/v1/problems/authorization-failed',
-      title: 'Forbidden',
-      status: 403,
-      detail: 'You do not have permission to access this resource',
-      code: 'AUTHORIZATION_FAILED',
-      requestId: 'f0e1d2c3-b4a5-9f8e-7d6c-554433221100',
+      type: 'about:blank',
+      title: 'Internal Server Error',
+      status: 500,
+      detail: 'Internal server error',
+      code: 'INTERNAL_SERVER_ERROR',
+      requestId: 'c3d4e5f6-a7b8-4c9d-0e1f-223344556677',
     },
   },
   'internal-server-error': {

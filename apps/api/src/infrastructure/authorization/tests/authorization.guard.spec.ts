@@ -48,6 +48,18 @@ class AnonymousAndAuthorized {
   handler() {}
 }
 
+@AllowAnonymous()
+class AnonymousControllerWithAuthorizedMethod {
+  @Authorize({ scope: 'organization', permissions: { member: ['read'] } })
+  handler() {}
+}
+
+@Authorize({ scope: 'organization', permissions: { member: ['read'] } })
+class AuthorizedControllerWithAnonymousMethod {
+  @AllowAnonymous()
+  handler() {}
+}
+
 class MalformedPolicyRoute {
   @SetMetadata(AUTHORIZATION_POLICY_KEY, { scope: 'tenant' })
   handler() {}
@@ -194,18 +206,12 @@ describe('AuthorizationGuard', () => {
     );
   });
 
-  it('overrides controller policy, honors @AllowAnonymous, and caches membership per request', async () => {
+  it('overrides controller policy and caches membership per request', async () => {
     const platformOverrideReq = createRequest({ params: {} });
     await guard.canActivate(
       createContext(MethodOverridesToPlatform, platformOverrideReq),
     );
     expect(platformOverrideReq.authorization).toEqual({ scope: 'platform' });
-
-    const publicReq = createRequest({ session: undefined });
-    await expect(
-      guard.canActivate(createContext(AnonymousAndAuthorized, publicReq)),
-    ).resolves.toBe(true);
-    expect(publicReq.authorization).toBeUndefined();
 
     const cachedReq = createRequest();
     const ctx = createContext(OrganizationRoute, cachedReq);
@@ -213,4 +219,26 @@ describe('AuthorizationGuard', () => {
     await guard.canActivate(ctx);
     expect(authorization.findMembership).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ['on the same method', AnonymousAndAuthorized],
+    ['on class and method', AnonymousControllerWithAuthorizedMethod],
+    [
+      'on authorized class and anonymous method',
+      AuthorizedControllerWithAnonymousMethod,
+    ],
+  ])(
+    'fails closed when @AllowAnonymous conflicts with @Authorize %s',
+    async (_label, route) => {
+      const req = createRequest();
+      await expectAuthorizationFailureAsync(
+        () => guard.canActivate(createContext(route, req)),
+        'conflicting_access_policy',
+      );
+      expect(authorization.canPlatform).not.toHaveBeenCalled();
+      expect(authorization.canOrganization).not.toHaveBeenCalled();
+      expect(authorization.findMembership).not.toHaveBeenCalled();
+      expect(req.authorization).toBeUndefined();
+    },
+  );
 });

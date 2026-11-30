@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { ApiException } from '../../../common/exceptions/api.exception.js';
 
 type AuthorizationFailureReason =
+  | 'conflicting_access_policy'
   | 'invalid_policy'
   | 'unknown_role'
   | 'unsupported_transport'
