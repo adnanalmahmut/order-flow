@@ -7,17 +7,28 @@ import {
 import type { ConfigType } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { NextFunction, Request, Response } from 'express';
+import { SwaggerModule } from '@nestjs/swagger';
+import { apiReference } from '@scalar/nestjs-api-reference';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
+import { randomBytes } from 'node:crypto';
 
 import { resolveRequestId } from './common/http/request-id.js';
 import { createValidationPipe } from './common/validation/validation.pipe.js';
 import { configs } from './config/index.js';
+import {
+  createBetterAuthOpenApiDocument,
+  createOpenApiDocument,
+} from './openapi/openapi.document.js';
 
 const { httpConfig, securityConfig } = configs;
 
 export interface ConfigureAppOptions {
+  /** Disable Swagger/OpenAPI documentation */
+  disableSwagger?: boolean;
+  /** Disable OpenAPI and Scalar documentation endpoints */
+  disableDocs?: boolean;
   /** Disable logger during tests */
   disableLogger?: boolean;
 }
@@ -80,6 +91,48 @@ export async function configureApp(
     type: VersioningType.URI,
     defaultVersion: '1',
   });
+
+  const docsDisabled = options.disableDocs ?? options.disableSwagger ?? false;
+  if (!docsDisabled) {
+    const openApiDocument = await createOpenApiDocument(app);
+    const authDocument = await createBetterAuthOpenApiDocument(app);
+
+    SwaggerModule.setup('docs', app, openApiDocument, {
+      ui: false,
+    });
+
+    const serveScalar = (
+      request: Request,
+      response: Response,
+      next: NextFunction,
+    ) => {
+      const nonce = randomBytes(16).toString('base64');
+      const reference = apiReference({
+        sources: [
+          { title: 'Business API', slug: 'business', url: '/docs-json' },
+          { title: 'Better Auth', slug: 'auth', url: '/docs-auth-json' },
+        ],
+        pageTitle: 'OrderFlow API Reference',
+        withDefaultFonts: false,
+        nonce,
+      }) as RequestHandler;
+
+      // Authorize Scalar inline bootstrap per response while keeping strict CSP everywhere else.
+      helmet.contentSecurityPolicy({
+        directives: {
+          scriptSrc: ["'self'", `'nonce-${nonce}'`],
+          connectSrc: ["'self'"],
+        },
+      })(request, response, () => reference(request, response, next));
+    };
+
+    const router = app.getHttpAdapter().getInstance();
+    router.get('/docs-auth-json', (_request: Request, response: Response) => {
+      response.json(authDocument);
+    });
+    router.get('/docs', serveScalar);
+    router.get('/docs/', serveScalar);
+  }
 
   return app;
 }

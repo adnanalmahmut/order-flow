@@ -22,6 +22,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Fetch full git history so oasdiff can compare against origin/<base_ref>
+          fetch-depth: 0
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -60,6 +63,39 @@ jobs:
 
       - name: Run E2E Tests (Testcontainers)
         run: pnpm test:e2e
+
+      - name: Contract CI — OpenAPI Drift Check
+        run: pnpm check:openapi-sync
+
+      - name: Contract CI — Prepare OpenAPI baseline
+        if: github.event_name == 'pull_request'
+        id: openapi-baseline
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if git cat-file -e "origin/$BASE_REF:apps/api/openapi.json" 2>/dev/null; then
+            echo "has_base=true" >> "$GITHUB_OUTPUT"
+            git show "origin/$BASE_REF:apps/api/openapi.json" | node --input-type=module -e '
+              import { readFileSync, writeFileSync } from "node:fs";
+              const document = JSON.parse(readFileSync(0, "utf8"));
+              document.paths = Object.fromEntries(Object.entries(document.paths).filter(
+                ([path]) => path !== "/api/auth" && !path.startsWith("/api/auth/")
+              ));
+              writeFileSync(".ci-base-openapi.json", JSON.stringify(document));
+            '
+          else
+            echo "has_base=false" >> "$GITHUB_OUTPUT"
+            echo "Initial OpenAPI baseline; skipping oasdiff breaking-change check."
+          fi
+
+      - name: Contract CI — OpenAPI Breaking Changes Check (oasdiff)
+        if: github.event_name == 'pull_request' && steps.openapi-baseline.outputs.has_base == 'true'
+        uses: oasdiff/oasdiff-action/breaking@v0
+        with:
+          base: '.ci-base-openapi.json'
+          revision: 'HEAD:apps/api/openapi.json'
+          fail-on: 'ERR'
+          err-ignore: '.github/oasdiff.err-ignore.txt'
 
       - name: Build Application
         run: pnpm build

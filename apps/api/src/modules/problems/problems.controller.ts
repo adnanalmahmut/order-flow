@@ -1,12 +1,15 @@
 import { Controller, Get, Headers, Param, Res } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import type { Response } from 'express';
 import { KNOWN_PROBLEMS, type ProblemDoc } from './problem-registry.js';
 
 @AllowAnonymous()
+@ApiTags('Problems')
 @Controller('problems')
 export class ProblemsController {
   @Get()
+  @ApiOperation({ summary: 'List all documented API problem types' })
   getAllProblems(
     @Headers('accept') accept: string | undefined,
     @Res() res: Response,
@@ -26,6 +29,7 @@ export class ProblemsController {
   }
 
   @Get(':slug')
+  @ApiOperation({ summary: 'Get documentation for a specific problem type' })
   getProblemBySlug(
     @Param('slug') slug: string,
     @Headers('accept') accept: string | undefined,
