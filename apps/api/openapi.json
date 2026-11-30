@@ -7,7 +7,14 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStatusResponseDto"
+                }
+              }
+            }
           },
           "429": {
             "description": "Rate limit exceeded",
@@ -51,16 +58,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limit exceeded",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
           "500": {
             "description": "Unexpected server error",
             "content": {
@@ -89,16 +86,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReadinessResponseDto"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Rate limit exceeded",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -136,7 +123,19 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Problem directory returned as JSON or HTML depending on the Accept header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDirectoryResponseDto"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "description": "Rate limit exceeded",
@@ -180,7 +179,19 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Problem type details returned as JSON or HTML depending on the Accept header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDocDto"
+                }
+              },
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "429": {
             "description": "Rate limit exceeded",
@@ -227,6 +238,26 @@
       }
     },
     "schemas": {
+      "AppStatusResponseDto": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "example": "order-flow-api"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok"
+            ]
+          }
+        },
+        "required": [
+          "service",
+          "status"
+        ],
+        "additionalProperties": false
+      },
       "LivenessResponseDto": {
         "type": "object",
         "properties": {
@@ -394,6 +425,75 @@
           "path",
           "code",
           "message"
+        ],
+        "additionalProperties": false
+      },
+      "ProblemDocDto": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "example": "validation-error"
+          },
+          "title": {
+            "type": "string",
+            "example": "Validation Error"
+          },
+          "status": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "example": 400
+          },
+          "description": {
+            "type": "string"
+          },
+          "possibleCauses": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "howToFix": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exampleResponse": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "status",
+          "description",
+          "possibleCauses",
+          "howToFix",
+          "exampleResponse"
+        ],
+        "additionalProperties": false
+      },
+      "ProblemDirectoryResponseDto": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProblemDocDto"
+            }
+          }
+        },
+        "required": [
+          "total",
+          "problems"
         ],
         "additionalProperties": false
       }

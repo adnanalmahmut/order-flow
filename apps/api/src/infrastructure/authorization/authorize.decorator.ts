@@ -1,7 +1,5 @@
 import { applyDecorators, SetMetadata, UseGuards } from '@nestjs/common';
-import { ApiCookieAuth, ApiExtension } from '@nestjs/swagger';
 import type { GlobalResource, OrganizationResource } from '@repo/authz-policy';
-import { ApiProblemResponses } from '../../openapi/problem-responses.js';
 import { AUTHORIZATION_POLICY_KEY } from './authorization.constants.js';
 import { AuthorizationGuard } from './authorization.guard.js';
 import { assertAuthorizationPolicy } from './authorization.service.js';
@@ -32,19 +30,5 @@ export function Authorize<const P extends AuthorizationPolicy>(
   return applyDecorators(
     SetMetadata(AUTHORIZATION_POLICY_KEY, snapshot),
     UseGuards(AuthorizationGuard),
-    ApiCookieAuth(),
-    ApiExtension('x-authorization', snapshot),
-    ApiProblemResponses(
-      snapshot.scope === 'organization'
-        ? {
-            400: 'Missing or invalid organization scope',
-            401: 'Authentication required',
-            403: 'Forbidden',
-          }
-        : {
-            401: 'Authentication required',
-            403: 'Forbidden',
-          },
-    ),
   );
 }

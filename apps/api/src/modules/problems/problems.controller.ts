@@ -1,5 +1,10 @@
 import { Controller, Get, Headers, Param, Res } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  getSchemaPath,
+} from '@nestjs/swagger';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import type { Response } from 'express';
 import { KNOWN_PROBLEMS, type ProblemDoc } from './problem-registry.js';
@@ -10,6 +15,18 @@ import { KNOWN_PROBLEMS, type ProblemDoc } from './problem-registry.js';
 export class ProblemsController {
   @Get()
   @ApiOperation({ summary: 'List all documented API problem types' })
+  @ApiOkResponse({
+    description:
+      'Problem directory returned as JSON or HTML depending on the Accept header.',
+    content: {
+      'application/json': {
+        schema: { $ref: getSchemaPath('ProblemDirectoryResponseDto') },
+      },
+      'text/html': {
+        schema: { type: 'string' },
+      },
+    },
+  })
   getAllProblems(
     @Headers('accept') accept: string | undefined,
     @Res() res: Response,
@@ -30,6 +47,18 @@ export class ProblemsController {
 
   @Get(':slug')
   @ApiOperation({ summary: 'Get documentation for a specific problem type' })
+  @ApiOkResponse({
+    description:
+      'Problem type details returned as JSON or HTML depending on the Accept header.',
+    content: {
+      'application/json': {
+        schema: { $ref: getSchemaPath('ProblemDocDto') },
+      },
+      'text/html': {
+        schema: { type: 'string' },
+      },
+    },
+  })
   getProblemBySlug(
     @Param('slug') slug: string,
     @Headers('accept') accept: string | undefined,

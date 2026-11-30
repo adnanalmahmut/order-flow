@@ -1,12 +1,29 @@
-export interface ProblemDoc {
-  slug: string;
-  title: string;
-  status: number;
-  description: string;
-  possibleCauses: string[];
-  howToFix: string[];
-  exampleResponse: Record<string, unknown>;
-}
+import { z } from 'zod';
+
+export const ProblemDocSchema = z
+  .object({
+    slug: z.string().meta({ example: 'validation-error' }),
+    title: z.string().meta({ example: 'Validation Error' }),
+    status: z.number().int().meta({ example: 400 }),
+    description: z.string(),
+    possibleCauses: z.array(z.string()),
+    howToFix: z.array(z.string()),
+    exampleResponse: z.record(z.string(), z.unknown()),
+  })
+  .meta({ id: 'ProblemDocDto' });
+
+export type ProblemDoc = z.infer<typeof ProblemDocSchema>;
+
+export const ProblemDirectoryResponseSchema = z
+  .object({
+    total: z.number().int().nonnegative(),
+    problems: z.array(ProblemDocSchema),
+  })
+  .meta({ id: 'ProblemDirectoryResponseDto' });
+
+export type ProblemDirectoryResponseDto = z.infer<
+  typeof ProblemDirectoryResponseSchema
+>;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
   'validation-error': {
