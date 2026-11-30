@@ -11,29 +11,30 @@ import {
   vi,
 } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
+import { createTestApp } from '../support/create-test-app.js';
 
 describe('App (E2E)', () => {
   let app: NestExpressApplication;
+  let closeApp: () => Promise<void>;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleRef.createNestApplication<NestExpressApplication>();
-    await app.init();
+    const context = await createTestApp();
+    app = context.app;
+    closeApp = context.close;
   });
 
   afterEach(() => vi.unstubAllEnvs());
 
   afterAll(async () => {
-    if (app) {
-      await app.close();
+    if (closeApp) {
+      await closeApp();
     }
   });
 
-  it('GET / returns service status', async () => {
-    const response = await request(app.getHttpServer()).get('/').expect(200);
+  it('GET /api/v1 returns service status', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/v1')
+      .expect(200);
 
     expect(response.body).toEqual({
       service: 'order-flow-api',
