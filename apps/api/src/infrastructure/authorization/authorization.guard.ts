@@ -48,12 +48,15 @@ export class AuthorizationGuard implements CanActivate {
       ALLOW_ANONYMOUS_METADATA_KEY,
       [context.getHandler(), context.getClass()],
     );
-    if (isPublic) return true;
-
     const policy = this.reflector.getAllAndOverride<unknown>(
       AUTHORIZATION_POLICY_KEY,
       [context.getHandler(), context.getClass()],
     );
+
+    if (isPublic && policy !== undefined) {
+      throw new AuthorizationFailedException('conflicting_access_policy');
+    }
+    if (isPublic) return true;
     if (policy === undefined) return true;
     assertAuthorizationPolicy(policy);
     if (context.getType() !== 'http') {
