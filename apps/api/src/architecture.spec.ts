@@ -130,18 +130,27 @@ describe('Architecture boundaries (dependency-cruiser)', () => {
     expect(rules).toContain('no-controller-direct-database');
   });
 
-  it('blocks cross-module repository and internal imports while allowing public facades', () => {
+  it('blocks cross-module repository, tables, event handlers, and internal imports while allowing public facades and event contracts', () => {
     const root = createFixtureWorkspace({
       'apps/api/src/modules/catalog/catalog.repository.ts':
         'export class CatalogRepository {}\n',
+      'apps/api/src/modules/catalog/catalog.tables.ts':
+        'export const catalogItems = {};\n',
       'apps/api/src/modules/catalog/catalog.service.ts':
         'export class CatalogService {}\n',
       'apps/api/src/modules/catalog/catalog.facade.ts':
         'export class CatalogFacade {}\n',
+      'apps/api/src/modules/catalog/events/item-updated.event.ts':
+        'export interface ItemUpdatedEvent { id: string }\n',
+      'apps/api/src/modules/catalog/events/item-updated.handler.ts':
+        'export class ItemUpdatedHandler {}\n',
       'apps/api/src/modules/checkout/checkout.service.ts': [
         "import '../catalog/catalog.repository.js';",
+        "import '../catalog/catalog.tables.js';",
         "import '../catalog/catalog.service.js';",
+        "import '../catalog/events/item-updated.handler.js';",
         "import '../catalog/catalog.facade.js';",
+        "import '../catalog/events/item-updated.event.js';",
         'export class CheckoutService {}',
       ].join('\n'),
     });
@@ -160,28 +169,53 @@ describe('Architecture boundaries (dependency-cruiser)', () => {
       violations.some(
         (v) =>
           v.rule.name === 'no-cross-module-internals' &&
+          v.to.endsWith('catalog.tables.ts'),
+      ),
+    ).toBe(true);
+    expect(
+      violations.some(
+        (v) =>
+          v.rule.name === 'no-cross-module-internals' &&
           v.to.endsWith('catalog.service.ts'),
+      ),
+    ).toBe(true);
+    expect(
+      violations.some(
+        (v) =>
+          v.rule.name === 'no-cross-module-internals' &&
+          v.to.endsWith('item-updated.handler.ts'),
       ),
     ).toBe(true);
     expect(violations.some((v) => v.to.endsWith('catalog.facade.ts'))).toBe(
       false,
     );
+    expect(violations.some((v) => v.to.endsWith('item-updated.event.ts'))).toBe(
+      false,
+    );
   });
 
-  it('blocks common and infrastructure layers from importing business modules', () => {
+  it('blocks common, config, and infrastructure layers from restricted imports', () => {
     const root = createFixtureWorkspace({
       'apps/api/src/modules/orders/orders.facade.ts':
         'export class OrdersFacade {}\n',
+      'apps/api/src/infrastructure/database/database.constants.ts':
+        "export const POSTGRES_POOL = Symbol('POSTGRES_POOL');\n",
       'apps/api/src/common/bad-helper.ts':
         "import '../modules/orders/orders.facade.js';\nexport const bad = 1;\n",
       'apps/api/src/infrastructure/mail/bad-adapter.ts':
         "import '../../modules/orders/orders.facade.js';\nexport const bad = 2;\n",
+      'apps/api/src/config/bad-module.config.ts':
+        "import '../modules/orders/orders.facade.js';\nexport const bad = 3;\n",
+      'apps/api/src/config/bad-infra.config.ts':
+        "import '../infrastructure/database/database.constants.js';\nexport const bad = 4;\n",
     });
 
     const result = runDepcruise(root, ['apps/api/src']);
     const rules = result.summary.violations.map((v) => v.rule.name);
     expect(rules).toContain('no-common-to-modules');
     expect(rules).toContain('no-infrastructure-to-modules');
+    expect(rules).toContain('no-config-to-modules');
+    expect(rules).toContain('no-config-to-infrastructure');
   });
 
   it('blocks production code from importing test files', () => {

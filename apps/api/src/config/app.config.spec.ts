@@ -9,13 +9,27 @@ describe('appConfig', () => {
     vi.stubEnv('PORT', undefined);
     vi.stubEnv('APP_NAME', undefined);
     vi.stubEnv('APP_URL', undefined);
+    vi.stubEnv('DOCS_ENABLED', undefined);
 
     expect(appConfig()).toEqual({
       env: 'development',
       port: 4000,
       name: DEFAULT_APPLICATION_NAME,
       url: undefined,
+      docsEnabled: true,
     });
+  });
+
+  it('disables docs by default in production and staging unless explicitly enabled', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('DOCS_ENABLED', undefined);
+    expect(appConfig().docsEnabled).toBe(false);
+
+    vi.stubEnv('NODE_ENV', 'staging');
+    expect(appConfig().docsEnabled).toBe(false);
+
+    vi.stubEnv('DOCS_ENABLED', 'true');
+    expect(appConfig().docsEnabled).toBe(true);
   });
 
   it('parses valid environment overrides', () => {
@@ -23,12 +37,14 @@ describe('appConfig', () => {
     vi.stubEnv('PORT', '8080');
     vi.stubEnv('APP_NAME', 'order-flow');
     vi.stubEnv('APP_URL', 'https://api.example.test');
+    vi.stubEnv('DOCS_ENABLED', 'false');
 
     expect(appConfig()).toEqual({
       env: 'production',
       port: 8080,
       name: 'order-flow',
       url: 'https://api.example.test',
+      docsEnabled: false,
     });
   });
 

@@ -2,22 +2,25 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, type ConfigType } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { DrizzleModule } from '@nestjs/drizzle';
+import { RedisToken } from '@nestjs-redis/client';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool } from 'pg';
+import type { RedisClientType } from 'redis';
 
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { configurations, throttlingConfig } from './config/index.js';
-import { POSTGRES_POOL } from './infrastructure/database/database.constants.js';
-import { DatabaseModule } from './infrastructure/database/database.module.js';
-import { appRelations } from './infrastructure/database/schema/index.js';
+import { appRelations } from './database.schema.js';
 import { AuthenticationInfrastructureModule } from './infrastructure/authentication/authentication.module.js';
 import { AuthorizationModule } from './infrastructure/authorization/authorization.module.js';
+import { POSTGRES_POOL } from './infrastructure/database/database.constants.js';
+import { DatabaseModule } from './infrastructure/database/database.module.js';
 import { HealthModule } from './infrastructure/health/health.module.js';
 import { LoggingModule } from './infrastructure/logging/logging.module.js';
 import { RedisInfrastructureModule } from './infrastructure/redis/redis.module.js';
+import { RedisThrottlerStorage } from './infrastructure/throttling/redis-throttler.storage.js';
 import { ProblemsModule } from './modules/problems/problems.module.js';
 
 @Module({
@@ -43,14 +46,19 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
       }),
     }),
     ThrottlerModule.forRootAsync({
-      inject: [throttlingConfig.KEY],
-      useFactory: (config: ConfigType<typeof throttlingConfig>) => ({
+      imports: [RedisInfrastructureModule],
+      inject: [throttlingConfig.KEY, RedisToken()],
+      useFactory: (
+        config: ConfigType<typeof throttlingConfig>,
+        redis: RedisClientType,
+      ) => ({
         throttlers: [
           {
             ttl: config.ttl,
             limit: config.limit,
           },
         ],
+        storage: new RedisThrottlerStorage(redis),
       }),
     }),
     AuthenticationInfrastructureModule,

@@ -36,21 +36,22 @@ Dependencies flow strictly downward and inward through explicit boundaries:
 | `apps/api/src/common/` | Error hierarchy, Zod validation pipe, exception filter, request ID | `@nestjs/common`, `zod`, other `common/` modules | `modules/`, `infrastructure/` |
 | `apps/api/src/config/` | Typed Zod env schemas (`AppConfig`, `AuthConfig`, `DatabaseConfig`, etc.) | `@nestjs/config`, `zod` | `modules/`, `infrastructure/` |
 | `apps/api/src/infrastructure/` | Postgres/Drizzle, Redis, Mail, Auth, Authorization Guard, Health, Pino logging | `common/`, `config/`, `packages/*`, `openapi/` (route decorators), `infrastructure/` | `modules/` |
-| `apps/api/src/modules/<name>/` | Vertical domain capabilities (HTTP controllers, services, repositories, DTOs) | `common/`, `config/`, `infrastructure/`, `openapi/`, `packages/*`, public facades of other modules | Private internals (`*.repository.ts`, `*.service.ts`, internal helpers) of another module |
-| Composition Root (`app.module.ts`, `app.setup.ts`, `openapi/export-openapi.ts`) | Wiring modules, global filters/guards, OpenAPI document assembly | All application modules and infrastructure modules | Test files (`*.spec.ts`, `test/`) except `export-openapi.ts` testing stubs |
+| `apps/api/src/modules/<name>/` | Vertical domain capabilities (HTTP controllers, services, repositories, tables, DTOs) | `common/`, `config/`, `infrastructure/`, `openapi/`, `packages/*`, public facades/contracts/events of other modules | Private internals (`*.repository.ts`, `*.service.ts`, `*.tables.ts`, `events/*.handler.ts`, internal helpers) of another module |
+| Composition Root (`app.module.ts`, `app.setup.ts`, `database.schema.ts`, `openapi/export-openapi.ts`) | Wiring modules, global filters/guards, Drizzle schemas/relations, OpenAPI document assembly | All application modules and infrastructure modules | Test files (`*.spec.ts`, `test/`) except `export-openapi.ts` testing stubs |
 
-## 3. Practical Modular Monolith Style
+## 3. Database Ownership & Practical Modular Monolith Style
 
 OrderFlow does not mandate DDD, CQRS, or Hexagonal Architecture across every module by default:
 
 - Simple modules use a straightforward **Controller -> Service -> Repository** (or Registry) flow.
 - Complex modules (such as Multi-Store Checkout, Orders, or Payments) may introduce domain helpers or internal sublayers behind the same public boundary.
+- **Database Ownership:** Better Auth tables stay under `apps/api/src/infrastructure/database/schema/`. Each business module owns its own `<module>.tables.ts` file inside `apps/api/src/modules/<name>/`, while `apps/api/src/database.schema.ts` and `apps/api/drizzle.config.ts` compose schemas and relations centrally. Other modules cannot import another module's `*.tables.ts` directly.
 - Cross-module communication goes only through explicit public entrypoints:
   - `index.ts`
   - `<module>.module.ts`
   - `<module>.facade.ts`
   - `<module>.contract.ts`
-  - `public/`, `contracts/`, or `events/` directories
+  - `public/`, `contracts/` directories, or `events/*.event.ts` contracts (handlers stay private)
 
 All boundaries are verified statically by `.dependency-cruiser.cjs` via `pnpm architecture:check` and `src/architecture.spec.ts`.
 
