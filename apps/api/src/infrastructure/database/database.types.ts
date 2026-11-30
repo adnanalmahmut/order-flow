@@ -1,6 +1,6 @@
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import type { appRelations } from './schema/index.js';
+import type { appRelations } from '../../database.schema.js';
 
 export type Database = NodePgDatabase<typeof appRelations>;
 export type DatabaseTransaction = Parameters<
