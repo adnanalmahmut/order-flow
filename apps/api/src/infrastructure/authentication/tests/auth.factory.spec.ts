@@ -1,9 +1,9 @@
 import type { BetterAuthOptions } from 'better-auth';
 import { getCookies } from 'better-auth/cookies';
 import type { RedisClientType } from 'redis';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Database } from '../../database/database.types.js';
-import { createAuth } from '../auth.factory.js';
+import { canCreateOrganization, createAuth } from '../auth.factory.js';
 
 it('routes Better Auth diagnostics through a logger without arbitrary messages or error arguments', () => {
   const logger = {
@@ -18,7 +18,6 @@ it('routes Better Auth diagnostics through a logger without arbitrary messages o
       baseURL: 'http://localhost:4000',
       trustedOrigins: ['http://localhost:3000'],
       rateLimitEnabled: true,
-      allowUserToCreateOrganization: false,
       cookies: {
         sessionTokenName: '__Host-custom_session_token',
         secure: true,
@@ -77,7 +76,6 @@ it.each([
         baseURL,
         trustedOrigins: ['http://localhost:3000'],
         rateLimitEnabled: false,
-        allowUserToCreateOrganization: false,
         cookies: {
           sessionTokenName: name,
           secure: true,
@@ -103,3 +101,19 @@ it.each([
     }
   },
 );
+
+describe('canCreateOrganization', () => {
+  it.each([
+    ['user', false],
+    ['admin', true],
+    ['super_admin', true],
+    ['user,admin', true],
+    ['ghost', false],
+    ['admin,ghost', false],
+    ['__proto__', false],
+    ['', false],
+    [undefined, false],
+  ])('evaluates role %s as %s', (role, expected) => {
+    expect(canCreateOrganization({ role })).toBe(expected);
+  });
+});

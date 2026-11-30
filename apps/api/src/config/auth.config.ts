@@ -17,10 +17,6 @@ const schema = z
         'BETTER_AUTH_URL must use HTTP or HTTPS',
       ),
 
-    BETTER_AUTH_ALLOW_USER_TO_CREATE_ORGANIZATION: z
-      .stringbool()
-      .default(false),
-
     BETTER_AUTH_SESSION_COOKIE_NAME: z
       .string()
       .trim()
@@ -81,8 +77,6 @@ export default registerAs('auth', () => {
     secret: env.BETTER_AUTH_SECRET,
     rateLimitEnabled: env.BETTER_AUTH_RATE_LIMIT_ENABLED,
     baseURL: env.BETTER_AUTH_URL,
-    allowUserToCreateOrganization:
-      env.BETTER_AUTH_ALLOW_USER_TO_CREATE_ORGANIZATION,
     cookies: {
       sessionTokenName: env.BETTER_AUTH_SESSION_COOKIE_NAME,
       secure: true as const,
