@@ -8,6 +8,7 @@ import {
   Version,
 } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -24,6 +25,7 @@ const ProbeResponseSchema = z.object({
   quantity: z.number(),
 });
 
+@AllowAnonymous()
 @Controller('http-probe')
 class HttpProbeController {
   @Get()
