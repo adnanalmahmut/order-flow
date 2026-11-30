@@ -16,7 +16,13 @@ it('keeps authentication credentials and query tokens out of HTTP logs', async (
   });
 
   const { pinoHttp: options } = createLoggerOptions(
-    { env: 'test', name: 'test', port: 4000, url: undefined },
+    {
+      env: 'test',
+      name: 'test',
+      port: 4000,
+      url: undefined,
+      docsEnabled: true,
+    },
     { level: 'info', pretty: false },
   );
 
@@ -38,7 +44,10 @@ it('keeps authentication credentials and query tokens out of HTTP logs', async (
         id: 'LOG_PRIVATE_MARKER',
       },
       token: 'LOG_PRIVATE_MARKER',
+      accessToken: 'LOG_PRIVATE_MARKER',
+      refreshToken: 'LOG_PRIVATE_MARKER',
       password: 'LOG_PRIVATE_MARKER',
+      connectionString: 'LOG_PRIVATE_MARKER',
     });
 
     res.end('ok');
@@ -47,6 +56,7 @@ it('keeps authentication credentials and query tokens out of HTTP logs', async (
   await request(server)
     .get('/api/auth/verify-email?token=LOG_PRIVATE_MARKER')
     .set('Authorization', 'Bearer LOG_PRIVATE_MARKER')
+    .set('X-API-Key', 'LOG_PRIVATE_MARKER')
     .set('Cookie', 'session=LOG_PRIVATE_MARKER')
     .expect(200);
 

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
-import authConfig from './auth.config.js';
+import authConfig, { DEFAULT_DEVELOPMENT_AUTH_SECRET } from './auth.config.js';
 
 beforeEach(() => {
   vi.stubEnv('NODE_ENV', 'test');
@@ -109,3 +109,23 @@ it('rejects a valid parent domain even when sharing is disabled', () => {
   vi.stubEnv('BETTER_AUTH_COOKIE_DOMAIN', ' .EXAMPLE.TEST ');
   expect(() => authConfig()).toThrow();
 });
+
+it.each(['production', 'staging'])(
+  'rejects disabling auth rate limiting in %s',
+  (environment) => {
+    vi.stubEnv('NODE_ENV', environment);
+    vi.stubEnv('BETTER_AUTH_URL', 'https://api.example.test');
+    vi.stubEnv('BETTER_AUTH_RATE_LIMIT_ENABLED', 'false');
+    expect(() => authConfig()).toThrow(ZodError);
+  },
+);
+
+it.each(['production', 'staging'])(
+  'rejects the default development auth secret in %s',
+  (environment) => {
+    vi.stubEnv('NODE_ENV', environment);
+    vi.stubEnv('BETTER_AUTH_URL', 'https://api.example.test');
+    vi.stubEnv('BETTER_AUTH_SECRET', DEFAULT_DEVELOPMENT_AUTH_SECRET);
+    expect(() => authConfig()).toThrow(ZodError);
+  },
+);

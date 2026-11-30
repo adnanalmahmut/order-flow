@@ -8,7 +8,8 @@ const PUBLIC_MODULE_SURFACE = [
   '^apps/api/src/modules/[^/]+/[^/]+\\.module\\.ts$',
   '^apps/api/src/modules/[^/]+/[^/]+\\.facade\\.ts$',
   '^apps/api/src/modules/[^/]+/[^/]+\\.contract\\.ts$',
-  '^apps/api/src/modules/[^/]+/(public|contracts|events)/',
+  '^apps/api/src/modules/[^/]+/(public|contracts)/',
+  '^apps/api/src/modules/[^/]+/events/.*\\.event\\.ts$',
 ];
 
 /** @type {import('dependency-cruiser').IConfiguration} */
@@ -96,6 +97,30 @@ module.exports = {
       },
       to: {
         path: '^apps/api/src/modules/',
+      },
+    },
+    {
+      name: 'no-config-to-modules',
+      severity: 'error',
+      comment: 'Configuration schemas must never depend on business modules.',
+      from: {
+        path: '^apps/api/src/config/',
+        pathNot: TEST_FILE_OR_DIR,
+      },
+      to: {
+        path: '^apps/api/src/modules/',
+      },
+    },
+    {
+      name: 'no-config-to-infrastructure',
+      severity: 'error',
+      comment: 'Configuration schemas must never depend on runtime infrastructure adapters.',
+      from: {
+        path: '^apps/api/src/config/',
+        pathNot: TEST_FILE_OR_DIR,
+      },
+      to: {
+        path: '^apps/api/src/infrastructure/',
       },
     },
     {

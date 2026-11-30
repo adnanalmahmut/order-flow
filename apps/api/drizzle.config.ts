@@ -9,7 +9,10 @@ if (!databaseUrl) {
 
 export default defineConfig({
   dialect: 'postgresql',
-  schema: './src/infrastructure/database/schema/*.schema.ts',
+  schema: [
+    './src/infrastructure/database/schema/*.schema.ts',
+    './src/modules/**/*.tables.ts',
+  ],
   out: './drizzle',
   dbCredentials: {
     url: databaseUrl,

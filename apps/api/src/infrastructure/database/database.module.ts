@@ -14,9 +14,9 @@ import { DatabaseLifecycle } from './database.lifecycle.js';
       useFactory: (config: ConfigType<typeof databaseConfig>): Pool => {
         return new Pool({
           connectionString: config.url,
-          max: 10,
-          connectionTimeoutMillis: 2_000,
-          idleTimeoutMillis: 30_000,
+          max: config.pool.max,
+          connectionTimeoutMillis: config.pool.connectionTimeoutMillis,
+          idleTimeoutMillis: config.pool.idleTimeoutMillis,
         });
       },
     },

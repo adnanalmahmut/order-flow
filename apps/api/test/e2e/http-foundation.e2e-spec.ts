@@ -4,11 +4,13 @@ import {
   Get,
   HttpCode,
   Post,
+  Req,
   SerializeOptions,
   Version,
 } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+import type { Request } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -31,6 +33,11 @@ class HttpProbeController {
   @Get()
   v1Read() {
     return { version: 'v1' };
+  }
+
+  @Get('client-ip')
+  clientIp(@Req() req: Request) {
+    return { ip: req.ip };
   }
 
   @Version('2')
@@ -162,6 +169,36 @@ describe('HTTP Foundation (E2E)', () => {
         trustedOrigin,
       );
       expect(response.headers['access-control-allow-credentials']).toBe('true');
+    });
+
+    it('respects X-Forwarded-For only when HTTP_TRUST_PROXY is enabled', async () => {
+      const untrusted = await request(app.getHttpServer())
+        .get('/api/v1/http-probe/client-ip')
+        .set('X-Forwarded-For', '203.0.113.10')
+        .expect(200);
+      expect(untrusted.body.ip).not.toBe('203.0.113.10');
+
+      const previous = process.env.HTTP_TRUST_PROXY;
+      process.env.HTTP_TRUST_PROXY = 'true';
+      const proxied = await createTestApp({
+        options: { disableLogger: true },
+        extraControllers: [HttpProbeController],
+      });
+
+      try {
+        const trusted = await request(proxied.app.getHttpServer())
+          .get('/api/v1/http-probe/client-ip')
+          .set('X-Forwarded-For', '203.0.113.10')
+          .expect(200);
+        expect(trusted.body.ip).toBe('203.0.113.10');
+      } finally {
+        if (previous === undefined) {
+          delete process.env.HTTP_TRUST_PROXY;
+        } else {
+          process.env.HTTP_TRUST_PROXY = previous;
+        }
+        await proxied.close();
+      }
     });
   });
 });

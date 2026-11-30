@@ -20,7 +20,18 @@
     "db:generate": "pnpm --filter @app/api db:generate",
     "db:migrate": "pnpm --filter @app/api db:migrate",
     "db:check": "pnpm --filter @app/api db:check",
-    "db:studio": "pnpm --filter @app/api db:studio"
+    "db:studio": "pnpm --filter @app/api db:studio",
+    "infra:dev:up": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml up -d --wait",
+    "infra:dev:down": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml down",
+    "infra:dev:restart": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml restart",
+    "infra:dev:ps": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml ps",
+    "infra:dev:logs": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml logs -f",
+    "infra:dev:pull": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml pull",
+    "infra:dev:config": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml config",
+    "infra:dev:reset": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml down -v",
+    "db:dev:logs": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml logs -f postgres",
+    "db:dev:ready": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml exec postgres sh -c 'pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"'",
+    "db:dev:shell": "docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml exec postgres sh -c 'psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\"'"
   },
   "devDependencies": {
     "dependency-cruiser": "^18.9.0"
