@@ -1,9 +1,14 @@
 import { Injectable } from '@nestjs/common';
+import { z } from 'zod';
 
-export interface AppStatus {
-  service: string;
-  status: 'ok';
-}
+export const AppStatusResponseSchema = z
+  .object({
+    service: z.string().meta({ example: 'order-flow-api' }),
+    status: z.enum(['ok']),
+  })
+  .meta({ id: 'AppStatusResponseDto' });
+
+export type AppStatus = z.infer<typeof AppStatusResponseSchema>;
 
 @Injectable()
 export class AppService {
