@@ -7,6 +7,8 @@
     "build": "pnpm -r build",
     "dev:api": "pnpm --filter @app/api start:dev",
     "build:api": "pnpm --filter @app/api build",
+    "export:openapi": "pnpm --filter @app/api export:openapi",
+    "check:openapi-sync": "pnpm export:openapi && git diff --exit-code -- apps/api/openapi.json",
     "test": "pnpm --filter @app/api test",
     "test:e2e": "pnpm --filter @app/api test:e2e",
     "test:integration": "pnpm --filter @app/api test:integration",
