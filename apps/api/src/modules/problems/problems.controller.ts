@@ -1,7 +1,9 @@
 import { Controller, Get, Headers, Param, Res } from '@nestjs/common';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import type { Response } from 'express';
 import { KNOWN_PROBLEMS, type ProblemDoc } from './problem-registry.js';
 
+@AllowAnonymous()
 @Controller('problems')
 export class ProblemsController {
   @Get()

@@ -1,4 +1,5 @@
 import type { Type } from '@nestjs/common';
+import { InMemoryMailTransport, MailTransport } from '@nestjs/mail';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import {
   Test,
@@ -19,6 +20,7 @@ export interface CreateTestAppConfig {
 export interface TestAppContext {
   app: NestExpressApplication;
   moduleRef: TestingModule;
+  mailbox: InMemoryMailTransport;
   close: () => Promise<void>;
 }
 
@@ -28,10 +30,13 @@ export interface TestAppContext {
 export async function createTestApp(
   config: CreateTestAppConfig = {},
 ): Promise<TestAppContext> {
+  const mailbox = new InMemoryMailTransport();
   let builder = Test.createTestingModule({
     imports: [AppModule],
     controllers: config.extraControllers ?? [],
-  });
+  })
+    .overrideProvider(MailTransport)
+    .useValue(mailbox);
 
   if (config.customizeBuilder) {
     builder = config.customizeBuilder(builder);
@@ -53,6 +58,7 @@ export async function createTestApp(
   return {
     app,
     moduleRef,
+    mailbox,
     close: async () => {
       await app.close();
     },

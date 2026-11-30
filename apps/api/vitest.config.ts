@@ -7,6 +7,10 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
+    env: {
+      MAIL_TRANSPORT: 'local',
+      MAIL_FROM: 'no-reply@example.test',
+    },
     include: ['src/**/*.spec.ts'],
     exclude: [
       '**/*.integration.spec.ts',

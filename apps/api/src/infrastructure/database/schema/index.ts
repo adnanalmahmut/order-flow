@@ -1,3 +1,2 @@
-import { defineRelations } from 'drizzle-orm';
-
-export const appRelations = defineRelations({}, () => ({}));
+export * from './auth.schema.js';
+export { appRelations } from './auth.relations.js';

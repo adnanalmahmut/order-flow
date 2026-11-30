@@ -1,5 +1,7 @@
 import {
+  RequestMethod,
   StandardSchemaSerializerInterceptor,
+  VERSION_NEUTRAL,
   VersioningType,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
@@ -21,8 +23,8 @@ export interface ConfigureAppOptions {
 }
 
 /**
- * Applies global HTTP settings (Logging, Request ID, Security, Body limits,
- * Proxy, CORS, CSRF, Validation, Serialization, Prefix, Versioning).
+ * Applies global HTTP settings (Logging, Request ID, Security, Proxy,
+ * CORS, CSRF, Validation, Serialization, Prefix, Versioning).
  */
 export async function configureApp(
   app: NestExpressApplication,
@@ -44,12 +46,6 @@ export async function configureApp(
 
   app.use(helmet());
 
-  app.useBodyParser('json', { limit: httpConf.body.jsonLimit });
-  app.useBodyParser('urlencoded', {
-    limit: httpConf.body.urlencodedLimit,
-    extended: true,
-  });
-
   if (httpConf.trustProxy) {
     app.set('trust proxy', httpConf.trustProxy);
   }
@@ -59,8 +55,17 @@ export async function configureApp(
     credentials: true,
   });
 
+  // Better Auth owns CSRF on its version-neutral namespace and receives the raw body.
   app.enableCsrfProtection({
     trustedOrigins: security.trustedOrigins,
+    exclude: [
+      { path: 'auth', method: RequestMethod.ALL, version: VERSION_NEUTRAL },
+      {
+        path: 'auth/{*path}',
+        method: RequestMethod.ALL,
+        version: VERSION_NEUTRAL,
+      },
+    ],
   });
 
   app.useGlobalPipes(createValidationPipe());

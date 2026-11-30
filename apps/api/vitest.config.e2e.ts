@@ -11,8 +11,17 @@ export default defineConfig({
     globalSetup: ['./test/support/test-environment.ts'],
     fileParallelism: false,
     env: {
+      MAIL_TRANSPORT: 'local',
+      MAIL_FROM: 'no-reply@example.test',
       LOG_LEVEL: 'silent',
       TRUSTED_ORIGINS: 'http://localhost:3000',
+      BETTER_AUTH_RATE_LIMIT_ENABLED: 'false',
+      BETTER_AUTH_SECRET:
+        'test-better-auth-secret-min-32-chars-long-for-testing',
+      BETTER_AUTH_URL: 'http://localhost:4000',
+      BETTER_AUTH_SESSION_COOKIE_NAME: '__Host-test_session_token',
+      BETTER_AUTH_CROSS_SUBDOMAIN_COOKIES_ENABLED: 'false',
+      BETTER_AUTH_COOKIE_DOMAIN: '',
     },
     testTimeout: 30000,
     hookTimeout: 60000,
