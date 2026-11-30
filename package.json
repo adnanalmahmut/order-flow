@@ -9,9 +9,14 @@
     "build:api": "pnpm --filter @app/api build",
     "test": "pnpm --filter @app/api test",
     "test:e2e": "pnpm --filter @app/api test:e2e",
+    "test:integration": "pnpm --filter @app/api test:integration",
     "lint": "pnpm --filter @app/api lint",
     "format": "pnpm --filter @app/api format",
     "format:check": "pnpm --filter @app/api format:check",
-    "typecheck": "pnpm --filter @app/api exec tsc --noEmit && pnpm --filter @app/api exec tsc --noEmit -p test/tsconfig.json"
+    "typecheck": "pnpm --filter @app/api exec tsc --noEmit && pnpm --filter @app/api exec tsc --noEmit -p test/tsconfig.json",
+    "db:generate": "pnpm --filter @app/api db:generate",
+    "db:migrate": "pnpm --filter @app/api db:migrate",
+    "db:check": "pnpm --filter @app/api db:check",
+    "db:studio": "pnpm --filter @app/api db:studio"
   }
 }
