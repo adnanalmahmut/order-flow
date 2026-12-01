@@ -11,6 +11,7 @@ import type {
 export const globalStatements = {
   category: ['manage'],
   checkout: ['list', 'read'],
+  payment: ['list', 'read', 'reconcile'],
   store: ['inspect', 'suspend', 'reactivate'],
   merchantApplication: ['list', 'read', 'approve', 'reject'],
   user: [
@@ -66,6 +67,7 @@ export const globalRoleDefinitions: Record<
       session: ['list', 'revoke'],
       category: ['manage'],
       checkout: ['list', 'read'],
+      payment: ['list', 'read', 'reconcile'],
       store: ['inspect', 'suspend', 'reactivate'],
       merchantApplication: ['list', 'read', 'approve', 'reject'],
       organization: ['create', 'list', 'read', 'update'],
@@ -79,6 +81,7 @@ export const globalRoleDefinitions: Record<
       session: ['list', 'revoke'],
       category: ['manage'],
       checkout: ['list', 'read'],
+      payment: ['list', 'read', 'reconcile'],
       store: ['inspect', 'suspend', 'reactivate'],
       merchantApplication: ['list', 'read', 'approve', 'reject'],
       organization: ['create', 'list', 'read', 'update'],

@@ -26,6 +26,217 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'payment-not-found': {
+    slug: 'payment-not-found',
+    title: 'Payment Not Found',
+    status: 404,
+    description: 'Payment not found.',
+    possibleCauses: [
+      'The payment identifier or checkout payment does not exist or belongs to another user.',
+    ],
+    howToFix: ['Verify the checkout or payment identifier and ownership.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-not-found',
+      title: 'Payment Not Found',
+      status: 404,
+      detail: 'Payment not found.',
+      code: 'PAYMENT_NOT_FOUND',
+      requestId: 'example-request',
+    },
+  },
+  'payment-customer-ineligible': {
+    slug: 'payment-customer-ineligible',
+    title: 'Payment Customer Ineligible',
+    status: 403,
+    description: 'Account is not eligible to pay for this checkout.',
+    possibleCauses: [
+      'The customer email is unverified or the account is banned.',
+    ],
+    howToFix: ['Verify account email and standing before initiating payment.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-customer-ineligible',
+      title: 'Payment Customer Ineligible',
+      status: 403,
+      detail: 'Account is not eligible to pay for this checkout.',
+      code: 'PAYMENT_CUSTOMER_INELIGIBLE',
+      requestId: 'example-request',
+    },
+  },
+  'payment-checkout-not-payable': {
+    slug: 'payment-checkout-not-payable',
+    title: 'Payment Checkout Not Payable',
+    status: 409,
+    description: 'The checkout is no longer payable.',
+    possibleCauses: [
+      'The checkout is already confirmed, cancelled, or past its reservation deadline.',
+    ],
+    howToFix: ['Read checkout status and create a new checkout if expired.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-checkout-not-payable',
+      title: 'Payment Checkout Not Payable',
+      status: 409,
+      detail: 'The checkout is no longer payable.',
+      code: 'PAYMENT_CHECKOUT_NOT_PAYABLE',
+      requestId: 'example-request',
+    },
+  },
+  'payment-amount-unsupported': {
+    slug: 'payment-amount-unsupported',
+    title: 'Payment Amount Unsupported',
+    status: 422,
+    description:
+      'The checkout total is outside the supported USD card payment range.',
+    possibleCauses: [
+      'Checkout amount is below 50 minor units or above the card processor limit.',
+    ],
+    howToFix: [
+      'Adjust cart quantities so the checkout total is within the supported USD charge range.',
+    ],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-amount-unsupported',
+      title: 'Payment Amount Unsupported',
+      status: 422,
+      detail:
+        'The checkout total is outside the supported USD card payment range.',
+      code: 'PAYMENT_AMOUNT_UNSUPPORTED',
+      requestId: 'example-request',
+    },
+  },
+  'payment-provider-unavailable': {
+    slug: 'payment-provider-unavailable',
+    title: 'Payment Provider Unavailable',
+    status: 503,
+    description:
+      'The payment provider is temporarily unavailable. Retry safely or check status later.',
+    possibleCauses: [
+      'Provider network timeout or service disruption during gateway execution.',
+    ],
+    howToFix: ['Retry payment initiation or read payment status shortly.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-provider-unavailable',
+      title: 'Payment Provider Unavailable',
+      status: 503,
+      detail:
+        'The payment provider is temporarily unavailable. Retry safely or check status later.',
+      code: 'PAYMENT_PROVIDER_UNAVAILABLE',
+      requestId: 'example-request',
+    },
+  },
+  'payment-provider-conflict': {
+    slug: 'payment-provider-conflict',
+    title: 'Payment Provider Conflict',
+    status: 409,
+    description:
+      'A conflicting provider payment state or reference was detected.',
+    possibleCauses: [
+      'Provider identity, scope, or state conflicts with persisted payment records.',
+    ],
+    howToFix: [
+      'Inspect payment state or trigger administrative reconciliation.',
+    ],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-provider-conflict',
+      title: 'Payment Provider Conflict',
+      status: 409,
+      detail: 'A conflicting provider payment state or reference was detected.',
+      code: 'PAYMENT_PROVIDER_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
+  'payment-reconciliation-required': {
+    slug: 'payment-reconciliation-required',
+    title: 'Payment Reconciliation Required',
+    status: 409,
+    description: 'Payment state is uncertain and requires reconciliation.',
+    possibleCauses: [
+      'A previous provider operation is still pending or requires manual review.',
+    ],
+    howToFix: ['Wait for reconciliation or inspect the payment in admin APIs.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-reconciliation-required',
+      title: 'Payment Reconciliation Required',
+      status: 409,
+      detail: 'Payment state is uncertain and requires reconciliation.',
+      code: 'PAYMENT_RECONCILIATION_REQUIRED',
+      requestId: 'example-request',
+    },
+  },
+  'payment-invalid-state': {
+    slug: 'payment-invalid-state',
+    title: 'Payment Invalid State',
+    status: 409,
+    description: 'The current payment state does not permit this operation.',
+    possibleCauses: [
+      'An out-of-order or conflicting state transition was attempted.',
+    ],
+    howToFix: ['Read the current payment status before retrying.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-invalid-state',
+      title: 'Payment Invalid State',
+      status: 409,
+      detail: 'The current payment state does not permit this operation.',
+      code: 'PAYMENT_INVALID_STATE',
+      requestId: 'example-request',
+    },
+  },
+  'payment-amount-mismatch': {
+    slug: 'payment-amount-mismatch',
+    title: 'Payment Amount Mismatch',
+    status: 409,
+    description:
+      'The observed provider amount or currency does not match the checkout payment.',
+    possibleCauses: [
+      'Provider returned a different amount or non-USD currency.',
+    ],
+    howToFix: ['Inspect the payment for administrative review.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-amount-mismatch',
+      title: 'Payment Amount Mismatch',
+      status: 409,
+      detail:
+        'The observed provider amount or currency does not match the checkout payment.',
+      code: 'PAYMENT_AMOUNT_MISMATCH',
+      requestId: 'example-request',
+    },
+  },
+  'payment-webhook-signature-invalid': {
+    slug: 'payment-webhook-signature-invalid',
+    title: 'Payment Webhook Signature Invalid',
+    status: 400,
+    description: 'The webhook signature could not be verified.',
+    possibleCauses: [
+      'Missing, expired, or invalid Stripe-Signature header on raw request body.',
+    ],
+    howToFix: [
+      'Send a properly signed webhook payload from the configured endpoint.',
+    ],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-webhook-signature-invalid',
+      title: 'Payment Webhook Signature Invalid',
+      status: 400,
+      detail: 'The webhook signature could not be verified.',
+      code: 'PAYMENT_WEBHOOK_SIGNATURE_INVALID',
+      requestId: 'example-request',
+    },
+  },
+  'payment-refund-conflict': {
+    slug: 'payment-refund-conflict',
+    title: 'Payment Refund Conflict',
+    status: 409,
+    description: 'The compensating refund state conflicts with this operation.',
+    possibleCauses: [
+      'An incompatible refund transition or duplicate refund was attempted.',
+    ],
+    howToFix: ['Inspect the compensating refund state before retrying.'],
+    exampleResponse: {
+      type: '/api/v1/problems/payment-refund-conflict',
+      title: 'Payment Refund Conflict',
+      status: 409,
+      detail: 'The compensating refund state conflicts with this operation.',
+      code: 'PAYMENT_REFUND_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
   'checkout-empty-cart': {
     slug: 'checkout-empty-cart',
     title: 'Checkout Empty Cart',

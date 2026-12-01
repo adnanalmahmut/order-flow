@@ -8,6 +8,7 @@ import { OrganizationScopeInvalidException } from '../../infrastructure/authoriz
 import { CheckoutException } from '../checkout/checkout.exception.js';
 import { InventoryException } from '../inventory/inventory.exception.js';
 import { OrdersException } from '../orders/orders.exception.js';
+import { PaymentsException } from '../payments/payments.exception.js';
 import { KNOWN_PROBLEMS } from './problem-registry.js';
 
 function getCode(exception: ApiException): string {
@@ -55,8 +56,46 @@ describe('KNOWN_PROBLEMS registry alignment', () => {
       'checkout-customer-ineligible',
       new CheckoutException('CHECKOUT_CUSTOMER_INELIGIBLE'),
     ],
+    ['payment-not-found', new PaymentsException('PAYMENT_NOT_FOUND')],
+    [
+      'payment-customer-ineligible',
+      new PaymentsException('PAYMENT_CUSTOMER_INELIGIBLE'),
+    ],
+    [
+      'payment-checkout-not-payable',
+      new PaymentsException('PAYMENT_CHECKOUT_NOT_PAYABLE'),
+    ],
+    [
+      'payment-amount-unsupported',
+      new PaymentsException('PAYMENT_AMOUNT_UNSUPPORTED'),
+    ],
+    [
+      'payment-provider-unavailable',
+      new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE'),
+    ],
+    [
+      'payment-provider-conflict',
+      new PaymentsException('PAYMENT_PROVIDER_CONFLICT'),
+    ],
+    [
+      'payment-reconciliation-required',
+      new PaymentsException('PAYMENT_RECONCILIATION_REQUIRED'),
+    ],
+    ['payment-invalid-state', new PaymentsException('PAYMENT_INVALID_STATE')],
+    [
+      'payment-amount-mismatch',
+      new PaymentsException('PAYMENT_AMOUNT_MISMATCH'),
+    ],
+    [
+      'payment-webhook-signature-invalid',
+      new PaymentsException('PAYMENT_WEBHOOK_SIGNATURE_INVALID'),
+    ],
+    [
+      'payment-refund-conflict',
+      new PaymentsException('PAYMENT_REFUND_CONFLICT'),
+    ],
   ])(
-    'matches status and code for public 4xx problem "%s"',
+    'matches status and code for registered problem "%s"',
     (slug, exception) => {
       const entry = KNOWN_PROBLEMS[slug];
       expect(entry).toBeDefined();

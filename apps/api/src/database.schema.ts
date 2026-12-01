@@ -19,6 +19,12 @@ import {
   orderItems,
   storeOrders,
 } from './modules/orders/orders.tables.js';
+import {
+  paymentGatewayOperations,
+  paymentProviderEvents,
+  paymentRefunds,
+  payments,
+} from './modules/payments/payments.tables.js';
 import { stores } from './modules/stores/stores.tables.js';
 
 /**
@@ -42,6 +48,10 @@ export const databaseSchema = {
   checkouts,
   storeOrders,
   orderItems,
+  payments,
+  paymentRefunds,
+  paymentGatewayOperations,
+  paymentProviderEvents,
   stores,
 };
 
@@ -120,6 +130,58 @@ export const appRelations = defineRelations(databaseSchema, (r) => ({
       to: r.user.id,
     }),
     storeOrders: r.many.storeOrders(),
+    payment: r.one.payments({
+      from: r.checkouts.id,
+      to: r.payments.checkoutId,
+    }),
+  },
+  payments: {
+    checkout: r.one.checkouts({
+      from: r.payments.checkoutId,
+      to: r.checkouts.id,
+    }),
+    customer: r.one.user({
+      from: r.payments.customerUserId,
+      to: r.user.id,
+    }),
+    refund: r.one.paymentRefunds({
+      from: r.payments.id,
+      to: r.paymentRefunds.paymentId,
+    }),
+    operations: r.many.paymentGatewayOperations(),
+    events: r.many.paymentProviderEvents(),
+  },
+  paymentRefunds: {
+    payment: r.one.payments({
+      from: r.paymentRefunds.paymentId,
+      to: r.payments.id,
+    }),
+    operation: r.one.paymentGatewayOperations({
+      from: [r.paymentRefunds.id, r.paymentRefunds.paymentId],
+      to: [
+        r.paymentGatewayOperations.refundId,
+        r.paymentGatewayOperations.paymentId,
+      ],
+    }),
+  },
+  paymentGatewayOperations: {
+    payment: r.one.payments({
+      from: r.paymentGatewayOperations.paymentId,
+      to: r.payments.id,
+    }),
+    refund: r.one.paymentRefunds({
+      from: [
+        r.paymentGatewayOperations.refundId,
+        r.paymentGatewayOperations.paymentId,
+      ],
+      to: [r.paymentRefunds.id, r.paymentRefunds.paymentId],
+    }),
+  },
+  paymentProviderEvents: {
+    payment: r.one.payments({
+      from: r.paymentProviderEvents.paymentId,
+      to: r.payments.id,
+    }),
   },
   storeOrders: {
     checkout: r.one.checkouts({
