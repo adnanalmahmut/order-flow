@@ -305,6 +305,47 @@ describe('Inventory reservations (PostgreSQL integration)', () => {
         .delete(inventoryReservations)
         .where(eq(inventoryReservations.checkoutId, checkout1.id)),
     ).rejects.toThrow();
+
+    // 6-column ledger FK rejects events referencing another checkout or mismatched quantity.
+    const [res2] = await db
+      .select()
+      .from(inventoryReservations)
+      .where(eq(inventoryReservations.checkoutId, checkout2.id));
+    await expect(
+      db.insert(inventoryReservationEvents).values({
+        id: randomUUID(),
+        reservationId: res2!.id,
+        checkoutId: checkout1.id,
+        productId: res2!.productId,
+        organizationId: res2!.organizationId,
+        storeId: res2!.storeId,
+        eventType: 'released',
+        quantity: res2!.reservedQuantity,
+        beforeOnHand: 7,
+        afterOnHand: 7,
+        beforeReserved: res2!.reservedQuantity,
+        afterReserved: 0,
+        inventoryVersion: 99,
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23503' } });
+
+    await expect(
+      db.insert(inventoryReservationEvents).values({
+        id: randomUUID(),
+        reservationId: res2!.id,
+        checkoutId: res2!.checkoutId,
+        productId: res2!.productId,
+        organizationId: res2!.organizationId,
+        storeId: res2!.storeId,
+        eventType: 'released',
+        quantity: res2!.reservedQuantity + 1,
+        beforeOnHand: 7,
+        afterOnHand: 7,
+        beforeReserved: res2!.reservedQuantity + 1,
+        afterReserved: 0,
+        inventoryVersion: 99,
+      }),
+    ).rejects.toMatchObject({ cause: { code: '23503' } });
   });
 
   it('rolls back entire multi-store batch on missing inventory, insufficient stock, or tenant mismatch', async () => {

@@ -49,6 +49,16 @@ export class CheckoutRepository {
     throw new ConflictException('Concurrent change; retry the request');
   }
 
+  private async readDatabaseTime(executor: DatabaseExecutor): Promise<Date> {
+    const [row] = await executor
+      .select({ dbNow: sql<Date | string>`clock_timestamp()` })
+      .from(sql`(select 1) as _clock`);
+    if (!row) {
+      throw new Error('Failed to read database timestamp');
+    }
+    return row.dbNow instanceof Date ? row.dbNow : new Date(row.dbNow);
+  }
+
   async readCustomerEligibility(
     executor: DatabaseExecutor,
     userId: string,
@@ -60,7 +70,6 @@ export class CheckoutRepository {
         emailVerified: user.emailVerified,
         banned: user.banned,
         banExpires: user.banExpires,
-        dbNow: sql<Date | string>`now()`,
       })
       .from(user)
       .where(eq(user.id, userId));
@@ -68,12 +77,14 @@ export class CheckoutRepository {
     const [row] = lockForShare ? await query.for('share') : await query;
     if (!row) return null;
 
+    const dbNow = await this.readDatabaseTime(executor);
+
     return {
       id: row.id,
       emailVerified: row.emailVerified,
       banned: row.banned,
       banExpires: row.banExpires,
-      dbNow: row.dbNow instanceof Date ? row.dbNow : new Date(row.dbNow),
+      dbNow,
     };
   }
 }
