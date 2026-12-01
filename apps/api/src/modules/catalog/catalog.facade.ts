@@ -7,6 +7,14 @@ export class CatalogFacade {
   saleProducts(tx: DatabaseExecutor, ids: readonly string[]) {
     return this.repo.saleProducts(tx, ids);
   }
+  tenantProductPage(
+    tx: DatabaseExecutor,
+    organizationId: string,
+    limit: number,
+    cursor?: string,
+  ) {
+    return this.repo.tenantProductPage(tx, organizationId, limit, cursor);
+  }
   tenantProduct(tx: DatabaseExecutor, organizationId: string, id: string) {
     return this.repo.tenantProduct(tx, organizationId, id);
   }

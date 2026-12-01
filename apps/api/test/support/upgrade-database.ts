@@ -38,3 +38,15 @@ export async function checkUpgrade(
     await pool.end();
   }
 }
+
+export async function seedUpgradeProduct(pool: Pool) {
+  await pool.query(`
+ INSERT INTO auth."user"(id,name,email) VALUES ('upgrade-owner','Owner','owner@upgrade.test');
+ INSERT INTO auth.organization(id,name,slug,created_at) VALUES ('upgrade-org','Market','market',now());
+ INSERT INTO auth.member(id,user_id,organization_id,role,created_at) VALUES ('upgrade-member','upgrade-owner','upgrade-org','owner',now());
+ INSERT INTO stores(id,owner_user_id,organization_id,name,slug,description)
+ VALUES ('00000000-0000-4000-8000-000000000001','upgrade-owner','upgrade-org','Market','market','Local market');
+ INSERT INTO categories(id,name) VALUES ('00000000-0000-4000-8000-000000000002','Fruit');
+ INSERT INTO products(id,store_id,organization_id,category_id,sku,name,slug,description,price_minor)
+ VALUES ('00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000001','upgrade-org','00000000-0000-4000-8000-000000000002','A','Apple','apple','Apple',150);`);
+}

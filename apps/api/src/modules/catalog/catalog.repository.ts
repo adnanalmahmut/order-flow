@@ -291,6 +291,32 @@ export class CatalogRepository {
       .innerJoin(directory, eq(directory.id, products.storeId))
       .where(inArray(products.id, [...ids]));
   }
+  async tenantProductPage(
+    executor: DatabaseExecutor,
+    organizationId: string,
+    limit: number,
+    cursor?: string,
+  ) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+      throw new RangeError('Invalid product page size.');
+    const rows = await executor
+      .select({
+        id: products.id,
+        organizationId: products.organizationId,
+        storeId: products.storeId,
+      })
+      .from(products)
+      .where(
+        and(
+          eq(products.organizationId, organizationId),
+          cursor ? lt(products.id, cursor) : undefined,
+        ),
+      )
+      .orderBy(desc(products.id))
+      .limit(limit + 1);
+    return page(rows, limit);
+  }
+
   async tenantProduct(
     executor: DatabaseExecutor,
     organizationId: string,
