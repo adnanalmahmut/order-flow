@@ -49,6 +49,44 @@ export function isWithinReplayWindow(
   return dbNow.getTime() - firstAttemptAt.getTime() <= replayWindowMs;
 }
 
+const RECOVERABLE_EXECUTION_REVIEW_REASONS = new Set<string>([
+  'PROVIDER_TIMEOUT',
+  'PROVIDER_TIMEOUT_BEFORE',
+  'PROVIDER_TIMEOUT_AFTER',
+  'PROVIDER_UNAVAILABLE',
+  'PROVIDER_UNEXPECTED_ERROR',
+  'STRIPE_PROVIDER_UNAVAILABLE',
+  'operation_attempts_exhausted',
+]);
+
+/**
+ * Only operational uncertainty/exhaustion on the matching operation may be cleared
+ * by a subsequent verified provider observation. Financial mismatches, disputes,
+ * unexpected refunds, and scope errors are never auto-cleared.
+ */
+export function isRecoverableOperationReviewReason(
+  reasonCode: string | null,
+  operationType: PaymentGatewayOperationType,
+  op: PaymentOperationRow | null,
+): boolean {
+  if (!reasonCode) return false;
+  if (reasonCode === `${operationType}_replay_window_expired`) {
+    return op === null || op.status === 'review_required';
+  }
+  if (
+    operationType === 'cancel_intent' &&
+    reasonCode === 'cancel_intent_unconfirmed'
+  ) {
+    return op === null || op.status === 'review_required';
+  }
+  return (
+    RECOVERABLE_EXECUTION_REVIEW_REASONS.has(reasonCode) &&
+    op !== null &&
+    op.status === 'review_required' &&
+    op.lastErrorCode === reasonCode
+  );
+}
+
 @Injectable()
 export class PaymentOperationsService {
   constructor(
@@ -109,7 +147,11 @@ export class PaymentOperationsService {
     tx: DatabaseTransaction,
     op: PaymentOperationRow,
     workerId: string,
-    options: { invalidReason?: string; retrieveOnly?: boolean } = {},
+    options: {
+      invalidReason?: string;
+      retrieveOnly?: boolean;
+      preserveExistingReview?: boolean;
+    } = {},
   ): Promise<PaymentOperationRow | null> {
     const now = await this.repository.readDatabaseTime(tx);
     const due =
@@ -142,7 +184,7 @@ export class PaymentOperationsService {
           updatedAt: now,
         },
       );
-      if (updated) {
+      if (updated && !options.preserveExistingReview) {
         await this.repository.updatePayment(tx, op.paymentId, {
           reviewRequired: true,
           reviewReasonCode: reason,
@@ -219,12 +261,14 @@ export class PaymentOperationsService {
         if (!patched) return { stale: true, escalated: false };
 
         if (nextStatus === 'review_required') {
-          await this.repository.updatePayment(tx, paymentId, {
-            reviewRequired: true,
-            reviewReasonCode: classified.code,
-            nextReconcileAt: null,
-            updatedAt: dbNow,
-          });
+          if (!lockedPayment.reviewRequired) {
+            await this.repository.updatePayment(tx, paymentId, {
+              reviewRequired: true,
+              reviewReasonCode: classified.code,
+              nextReconcileAt: null,
+              updatedAt: dbNow,
+            });
+          }
           return { stale: false, escalated: true };
         }
         return { stale: false, escalated: false };

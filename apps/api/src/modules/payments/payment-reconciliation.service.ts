@@ -391,6 +391,7 @@ export class PaymentReconciliationService
         return { kind: 'skip' as const };
       }
       const claimed = await this.operations.claimInTx(tx, op, this.workerId, {
+        preserveExistingReview: payment.reviewRequired,
         invalidReason:
           payment.provider !== this.gateway.provider ||
           payment.providerScope !== this.gateway.providerScope
