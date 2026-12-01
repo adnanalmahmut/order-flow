@@ -1,0 +1,1 @@
+ALTER TABLE "payment_provider_events" ADD COLUMN "charge_id_for_refund_lookup" text;

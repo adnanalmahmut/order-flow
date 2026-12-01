@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "0f98ed6e-6ecd-4435-8936-5a90d50ed1f5",
+  "prevIds": [
+    "89fad6e8-4bc3-4e86-a922-802dd92d45d7"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payment_provider_events",
+        "charge_id_for_refund_lookup"
+      ],
+      "writes": [
+        "s|col|public.payment_provider_events.charge_id_for_refund_lookup",
+        "n|col|public.payment_provider_events.charge_id_for_refund_lookup",
+        "e|col|public.payment_provider_events.charge_id_for_refund_lookup"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "charge_id_for_refund_lookup",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

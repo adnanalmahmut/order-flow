@@ -1,0 +1,473 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "89fad6e8-4bc3-4e86-a922-802dd92d45d7",
+  "prevIds": [
+    "d9285464-63e6-423f-89da-65383b78effd"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payment_provider_events",
+        "charge_refund_id"
+      ],
+      "writes": [
+        "s|col|public.payment_provider_events.charge_refund_id",
+        "n|col|public.payment_provider_events.charge_refund_id",
+        "e|col|public.payment_provider_events.charge_refund_id"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payment_provider_events",
+        "charge_refund_amount_minor"
+      ],
+      "writes": [
+        "s|col|public.payment_provider_events.charge_refund_amount_minor",
+        "n|col|public.payment_provider_events.charge_refund_amount_minor",
+        "e|col|public.payment_provider_events.charge_refund_amount_minor"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payment_provider_events",
+        "charge_refund_currency"
+      ],
+      "writes": [
+        "s|col|public.payment_provider_events.charge_refund_currency",
+        "n|col|public.payment_provider_events.charge_refund_currency",
+        "e|col|public.payment_provider_events.charge_refund_currency"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payment_provider_events",
+        "event_claim_until"
+      ],
+      "writes": [
+        "s|col|public.payment_provider_events.event_claim_until",
+        "n|col|public.payment_provider_events.event_claim_until",
+        "e|col|public.payment_provider_events.event_claim_until"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payment_provider_events",
+        "event_fence_token"
+      ],
+      "writes": [
+        "s|col|public.payment_provider_events.event_fence_token",
+        "n|col|public.payment_provider_events.event_fence_token",
+        "e|col|public.payment_provider_events.event_fence_token"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payments",
+        "verification_status"
+      ],
+      "writes": [
+        "s|col|public.payments.verification_status",
+        "n|col|public.payments.verification_status",
+        "e|col|public.payments.verification_status"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payments",
+        "verification_reason"
+      ],
+      "writes": [
+        "s|col|public.payments.verification_reason",
+        "n|col|public.payments.verification_reason",
+        "e|col|public.payments.verification_reason"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payments",
+        "verification_attempts"
+      ],
+      "writes": [
+        "s|col|public.payments.verification_attempts",
+        "n|col|public.payments.verification_attempts",
+        "e|col|public.payments.verification_attempts"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payments",
+        "verification_due_at"
+      ],
+      "writes": [
+        "s|col|public.payments.verification_due_at",
+        "n|col|public.payments.verification_due_at",
+        "e|col|public.payments.verification_due_at"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payments",
+        "verification_completed_at"
+      ],
+      "writes": [
+        "s|col|public.payments.verification_completed_at",
+        "n|col|public.payments.verification_completed_at",
+        "e|col|public.payments.verification_completed_at"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payments",
+        "observed_collection_status"
+      ],
+      "writes": [
+        "s|col|public.payments.observed_collection_status",
+        "n|col|public.payments.observed_collection_status",
+        "e|col|public.payments.observed_collection_status"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "payments",
+        "observed_refund_status"
+      ],
+      "writes": [
+        "s|col|public.payments.observed_refund_status",
+        "n|col|public.payments.observed_refund_status",
+        "e|col|public.payments.observed_refund_status"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payments",
+        "payment_verification_due_idx"
+      ],
+      "writes": [
+        "s|idx|public.payment_verification_due_idx",
+        "n|idx|public.payment_verification_due_idx",
+        "e|idx|public.payment_verification_due_idx",
+        "n|rel|public.payment_verification_due_idx"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payments.verification_due_at",
+        "n|col|public.payments.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "charge_refund_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "charge_refund_amount_minor",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "charge_refund_currency",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "event_claim_until",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "event_fence_token",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "verification_status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "verification_reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "verification_attempts",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "verification_due_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "verification_completed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "observed_collection_status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "observed_refund_status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_verification_due_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "verification_due_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"verification_due_at\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

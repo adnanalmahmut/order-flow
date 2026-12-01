@@ -107,6 +107,14 @@ const schema = z
     }
 
     if (env.PAYMENTS_PROVIDER === 'stripe_test') {
+      if (!env.STRIPE_ACCOUNT_ID) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STRIPE_ACCOUNT_ID'],
+          message:
+            'STRIPE_ACCOUNT_ID is required when PAYMENTS_PROVIDER=stripe_test.',
+        });
+      }
       if (
         !env.STRIPE_SECRET_KEY ||
         !/^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY)
@@ -142,7 +150,6 @@ export default registerAs('payments', () => {
     stripeSecretKey: env.STRIPE_SECRET_KEY,
     stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
     stripeAccountId: env.STRIPE_ACCOUNT_ID,
-    stripeProviderScope: `stripe_test:${env.STRIPE_ACCOUNT_ID ?? 'default'}`,
     reconciliationEnabled:
       env.PAYMENTS_RECONCILIATION_ENABLED ?? env.NODE_ENV !== 'test',
     reconciliationIntervalMs: env.PAYMENTS_RECONCILIATION_INTERVAL_MS,
