@@ -10,11 +10,17 @@ import { OrdersService } from './orders.service.js';
 
 @Module({
   providers: [OrdersRepository, OrdersService, OrdersFacade],
+  exports: [OrdersFacade, OrdersService],
+})
+export class OrdersCoreModule {}
+
+@Module({
+  imports: [OrdersCoreModule],
   controllers: [
     CustomerCheckoutsController,
     MerchantOrdersController,
     AdminCheckoutsController,
   ],
-  exports: [OrdersFacade],
+  exports: [OrdersCoreModule],
 })
 export class OrdersModule {}

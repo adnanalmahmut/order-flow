@@ -4,9 +4,14 @@ import {
   Injectable,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
+import {
+  RUNTIME_PROCESS_ROLE,
+  type RuntimeProcessRole,
+} from '../../common/runtime/runtime-role.js';
 import { checkoutConfig } from '../../config/index.js';
 import { InventoryFacade } from '../inventory/inventory.facade.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
@@ -27,10 +32,13 @@ export class CheckoutExpirationService
     private readonly orders: OrdersFacade,
     private readonly inventory: InventoryFacade,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(RUNTIME_PROCESS_ROLE)
+    private readonly runtimeRole: RuntimeProcessRole = 'api',
   ) {}
 
   onApplicationBootstrap(): void {
-    if (!this.config.sweepEnabled || this.timer) {
+    if (this.runtimeRole !== 'api' || !this.config.sweepEnabled || this.timer) {
       return;
     }
 

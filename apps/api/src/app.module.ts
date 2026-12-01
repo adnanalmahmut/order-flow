@@ -11,6 +11,10 @@ import type { RedisClientType } from 'redis';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
+import {
+  RUNTIME_PROCESS_ROLE,
+  type RuntimeProcessRole,
+} from './common/runtime/runtime-role.js';
 import { configurations, throttlingConfig } from './config/index.js';
 import { appRelations } from './database.schema.js';
 import { AuthenticationInfrastructureModule } from './infrastructure/authentication/authentication.module.js';
@@ -19,6 +23,7 @@ import { POSTGRES_POOL } from './infrastructure/database/database.constants.js';
 import { DatabaseModule } from './infrastructure/database/database.module.js';
 import { HealthModule } from './infrastructure/health/health.module.js';
 import { LoggingModule } from './infrastructure/logging/logging.module.js';
+import { QueueModule } from './infrastructure/queue/queue.module.js';
 import { RedisInfrastructureModule } from './infrastructure/redis/redis.module.js';
 import { RedisThrottlerStorage } from './infrastructure/throttling/redis-throttler.storage.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
@@ -40,6 +45,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
     }),
     LoggingModule,
     RedisInfrastructureModule,
+    QueueModule,
     DatabaseModule,
     DrizzleModule.forRootAsync({
       imports: [DatabaseModule],
@@ -83,6 +89,10 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
   controllers: [AppController],
   providers: [
     AppService,
+    {
+      provide: RUNTIME_PROCESS_ROLE,
+      useValue: 'api' satisfies RuntimeProcessRole,
+    },
     {
       provide: APP_FILTER,
       useClass: AllExceptionsFilter,

@@ -8,6 +8,7 @@ import { AppModule } from '../app.module.js';
 import { configureApp } from '../app.setup.js';
 import { ApiExpressAdapter } from '../common/http/api-express.adapter.js';
 import { POSTGRES_POOL } from '../infrastructure/database/database.constants.js';
+import { QueueProducerService } from '../infrastructure/queue/queue-producer.service.js';
 import { createOpenApiDocument } from './openapi.document.js';
 
 async function exportOpenApi(): Promise<void> {
@@ -21,6 +22,10 @@ async function exportOpenApi(): Promise<void> {
       end: () => Promise.resolve(),
     })
     .overrideProvider(RedisToken())
+    .useValue({
+      close: () => Promise.resolve(),
+    })
+    .overrideProvider(QueueProducerService)
     .useValue({
       close: () => Promise.resolve(),
     })

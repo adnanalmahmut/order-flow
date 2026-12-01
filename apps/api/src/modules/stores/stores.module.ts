@@ -1,19 +1,26 @@
 import { Module } from '@nestjs/common';
-import { StoresFacade } from './stores.facade.js';
 import {
-  PublicStoresController,
-  OrganizationStoreController,
   AdminStoresController,
+  OrganizationStoreController,
+  PublicStoresController,
 } from './stores.controller.js';
-import { StoresService } from './stores.service.js';
+import { StoresFacade } from './stores.facade.js';
 import { StoresRepository } from './stores.repository.js';
+import { StoresService } from './stores.service.js';
+
 @Module({
+  providers: [StoresFacade, StoresService, StoresRepository],
+  exports: [StoresFacade, StoresService],
+})
+export class StoresCoreModule {}
+
+@Module({
+  imports: [StoresCoreModule],
   controllers: [
     PublicStoresController,
     OrganizationStoreController,
     AdminStoresController,
   ],
-  providers: [StoresFacade, StoresService, StoresRepository],
-  exports: [StoresFacade],
+  exports: [StoresCoreModule],
 })
 export class StoresModule {}

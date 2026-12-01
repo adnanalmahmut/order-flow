@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
-import { CartModule } from '../cart/cart.module.js';
-import { CatalogModule } from '../catalog/catalog.module.js';
-import { InventoryModule } from '../inventory/inventory.module.js';
-import { OrdersModule } from '../orders/orders.module.js';
-import { StoresModule } from '../stores/stores.module.js';
+import { CartCoreModule } from '../cart/cart.module.js';
+import { CatalogCoreModule } from '../catalog/catalog.module.js';
+import { InventoryCoreModule } from '../inventory/inventory.module.js';
+import { OrdersCoreModule } from '../orders/orders.module.js';
+import { StoresCoreModule } from '../stores/stores.module.js';
 import { CheckoutExpirationService } from './checkout-expiration.service.js';
 import {
   CheckoutActionsController,
@@ -15,11 +15,11 @@ import { CheckoutService } from './checkout.service.js';
 
 @Module({
   imports: [
-    CartModule,
-    StoresModule,
-    CatalogModule,
-    InventoryModule,
-    OrdersModule,
+    CartCoreModule,
+    StoresCoreModule,
+    CatalogCoreModule,
+    InventoryCoreModule,
+    OrdersCoreModule,
   ],
   providers: [
     CheckoutRepository,
@@ -27,7 +27,13 @@ import { CheckoutService } from './checkout.service.js';
     CheckoutExpirationService,
     CheckoutFacade,
   ],
+  exports: [CheckoutFacade, CheckoutService, CheckoutExpirationService],
+})
+export class CheckoutCoreModule {}
+
+@Module({
+  imports: [CheckoutCoreModule],
   controllers: [CheckoutQuoteController, CheckoutActionsController],
-  exports: [CheckoutFacade],
+  exports: [CheckoutCoreModule],
 })
 export class CheckoutModule {}
