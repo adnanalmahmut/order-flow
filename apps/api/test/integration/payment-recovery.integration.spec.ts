@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import {
   afterAll,
   beforeAll,
@@ -18,6 +18,7 @@ import { CheckoutService } from '../../src/modules/checkout/checkout.service.js'
 import { InventoryFacade } from '../../src/modules/inventory/inventory.facade.js';
 import { InventoryService } from '../../src/modules/inventory/inventory.service.js';
 import { OrdersFacade } from '../../src/modules/orders/orders.facade.js';
+import { checkouts } from '../../src/modules/orders/orders.tables.js';
 import {
   SIMULATED_GATEWAY_STORE,
   SimulatedGatewayStore,
@@ -33,6 +34,7 @@ import { PaymentsService } from '../../src/modules/payments/payments.service.js'
 import {
   paymentGatewayOperations,
   paymentProviderEvents,
+  paymentRefunds,
   payments,
 } from '../../src/modules/payments/payments.tables.js';
 import { seedProduct } from '../support/product-fixture.js';
@@ -87,7 +89,7 @@ beforeEach(() => {
   storeFixture.reset('sim_default');
 });
 
-async function seedCheckout() {
+async function seedCheckout(ttlMs = 15 * 60_000) {
   const customerId = randomUUID();
   const ownerId = randomUUID();
   await db.insert(user).values([
@@ -122,7 +124,7 @@ async function seedCheckout() {
       requestFingerprint: `fp-${randomUUID()}`,
       totalAmountMinor: 1500,
       currency: 'USD',
-      reservationExpiresAt: new Date(dbNow.getTime() + 15 * 60_000),
+      reservationExpiresAt: new Date(dbNow.getTime() + ttlMs),
       createdAt: dbNow,
       storeOrders: [
         {
@@ -454,5 +456,394 @@ describe('Payment operation recovery, leases, fencing & replay limits (PostgreSQ
       .where(eq(payments.id, paymentId));
     expect(pRow!.reviewRequired).toBe(true);
     expect(pRow!.reviewReasonCode).toBe('create_intent_replay_window_expired');
+  });
+
+  it('resolves exhausted cancel_intent review when a verified capture arrives on an expired checkout, scheduling exactly one compensating refund even on duplicate observations', async () => {
+    const { customerId, checkout } = await seedCheckout(250);
+    const init = await paymentsService.initiatePayment(customerId, checkout.id);
+    const paymentId = init.body.payment.id;
+    const [initialPayment] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    const providerPaymentId = initialPayment!.providerPaymentId!;
+
+    // Wait for checkout reservation deadline to expire naturally, then queue cancel_intent at max attempts.
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await db.transaction(async (tx) => {
+      const locked = await paymentsRepo.lockPaymentByCheckoutId(
+        tx,
+        checkout.id,
+      );
+      const dbNow = await paymentsRepo.readDatabaseTime(tx);
+      const cancelOp = await paymentsService.ensureCancelIntentOpInTx(
+        tx,
+        locked!,
+        dbNow,
+      );
+      await tx
+        .update(paymentGatewayOperations)
+        .set({
+          status: 'uncertain',
+          attemptCount: 10,
+          firstAttemptAt: new Date(dbNow.getTime() - 60_000),
+          nextAttemptAt: new Date(dbNow.getTime() - 1_000),
+          lastErrorCode: 'PROVIDER_TIMEOUT',
+        })
+        .where(eq(paymentGatewayOperations.id, cancelOp!.id));
+    });
+
+    // Sweep attempts to claim cancel_intent -> attempts exhausted -> review_required.
+    await reconciliationService.runSweep();
+    const [flagged] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(flagged!.reviewRequired).toBe(true);
+    expect(flagged!.reviewReasonCode).toBe('operation_attempts_exhausted');
+
+    // Verified provider capture arrives despite earlier cancel_intent exhaustion.
+    storeFixture.simulateCapture(providerPaymentId);
+    const firstCapture = await paymentsService.recordAndProcessProviderEvent(
+      storeFixture.createNormalizedEvent(
+        providerPaymentId,
+        'payment_intent.succeeded',
+      ),
+    );
+    expect(firstCapture.accepted).toBe(true);
+
+    const [afterCapture] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(afterCapture!.collectionStatus).toBe('captured');
+    expect(afterCapture!.applicationStatus).toBe('rejected');
+    expect(afterCapture!.rejectionReasonCode).toBe('checkout_expired');
+    expect(afterCapture!.reviewRequired).toBe(false);
+    expect(afterCapture!.reviewReasonCode).toBeNull();
+
+    const [checkoutAfter] = await db
+      .select()
+      .from(checkouts)
+      .where(eq(checkouts.id, checkout.id));
+    expect(checkoutAfter!.status).toBe('expired');
+
+    const refundsAfterFirst = await db
+      .select()
+      .from(paymentRefunds)
+      .where(eq(paymentRefunds.paymentId, paymentId));
+    expect(refundsAfterFirst).toHaveLength(1);
+
+    // Duplicate verified capture observation must not create additional refunds.
+    await paymentsService.recordAndProcessProviderEvent(
+      storeFixture.createNormalizedEvent(
+        providerPaymentId,
+        'payment_intent.succeeded',
+      ),
+    );
+    await reconciliationService.runSweep();
+
+    const refundsAfterDuplicate = await db
+      .select()
+      .from(paymentRefunds)
+      .where(eq(paymentRefunds.paymentId, paymentId));
+    expect(refundsAfterDuplicate).toHaveLength(1);
+    expect(refundsAfterDuplicate[0]!.status).toBe('succeeded');
+    expect(storeFixture.refunds.size).toBe(1);
+  });
+
+  it('preserves genuine financial mismatch and dispute review flags even when a matching capture observation arrives', async () => {
+    // 1. Dispute review flag must remain protected.
+    const disputeCase = await seedCheckout();
+    const initDispute = await paymentsService.initiatePayment(
+      disputeCase.customerId,
+      disputeCase.checkout.id,
+    );
+    const [disputePay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, initDispute.body.payment.id));
+
+    await db.insert(paymentProviderEvents).values({
+      id: randomUUID(),
+      provider: 'simulated',
+      providerScope: 'sim_default',
+      providerEventId: `evt_dispute_${randomUUID()}`,
+      eventType: 'charge.dispute.created',
+      providerObjectType: 'payment_intent',
+      providerObjectId: disputePay!.providerPaymentId!,
+    });
+    await reconciliationService.runSweep();
+
+    let [disputeRow] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, disputePay!.id));
+    expect(disputeRow!.reviewRequired).toBe(true);
+    expect(disputeRow!.reviewReasonCode).toBe('external_dispute_activity');
+
+    storeFixture.simulateCapture(disputePay!.providerPaymentId!);
+    await paymentsService.recordAndProcessProviderEvent(
+      storeFixture.createNormalizedEvent(
+        disputePay!.providerPaymentId!,
+        'payment_intent.succeeded',
+      ),
+    );
+
+    [disputeRow] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, disputePay!.id));
+    expect(disputeRow!.collectionStatus).toBe('captured');
+    expect(disputeRow!.applicationStatus).toBe('pending');
+    expect(disputeRow!.reviewRequired).toBe(true);
+    expect(disputeRow!.reviewReasonCode).toBe('external_dispute_activity');
+
+    // 2. Amount mismatch flag must remain protected.
+    const mismatchCase = await seedCheckout();
+    const initMismatch = await paymentsService.initiatePayment(
+      mismatchCase.customerId,
+      mismatchCase.checkout.id,
+    );
+    const [mismatchPay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, initMismatch.body.payment.id));
+
+    const badObs = storeFixture.simulateCapture(
+      mismatchPay!.providerPaymentId!,
+      {
+        capturedAmountMinor: 999,
+      },
+    );
+    await paymentsService.applyVerifiedPaymentObservation(badObs, {
+      expectedPaymentId: mismatchPay!.id,
+    });
+
+    let [mismatchRow] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, mismatchPay!.id));
+    expect(mismatchRow!.reviewRequired).toBe(true);
+    expect(mismatchRow!.reviewReasonCode).toBe('captured_amount_mismatch');
+
+    const cleanObs = storeFixture.simulateCapture(
+      mismatchPay!.providerPaymentId!,
+    );
+    await paymentsService.applyVerifiedPaymentObservation(cleanObs, {
+      expectedPaymentId: mismatchPay!.id,
+    });
+
+    [mismatchRow] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, mismatchPay!.id));
+    expect(mismatchRow!.reviewRequired).toBe(true);
+    expect(mismatchRow!.reviewReasonCode).toBe('captured_amount_mismatch');
+    expect(mismatchRow!.applicationStatus).toBe('pending');
+  });
+
+  it('preserves a late successful provider response after claim expiry on the last allowed attempt without replaying mutations', async () => {
+    const { customerId, checkout } = await seedCheckout();
+    const paymentId = randomUUID();
+    const opId = randomUUID();
+    const now = new Date();
+
+    await db.transaction(async (tx) => {
+      await paymentsRepo.insertPayment(tx, {
+        id: paymentId,
+        checkoutId: checkout.id,
+        customerUserId: customerId,
+        provider: 'simulated',
+        providerScope: 'sim_default',
+        providerPaymentId: null,
+        expectedAmountMinor: checkout.totalAmountMinor,
+        currency: 'USD',
+        collectionStatus: 'provisioning',
+        applicationStatus: 'pending',
+        createdAt: now,
+        updatedAt: now,
+      });
+      await paymentsRepo.insertOperation(tx, {
+        id: opId,
+        paymentId,
+        operationType: 'create_intent',
+        refundId: null,
+        idempotencyKey: `orderflow:create_intent:${paymentId}`,
+        requestFingerprint: 'fp-late-response-last-attempt',
+        status: 'uncertain',
+        attemptCount: 9,
+        firstAttemptAt: new Date(now.getTime() - 60_000),
+        nextAttemptAt: new Date(now.getTime() - 1_000),
+        claimOwner: null,
+        claimUntil: null,
+        fenceToken: 9,
+        lastErrorCode: 'PROVIDER_TIMEOUT',
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+    const gateway = mod.get<PaymentGateway>(PAYMENT_GATEWAY);
+    const origCreate = gateway.createPaymentIntent.bind(gateway);
+    let resolveInFlight!: () => void;
+    const inFlightPromise = new Promise<void>((resolve) => {
+      resolveInFlight = resolve;
+    });
+    let resolveResume!: () => void;
+    const resumePromise = new Promise<void>((resolve) => {
+      resolveResume = resolve;
+    });
+
+    const spy = vi
+      .spyOn(gateway, 'createPaymentIntent')
+      .mockImplementationOnce(async (input) => {
+        const obs = await origCreate(input);
+        resolveInFlight();
+        await resumePromise;
+        return obs;
+      });
+
+    // Worker 1 takes the 10th (last allowed) attempt and blocks before committing Tx B.
+    const worker1 = paymentsService.initiatePayment(customerId, checkout.id);
+    try {
+      await inFlightPromise;
+      expect(storeFixture.createIntentCalls).toBe(1);
+
+      // Expire Worker 1's claim lease and let reconciliation escalate the exhausted op.
+      await db
+        .update(paymentGatewayOperations)
+        .set({ claimUntil: new Date(0) })
+        .where(eq(paymentGatewayOperations.id, opId));
+      await reconciliationService.runSweep();
+
+      // No duplicate provider mutation was issued; op escalated to review_required.
+      expect(storeFixture.createIntentCalls).toBe(1);
+      const [escalatedPay] = await db
+        .select()
+        .from(payments)
+        .where(eq(payments.id, paymentId));
+      expect(escalatedPay!.reviewRequired).toBe(true);
+      expect(escalatedPay!.reviewReasonCode).toBe(
+        'operation_attempts_exhausted',
+      );
+    } finally {
+      resolveResume();
+      await worker1;
+      spy.mockRestore();
+    }
+
+    // Worker 1's late verified response must still bind providerPaymentId and resolve the recoverable review.
+    const [finalPay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(finalPay!.providerPaymentId).toBeTruthy();
+    expect(finalPay!.collectionStatus).toBe('awaiting_payment');
+    expect(finalPay!.reviewRequired).toBe(false);
+    expect(finalPay!.reviewReasonCode).toBeNull();
+
+    const [finalOp] = await db
+      .select()
+      .from(paymentGatewayOperations)
+      .where(eq(paymentGatewayOperations.id, opId));
+    expect(finalOp!.status).toBe('succeeded');
+    expect(storeFixture.intents.size).toBe(1);
+  });
+
+  it('enforces expired replay windows across cancel_intent and create_compensating_refund operations without calling provider', async () => {
+    // 1. cancel_intent past 23h replay window
+    const c1 = await seedCheckout();
+    const init1 = await paymentsService.initiatePayment(
+      c1.customerId,
+      c1.checkout.id,
+    );
+    const expiredAt = new Date(Date.now() - 25 * 3_600_000);
+    await checkoutService.cancel(c1.customerId, c1.checkout.id);
+    await db.transaction(async (tx) => {
+      const locked = await paymentsRepo.lockPaymentByCheckoutId(
+        tx,
+        c1.checkout.id,
+      );
+      const cancelOp = await paymentsService.ensureCancelIntentOpInTx(
+        tx,
+        locked!,
+        expiredAt,
+      );
+      await tx
+        .update(paymentGatewayOperations)
+        .set({
+          status: 'uncertain',
+          attemptCount: 1,
+          firstAttemptAt: expiredAt,
+          nextAttemptAt: new Date(Date.now() - 60_000),
+          lastErrorCode: 'PROVIDER_TIMEOUT_AFTER',
+        })
+        .where(eq(paymentGatewayOperations.id, cancelOp!.id));
+    });
+
+    const cancelCallsBefore = storeFixture.cancelIntentCalls;
+    await reconciliationService.runSweep();
+    expect(storeFixture.cancelIntentCalls).toBe(cancelCallsBefore);
+
+    const [cancelPay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, init1.body.payment.id));
+    expect(cancelPay!.reviewRequired).toBe(true);
+    expect(cancelPay!.reviewReasonCode).toBe(
+      'cancel_intent_replay_window_expired',
+    );
+
+    // 2. create_compensating_refund past 23h replay window
+    const c2 = await seedCheckout();
+    const init2 = await paymentsService.initiatePayment(
+      c2.customerId,
+      c2.checkout.id,
+    );
+    const [pay2] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, init2.body.payment.id));
+    await checkoutService.cancel(c2.customerId, c2.checkout.id);
+    storeFixture.simulateCapture(pay2!.providerPaymentId!);
+    await paymentsService.recordAndProcessProviderEvent(
+      storeFixture.createNormalizedEvent(
+        pay2!.providerPaymentId!,
+        'payment_intent.succeeded',
+      ),
+    );
+
+    await db
+      .update(paymentGatewayOperations)
+      .set({
+        status: 'uncertain',
+        attemptCount: 1,
+        firstAttemptAt: expiredAt,
+        nextAttemptAt: new Date(Date.now() - 60_000),
+        lastErrorCode: 'PROVIDER_TIMEOUT_AFTER',
+      })
+      .where(
+        and(
+          eq(paymentGatewayOperations.paymentId, pay2!.id),
+          eq(
+            paymentGatewayOperations.operationType,
+            'create_compensating_refund',
+          ),
+        ),
+      );
+
+    const refundCallsBefore = storeFixture.createRefundCalls;
+    await reconciliationService.runSweep();
+    expect(storeFixture.createRefundCalls).toBe(refundCallsBefore);
+
+    const [refundPay] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, pay2!.id));
+    expect(refundPay!.reviewRequired).toBe(true);
+    expect(refundPay!.reviewReasonCode).toBe(
+      'create_compensating_refund_replay_window_expired',
+    );
   });
 });
