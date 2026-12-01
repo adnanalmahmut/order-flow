@@ -139,6 +139,13 @@ export const adminPaymentSchema = z
     reviewRequired: z.boolean(),
     reviewReasonCode: z.string().nullable(),
     reconciliationRequestedAt: z.iso.datetime().nullable(),
+    verificationStatus: z
+      .enum(['queued', 'running', 'verified', 'review_required'])
+      .nullable(),
+    verificationReason: z.string().nullable(),
+    verificationCompletedAt: z.iso.datetime().nullable(),
+    observedCollectionStatus: z.string().nullable(),
+    observedRefundStatus: z.string().nullable(),
     nextReconcileAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),

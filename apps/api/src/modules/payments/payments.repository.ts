@@ -8,7 +8,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  lt,
   lte,
   or,
   sql,
@@ -48,6 +47,10 @@ export type PaymentOperationRow = typeof paymentGatewayOperations.$inferSelect;
 export type PaymentOperationInsert =
   typeof paymentGatewayOperations.$inferInsert;
 export type PaymentProviderEventRow = typeof paymentProviderEvents.$inferSelect;
+export type EventClaim = Pick<
+  PaymentProviderEventRow,
+  'id' | 'eventFenceToken'
+>;
 export type PaymentProviderEventInsert =
   typeof paymentProviderEvents.$inferInsert;
 type PaymentQuery = z.infer<typeof paymentListQuerySchema>;
@@ -165,6 +168,11 @@ export function mapAdminPayment(
     reviewReasonCode: row.reviewReasonCode,
     reconciliationRequestedAt:
       row.reconciliationRequestedAt?.toISOString() ?? null,
+    verificationStatus: row.verificationStatus,
+    verificationReason: row.verificationReason,
+    verificationCompletedAt: row.verificationCompletedAt?.toISOString() ?? null,
+    observedCollectionStatus: row.observedCollectionStatus,
+    observedRefundStatus: row.observedRefundStatus,
     nextReconcileAt: row.nextReconcileAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -201,6 +209,19 @@ export class PaymentsRepository {
       }
     }
     throw new ConflictException('Concurrent payment update; retry request');
+  }
+
+  // xmin identifies the exact row version observed before a provider read, even when
+  // successive updates share a millisecond. Compare under the payment lock on return.
+  async readPaymentVersion(
+    tx: DatabaseTransaction,
+    id: string,
+  ): Promise<string | undefined> {
+    const [row] = await tx
+      .select({ version: sql<string>`xmin::text` })
+      .from(payments)
+      .where(eq(payments.id, id));
+    return row?.version;
   }
 
   async readDatabaseTime(executor: DatabaseExecutor): Promise<Date> {
@@ -462,58 +483,16 @@ export class PaymentsRepository {
     return row!;
   }
 
-  async claimOperationById(
+  async lockOperationById(
     tx: DatabaseTransaction,
     operationId: string,
-    claimOwner: string,
-    leaseMs: number,
-    maxAttempts: number,
   ): Promise<PaymentOperationRow | null> {
     const [row] = await tx
       .select()
       .from(paymentGatewayOperations)
       .where(eq(paymentGatewayOperations.id, operationId))
-      .for('update', { skipLocked: true });
-    if (!row) return null;
-
-    const dbNow = await this.readDatabaseTime(tx);
-    const leaseExpired =
-      row.status === 'in_progress' &&
-      row.claimUntil !== null &&
-      row.claimUntil.getTime() <= dbNow.getTime();
-    const isDueRetry =
-      (row.status === 'pending' || row.status === 'uncertain') &&
-      (row.nextAttemptAt === null ||
-        row.nextAttemptAt.getTime() <= dbNow.getTime());
-
-    if (!leaseExpired && !isDueRetry) {
-      return null;
-    }
-    if (row.attemptCount >= maxAttempts) {
-      return null;
-    }
-
-    const claimUntil = new Date(dbNow.getTime() + leaseMs);
-    const [updated] = await tx
-      .update(paymentGatewayOperations)
-      .set({
-        status: 'in_progress',
-        attemptCount: row.attemptCount + 1,
-        firstAttemptAt: row.firstAttemptAt ?? dbNow,
-        claimOwner,
-        claimUntil,
-        fenceToken: row.fenceToken + 1,
-        updatedAt: dbNow,
-      })
-      .where(
-        and(
-          eq(paymentGatewayOperations.id, row.id),
-          eq(paymentGatewayOperations.fenceToken, row.fenceToken),
-        ),
-      )
-      .returning();
-
-    return updated ?? null;
+      .for('update');
+    return row ?? null;
   }
 
   async updateOperationWithFence(
@@ -579,17 +558,62 @@ export class PaymentsRepository {
     return row ?? null;
   }
 
-  async updateProviderEvent(
+  private eventDueCondition() {
+    const e = paymentProviderEvents;
+    return and(
+      inArray(e.processingStatus, ['received', 'failed']),
+      or(isNull(e.nextAttemptAt), sql`${e.nextAttemptAt} <= clock_timestamp()`),
+      or(
+        isNull(e.eventClaimUntil),
+        sql`${e.eventClaimUntil} <= clock_timestamp()`,
+      ),
+    );
+  }
+
+  async claimProviderEvent(eventId: string, leaseMs: number) {
+    const e = paymentProviderEvents;
+    const [row] = await this.executor
+      .update(e)
+      .set({
+        eventFenceToken: sql`${e.eventFenceToken} + 1`,
+        eventClaimUntil: sql`clock_timestamp() + ${leaseMs} * interval '1 millisecond'`,
+        attemptCount: sql`${e.attemptCount} + 1`,
+      })
+      .where(and(eq(e.id, eventId), this.eventDueCondition()))
+      .returning();
+    return row;
+  }
+
+  private currentEventClaim(claim: EventClaim) {
+    const e = paymentProviderEvents;
+    return and(
+      eq(e.id, claim.id),
+      eq(e.eventFenceToken, claim.eventFenceToken),
+      inArray(e.processingStatus, ['received', 'failed']),
+      sql`${e.eventClaimUntil} > clock_timestamp()`,
+    );
+  }
+
+  async lockEventClaim(tx: DatabaseTransaction, claim: EventClaim) {
+    const [row] = await tx
+      .select({ id: paymentProviderEvents.id })
+      .from(paymentProviderEvents)
+      .where(this.currentEventClaim(claim))
+      .for('update');
+    return Boolean(row);
+  }
+
+  async finishEventClaim(
     tx: DatabaseTransaction,
-    eventId: string,
-    patch: Partial<typeof paymentProviderEvents.$inferInsert>,
-  ): Promise<PaymentProviderEventRow> {
+    claim: EventClaim,
+    patch: Partial<PaymentProviderEventInsert>,
+  ) {
     const [row] = await tx
       .update(paymentProviderEvents)
-      .set(patch)
-      .where(eq(paymentProviderEvents.id, eventId))
+      .set({ ...patch, eventClaimUntil: null })
+      .where(this.currentEventClaim(claim))
       .returning();
-    return row!;
+    return row;
   }
 
   async listDueOperationIds(
@@ -615,7 +639,10 @@ export class PaymentsRepository {
           ),
         ),
       )
-      .orderBy(asc(paymentGatewayOperations.createdAt))
+      .orderBy(
+        asc(paymentGatewayOperations.createdAt),
+        asc(paymentGatewayOperations.id),
+      )
       .limit(limit);
     return rows.map((r) => r.id);
   }
@@ -627,18 +654,7 @@ export class PaymentsRepository {
     const rows = await executor
       .select({ id: paymentProviderEvents.id })
       .from(paymentProviderEvents)
-      .where(
-        and(
-          inArray(paymentProviderEvents.processingStatus, [
-            'received',
-            'failed',
-          ]),
-          or(
-            isNull(paymentProviderEvents.nextAttemptAt),
-            sql`${paymentProviderEvents.nextAttemptAt} <= clock_timestamp()`,
-          ),
-        ),
-      )
+      .where(this.eventDueCondition())
       .orderBy(
         asc(paymentProviderEvents.receivedAt),
         asc(paymentProviderEvents.id),
@@ -690,10 +706,18 @@ export class PaymentsRepository {
     executor: DatabaseExecutor,
     limit: number,
   ): Promise<
-    Array<{ refundId: string; paymentId: string; providerRefundId: string }>
+    Array<{
+      refundId: string;
+      paymentId: string;
+      providerRefundId: string;
+      provider: PaymentProvider;
+      providerScope: string;
+    }>
   > {
     const rows = await executor
       .select({
+        provider: paymentRefunds.provider,
+        providerScope: paymentRefunds.providerScope,
         refundId: paymentRefunds.id,
         paymentId: paymentRefunds.paymentId,
         providerRefundId: paymentRefunds.providerRefundId,
@@ -714,6 +738,8 @@ export class PaymentsRepository {
       .orderBy(asc(paymentRefunds.updatedAt))
       .limit(limit);
     return rows.map((r) => ({
+      provider: r.provider,
+      providerScope: r.providerScope,
       refundId: r.refundId,
       paymentId: r.paymentId,
       providerRefundId: r.providerRefundId!,
@@ -733,11 +759,51 @@ export class PaymentsRepository {
     if (!row) {
       throw new PaymentsException('PAYMENT_NOT_FOUND');
     }
+    if (
+      row.verificationStatus === 'running' ||
+      row.verificationStatus === 'queued'
+    )
+      return row;
     return this.updatePayment(tx, row.id, {
       reconciliationRequestedAt: dbNow,
-      nextReconcileAt: dbNow,
+      verificationStatus: 'queued',
+      verificationAttempts: 0,
+      verificationDueAt: dbNow,
+      verificationCompletedAt: null,
+      observedCollectionStatus: null,
+      observedRefundStatus: null,
+      verificationReason: null,
       updatedAt: dbNow,
     });
+  }
+
+  async listDueVerifications(limit: number) {
+    return this.db
+      .select({ id: payments.id })
+      .from(payments)
+      .where(lte(payments.verificationDueAt, sql`clock_timestamp()`))
+      .orderBy(asc(payments.verificationDueAt), asc(payments.id))
+      .limit(limit);
+  }
+
+  async claimVerification(id: string, worker: string, leaseMs: number) {
+    const [payment] = await this.db
+      .update(payments)
+      .set({
+        verificationStatus: 'running',
+        verificationAttempts: sql`${payments.verificationAttempts} + 1`,
+        reconcileFenceToken: sql`${payments.reconcileFenceToken} + 1`,
+        reconcileClaimOwner: worker,
+        verificationDueAt: sql`clock_timestamp() + ${leaseMs} * interval '1 millisecond'`,
+      })
+      .where(
+        and(
+          eq(payments.id, id),
+          lte(payments.verificationDueAt, sql`clock_timestamp()`),
+        ),
+      )
+      .returning();
+    return payment;
   }
 
   async readCustomerPaymentByCheckout(
@@ -828,7 +894,10 @@ export class PaymentsRepository {
         .select()
         .from(paymentGatewayOperations)
         .where(inArray(paymentGatewayOperations.paymentId, paymentIds))
-        .orderBy(asc(paymentGatewayOperations.createdAt)),
+        .orderBy(
+          asc(paymentGatewayOperations.createdAt),
+          asc(paymentGatewayOperations.id),
+        ),
     ]);
 
     const refundByPayment = new Map<string, PaymentRefundRow>();

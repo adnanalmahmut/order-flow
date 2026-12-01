@@ -22,12 +22,17 @@ import {
   SIMULATED_GATEWAY_STORE,
   SimulatedGatewayStore,
 } from '../../src/modules/payments/gateways/simulated.gateway.js';
+import {
+  PAYMENT_GATEWAY,
+  type PaymentGateway,
+} from '../../src/modules/payments/gateways/payment-gateway.contract.js';
 import { PaymentOperationsService } from '../../src/modules/payments/payment-operations.service.js';
 import { PaymentReconciliationService } from '../../src/modules/payments/payment-reconciliation.service.js';
 import { PaymentsRepository } from '../../src/modules/payments/payments.repository.js';
 import { PaymentsService } from '../../src/modules/payments/payments.service.js';
 import {
   paymentGatewayOperations,
+  paymentProviderEvents,
   payments,
 } from '../../src/modules/payments/payments.tables.js';
 import { seedProduct } from '../support/product-fixture.js';
@@ -160,6 +165,73 @@ async function seedCheckout() {
 }
 
 describe('Payment operation recovery, leases, fencing & replay limits (PostgreSQL integration)', () => {
+  it('reclaims an abandoned webhook lease and fences the paused worker before payment and event writes', async () => {
+    const { checkout, customerId } = await seedCheckout();
+    const init = await paymentsService.initiatePayment(customerId, checkout.id);
+    const [payment] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, init.body.payment.id));
+    const providerPaymentId = payment!.providerPaymentId!;
+    const gateway = mod.get<PaymentGateway>(PAYMENT_GATEWAY);
+    const observed = await gateway.retrievePaymentIntent({
+      provider: gateway.provider,
+      providerScope: gateway.providerScope,
+      providerPaymentId,
+    });
+    const eventId = randomUUID();
+    await db.insert(paymentProviderEvents).values({
+      id: eventId,
+      provider: gateway.provider,
+      providerScope: gateway.providerScope,
+      providerEventId: randomUUID(),
+      eventType: 'payment_intent.processing',
+      providerObjectType: 'payment_intent',
+      providerObjectId: providerPaymentId,
+    });
+    let resolveReading!: () => void;
+    const readingPromise = new Promise<void>((resolve) => {
+      resolveReading = resolve;
+    });
+    let resolveResume!: () => void;
+    const resumePromise = new Promise<void>((resolve) => {
+      resolveResume = resolve;
+    });
+    const spy = vi
+      .spyOn(gateway, 'retrievePaymentIntent')
+      .mockImplementationOnce(async () => {
+        resolveReading();
+        await resumePromise;
+        return { ...observed, amountMinor: 1 };
+      });
+    const staleWorker = paymentsService.processRecordedEvent(eventId);
+    try {
+      await readingPromise;
+      expect(await paymentsService.processRecordedEvent(eventId)).toBe(false);
+      await db
+        .update(paymentProviderEvents)
+        .set({ eventClaimUntil: new Date(0) })
+        .where(eq(paymentProviderEvents.id, eventId));
+      expect(await paymentsService.processRecordedEvent(eventId)).toBe(true);
+    } finally {
+      resolveResume();
+      await staleWorker;
+      spy.mockRestore();
+    }
+    expect(await paymentsRepo.readProviderEventById(db, eventId)).toMatchObject(
+      {
+        processingStatus: 'processed',
+        eventFenceToken: 2,
+        attemptCount: 2,
+        lastErrorCode: null,
+      },
+    );
+    expect(
+      (await db.select().from(payments).where(eq(payments.id, payment!.id)))[0]
+        ?.reviewRequired,
+    ).toBe(false);
+  });
+
   it('recovers timeout_before and timeout_after create_intent cleanly without creating duplicate provider intents', async () => {
     // 1. Timeout before provider execution -> reconciliation executes once and succeeds.
     const c1 = await seedCheckout();

@@ -36,11 +36,11 @@ import type {
 import { PaymentsException } from './payments.exception.js';
 import {
   type CustomerEligibility,
+  type EventClaim,
   mapCustomerPayment,
   type PaymentLookup,
   type PaymentOperationRow,
   type PaymentProviderEventRow,
-  type PaymentRefundRow,
   type PaymentRow,
   PaymentsRepository,
 } from './payments.repository.js';
@@ -254,37 +254,9 @@ export class PaymentsService {
         };
       }
 
-      const leaseExpired =
-        op.status === 'in_progress' &&
-        op.claimUntil !== null &&
-        op.claimUntil.getTime() <= dbNow.getTime();
-      const canClaimInitial =
-        (op.status === 'pending' && op.attemptCount === 0) || leaseExpired;
-
-      if (!canClaimInitial || !this.operations.canReplayOperation(op, dbNow)) {
-        return {
-          mode: 'pending_reconciliation' as const,
-          payment,
-          refund,
-          paymentCreated,
-        };
-      }
-
-      const claimedOp = await this.repository.updateOperationWithFence(
-        tx,
-        op.id,
-        op.fenceToken,
-        {
-          status: 'in_progress',
-          attemptCount: op.attemptCount + 1,
-          firstAttemptAt: op.firstAttemptAt ?? dbNow,
-          claimOwner: `initiate:${randomUUID()}`,
-          claimUntil: new Date(dbNow.getTime() + this.config.claimLeaseMs),
-          fenceToken: op.fenceToken + 1,
-          updatedAt: dbNow,
-        },
-      );
-
+      const claimedOp = payment.reviewRequired
+        ? null
+        : await this.operations.claimInTx(tx, op, `initiate:${randomUUID()}`);
       if (!claimedOp) {
         return {
           mode: 'pending_reconciliation' as const,
@@ -344,6 +316,8 @@ export class PaymentsService {
       try {
         observation = await this.operations.runWithTimeout(() =>
           this.gateway.createPaymentIntent({
+            provider: txA.payment.provider,
+            providerScope: txA.payment.providerScope,
             paymentId: txA.payment.id,
             checkoutId: txA.payment.checkoutId,
             customerUserId,
@@ -385,6 +359,8 @@ export class PaymentsService {
       try {
         observation = await this.operations.runWithTimeout(() =>
           this.gateway.retrievePaymentIntent({
+            provider: txA.payment.provider,
+            providerScope: txA.payment.providerScope,
             providerPaymentId: txA.providerPaymentId,
           }),
         );
@@ -451,148 +427,159 @@ export class PaymentsService {
   async handleStripeWebhook(
     rawBody: Buffer,
     signatureHeader: string,
-    requestId?: string,
   ): Promise<{ received: true }> {
     if (this.config.provider !== 'stripe_test' || !this.gateway.verifyWebhook) {
       throw new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE');
     }
 
     const verified = this.gateway.verifyWebhook(rawBody, signatureHeader);
-    const dbNow = await this.repository.readDatabaseTime(
-      this.repository.executor,
-    );
-
-    const { event, duplicate } = await this.repository.transactionWithRetry(
-      (tx) =>
-        this.repository.insertProviderEvent(tx, {
-          id: randomUUID(),
-          provider: verified.provider,
-          providerScope: verified.providerScope,
-          providerEventId: verified.providerEventId,
-          eventType: verified.eventType,
-          providerObjectType: verified.providerObjectType,
-          providerObjectId: verified.providerObjectId,
-          paymentId: null,
-          correlationPaymentId: verified.correlationPaymentId,
-          correlationCheckoutId: verified.correlationCheckoutId,
-          processingStatus: 'received',
-          attemptCount: 0,
-          nextAttemptAt: null,
-          lastErrorCode: null,
-          receivedAt: dbNow,
-          processedAt: null,
-        }),
-    );
-
-    if (
-      duplicate &&
-      (event.processingStatus === 'processed' ||
-        event.processingStatus === 'ignored')
-    ) {
-      return { received: true };
-    }
-
-    if (verified.requiresReview) {
-      await this.handleWebhookReviewEvent(event, verified, requestId);
-      return { received: true };
-    }
-
-    try {
-      await this.processRecordedEvent(event.id);
-    } catch (error) {
-      // Durable event receipt is already committed; reconciliation retries processing asynchronously.
-      this.logger.warn({
-        event: 'payment_reconciliation_failed',
-        requestId,
+    await this.repository.transactionWithRetry((tx) =>
+      this.repository.insertProviderEvent(tx, {
+        id: randomUUID(),
         provider: verified.provider,
-        outcome: this.operations.classifyError(error).code,
-      });
-    }
-
+        providerScope: verified.providerScope,
+        providerEventId: verified.providerEventId,
+        eventType: verified.eventType,
+        providerObjectType: verified.providerObjectType,
+        providerObjectId: verified.providerObjectId,
+        correlationPaymentId: verified.correlationPaymentId,
+        correlationCheckoutId: verified.correlationCheckoutId,
+        chargeIdForRefundLookup: verified.chargeIdForRefundLookup,
+        chargeRefundId: verified.chargeRefundId,
+        chargeRefundAmountMinor: verified.chargeRefundAmountMinor,
+        chargeRefundCurrency: verified.chargeRefundCurrency,
+      }),
+    );
     return { received: true };
   }
 
-  private async handleWebhookReviewEvent(
-    event: PaymentProviderEventRow,
-    verified: {
-      provider: PaymentProvider;
-      providerScope: string;
-      providerObjectType: PaymentProviderEventObjectType;
-      providerObjectId: string;
-      correlationPaymentId: string | null;
-      reviewReasonCode: string | null;
-    },
-    requestId?: string,
-  ): Promise<void> {
+  private async processFinancialReviewEvent(event: PaymentProviderEventRow) {
+    const chargeRefund = event.eventType === 'charge.refunded';
+    const reason = chargeRefund
+      ? 'unexpected_external_refund'
+      : 'external_dispute_activity';
     const lookup =
-      verified.providerObjectType === 'payment_intent'
+      event.providerObjectType === 'payment_intent'
         ? await this.repository.findPaymentLookupByProviderId(
             this.repository.executor,
-            verified.provider,
-            verified.providerScope,
-            verified.providerObjectId,
+            event.provider,
+            event.providerScope,
+            event.providerObjectId,
           )
-        : verified.correlationPaymentId
-          ? await this.repository.findPaymentLookupById(
-              this.repository.executor,
-              verified.correlationPaymentId,
-            )
-          : null;
+        : null;
 
     if (!lookup) {
+      // A signed notice can precede persistence of the intent's local binding.
+      const canMatchLater = event.providerObjectType === 'payment_intent';
       await this.markEventStatus(
         event,
-        'review_required',
-        verified.reviewReasonCode ?? 'external_financial_review',
+        canMatchLater ? 'failed' : 'review_required',
+        reason,
+        canMatchLater,
       );
-      return;
+      return false;
     }
 
-    const isExpectedCompensatingRefund =
-      verified.reviewReasonCode === 'unexpected_external_refund' &&
-      (await this.repository.readRefundByPaymentId(
+    let verifiedRefundId = event.chargeRefundId;
+    if (chargeRefund && event.chargeIdForRefundLookup) {
+      const local = await this.repository.readRefundByPaymentId(
         this.repository.executor,
         lookup.id,
-      )) !== null;
-
-    if (isExpectedCompensatingRefund) {
-      await this.markEventStatus(event, 'ignored', null, false, lookup.id);
-      return;
+      );
+      if (local?.providerRefundId) {
+        try {
+          const obs = await this.operations.runWithTimeout(() =>
+            this.gateway.retrieveRefund({
+              provider: event.provider,
+              providerScope: event.providerScope,
+              providerRefundId: local.providerRefundId!,
+            }),
+          );
+          if (
+            obs.provider === event.provider &&
+            obs.providerScope === event.providerScope &&
+            obs.liveMode === false &&
+            obs.providerRefundId === local.providerRefundId &&
+            obs.providerChargeId === event.chargeIdForRefundLookup &&
+            obs.providerPaymentId === event.providerObjectId &&
+            obs.status === 'succeeded' &&
+            obs.amountMinor === event.chargeRefundAmountMinor &&
+            obs.currency.toUpperCase() === event.chargeRefundCurrency &&
+            (!obs.correlationRefundId ||
+              obs.correlationRefundId === local.id) &&
+            (!obs.correlationPaymentId ||
+              obs.correlationPaymentId === local.paymentId)
+          ) {
+            verifiedRefundId = obs.providerRefundId;
+          }
+        } catch (error) {
+          const failure = this.operations.classifyError(error);
+          if (
+            (failure.retryable || failure.uncertain) &&
+            event.attemptCount < this.config.maxRetryAttempts
+          ) {
+            await this.markEventStatus(
+              event,
+              'failed',
+              failure.code,
+              true,
+              lookup.id,
+            );
+            return false;
+          }
+        }
+      }
     }
 
-    const reason = verified.reviewReasonCode ?? 'external_financial_review';
-    await this.repository.transactionWithRetry(async (tx) => {
+    return this.repository.transactionWithRetry(async (tx) => {
+      if (!(await this.repository.lockEventClaim(tx, event))) return false;
       await this.orders.lockCheckout(tx, lookup.checkoutId);
-      const lockedPayment = await this.repository.lockPaymentByCheckoutId(
+      const payment = await this.repository.lockPaymentByCheckoutId(
         tx,
         lookup.checkoutId,
       );
-      const txNow = await this.repository.readDatabaseTime(tx);
-      if (lockedPayment) {
-        await this.repository.updatePayment(tx, lockedPayment.id, {
+      if (!payment || payment.id !== lookup.id) return false;
+      const now = await this.repository.readDatabaseTime(tx);
+      const refund = chargeRefund
+        ? await this.repository.lockRefundByPaymentId(tx, payment.id)
+        : null;
+      const matchesRefund =
+        refund &&
+        verifiedRefundId !== null &&
+        verifiedRefundId === refund.providerRefundId &&
+        event.chargeRefundAmountMinor === refund.amountMinor &&
+        event.chargeRefundCurrency === refund.currency;
+      const awaitingIdentity =
+        refund &&
+        !refund.providerRefundId &&
+        (event.chargeRefundId || event.chargeIdForRefundLookup) &&
+        refund.amountMinor === event.chargeRefundAmountMinor &&
+        refund.currency === event.chargeRefundCurrency &&
+        event.attemptCount < this.config.maxRetryAttempts;
+      const status = matchesRefund
+        ? 'ignored'
+        : awaitingIdentity
+          ? 'failed'
+          : 'review_required';
+      const finished = await this.repository.finishEventClaim(tx, event, {
+        processingStatus: status,
+        lastErrorCode: matchesRefund ? null : reason,
+        paymentId: payment.id,
+        processedAt: matchesRefund ? now : null,
+        nextAttemptAt: awaitingIdentity
+          ? new Date(now.getTime() + computeBackoffMs(event.attemptCount))
+          : null,
+      });
+      if (!finished) return false;
+      if (status === 'review_required') {
+        await this.repository.updatePayment(tx, payment.id, {
           reviewRequired: true,
           reviewReasonCode: reason,
           nextReconcileAt: null,
-          updatedAt: txNow,
+          updatedAt: now,
         });
       }
-      await this.repository.updateProviderEvent(tx, event.id, {
-        paymentId: lookup.id,
-        processingStatus: 'review_required',
-        attemptCount: event.attemptCount + 1,
-        nextAttemptAt: null,
-        lastErrorCode: reason,
-        processedAt: null,
-      });
-    });
-
-    this.logger.warn({
-      event: 'payment_review_required',
-      paymentId: lookup.id,
-      checkoutId: lookup.checkoutId,
-      requestId,
-      provider: verified.provider,
-      outcome: reason,
+      return true;
     });
   }
 
@@ -644,17 +631,11 @@ export class PaymentsService {
     preverifiedPaymentObs?: GatewayPaymentObservation,
     preverifiedRefundObs?: GatewayRefundObservation,
   ): Promise<boolean> {
-    const event = await this.repository.readProviderEventById(
-      this.repository.executor,
+    const event = await this.repository.claimProviderEvent(
       eventId,
+      this.config.claimLeaseMs,
     );
-    if (
-      !event ||
-      event.processingStatus === 'processed' ||
-      event.processingStatus === 'ignored'
-    ) {
-      return false;
-    }
+    if (!event) return false;
 
     if (
       event.provider !== this.gateway.provider ||
@@ -668,6 +649,13 @@ export class PaymentsService {
       return false;
     }
 
+    if (
+      event.eventType === 'charge.refunded' ||
+      event.eventType.startsWith('charge.dispute.')
+    ) {
+      return this.processFinancialReviewEvent(event);
+    }
+
     if (event.providerObjectType === 'other') {
       await this.markEventStatus(event, 'ignored', null);
       return true;
@@ -679,10 +667,26 @@ export class PaymentsService {
           preverifiedPaymentObs ??
           (await this.operations.runWithTimeout(() =>
             this.gateway.retrievePaymentIntent({
+              provider: event.provider,
+              providerScope: event.providerScope,
               providerPaymentId: event.providerObjectId,
             }),
           ));
-        const applied = await this.applyVerifiedPaymentObservation(obs);
+        if (
+          obs.providerPaymentId !== event.providerObjectId ||
+          obs.provider !== event.provider ||
+          obs.providerScope !== event.providerScope
+        ) {
+          await this.markEventStatus(
+            event,
+            'review_required',
+            'provider_identity_mismatch',
+          );
+          return false;
+        }
+        const applied = await this.applyVerifiedPaymentObservation(obs, {
+          eventClaim: event,
+        });
         if (!applied.matched) {
           await this.markEventStatus(
             event,
@@ -706,11 +710,27 @@ export class PaymentsService {
         preverifiedRefundObs ??
         (await this.operations.runWithTimeout(() =>
           this.gateway.retrieveRefund({
+            provider: event.provider,
+            providerScope: event.providerScope,
             providerRefundId: event.providerObjectId,
           }),
         ));
-      const matched =
-        await this.refunds.applyVerifiedRefundObservation(refundObs);
+      if (
+        refundObs.providerRefundId !== event.providerObjectId ||
+        refundObs.provider !== event.provider ||
+        refundObs.providerScope !== event.providerScope
+      ) {
+        await this.markEventStatus(
+          event,
+          'review_required',
+          'provider_identity_mismatch',
+        );
+        return false;
+      }
+      const matched = await this.refunds.applyVerifiedRefundObservation(
+        refundObs,
+        { eventClaim: event },
+      );
       const lookup = await this.repository.findPaymentLookupByRefundId(
         this.repository.executor,
         refundObs.provider,
@@ -744,6 +764,8 @@ export class PaymentsService {
   async applyVerifiedPaymentObservation(
     obs: GatewayPaymentObservation,
     options: {
+      eventClaim?: EventClaim;
+      expectedPaymentVersion?: string;
       expectedPaymentId?: string;
       operationId?: string;
       expectedOpFenceToken?: number;
@@ -799,6 +821,11 @@ export class PaymentsService {
     }
 
     const txResult = await this.repository.transactionWithRetry(async (tx) => {
+      if (
+        options.eventClaim &&
+        !(await this.repository.lockEventClaim(tx, options.eventClaim))
+      )
+        return { matched: false as const };
       const lockedCheckout = await this.orders.lockCheckout(
         tx,
         lookup.checkoutId,
@@ -812,6 +839,28 @@ export class PaymentsService {
       }
 
       const dbNow = await this.repository.readDatabaseTime(tx);
+      if (
+        options.expectedPaymentVersion &&
+        options.expectedPaymentVersion !==
+          (await this.repository.readPaymentVersion(tx, lockedPayment.id))
+      ) {
+        return { matched: false as const };
+      }
+      let claimedOp: PaymentOperationRow | null = null;
+      if (options.operationId && options.expectedOpFenceToken !== undefined) {
+        claimedOp = await this.repository.lockOperationById(
+          tx,
+          options.operationId,
+        );
+        if (
+          !claimedOp ||
+          claimedOp.paymentId !== lockedPayment.id ||
+          claimedOp.status !== 'in_progress' ||
+          claimedOp.fenceToken !== options.expectedOpFenceToken
+        ) {
+          return { matched: false as const };
+        }
+      }
       const mismatchReason = this.detectPaymentMismatch(lockedPayment, obs);
       if (mismatchReason) {
         const flagged = await this.repository.updatePayment(
@@ -864,55 +913,65 @@ export class PaymentsService {
         provisionedNow = true;
       }
 
-      // Complete create_intent op if caller passed its fence token.
-      if (options.operationId && options.expectedOpFenceToken !== undefined) {
-        await this.repository.updateOperationWithFence(
+      if (claimedOp) {
+        const cancelIncomplete =
+          claimedOp.operationType === 'cancel_intent' &&
+          obs.collectionStatus !== 'cancelled' &&
+          obs.collectionStatus !== 'captured';
+        const reason = cancelIncomplete ? 'cancel_intent_unconfirmed' : null;
+        const completed = await this.repository.updateOperationWithFence(
           tx,
-          options.operationId,
-          options.expectedOpFenceToken,
+          claimedOp.id,
+          claimedOp.fenceToken,
           {
-            status: 'succeeded',
+            status: reason ? 'review_required' : 'succeeded',
             claimOwner: null,
             claimUntil: null,
             nextAttemptAt: null,
-            lastErrorCode: null,
+            lastErrorCode: reason,
             updatedAt: dbNow,
           },
         );
+        if (!completed) return { matched: false as const };
+        if (reason)
+          currentPayment = await this.repository.updatePayment(
+            tx,
+            currentPayment.id,
+            {
+              reviewRequired: true,
+              reviewReasonCode: reason,
+              nextReconcileAt: null,
+              updatedAt: dbNow,
+            },
+          );
       }
 
-      // Cancelled local payment receiving a late capture requires explicit review.
-      if (
-        currentPayment.collectionStatus === 'cancelled' &&
-        obs.collectionStatus === 'captured'
-      ) {
-        const flagged = await this.repository.updatePayment(
+      if (!claimedOp || claimedOp.operationType !== 'create_intent') {
+        const createOp = await this.repository.lockOperation(
           tx,
           currentPayment.id,
-          {
-            reviewRequired: true,
-            reviewReasonCode: 'captured_after_cancelled',
-            nextReconcileAt: null,
-            updatedAt: dbNow,
-          },
+          'create_intent',
         );
-        const refund = await this.repository.readRefundByPaymentId(
-          tx,
-          flagged.id,
-        );
-        return {
-          matched: true as const,
-          payment: flagged,
-          refund,
-          provisionedNow,
-          checkoutPayable: false,
-          reviewRequired: true,
-          reviewReasonCode: 'captured_after_cancelled',
-          needsCancelIntent: false,
-          logEvent: 'payment_review_required' as const,
-        };
+        if (createOp && createOp.status !== 'succeeded') {
+          await this.repository.updateOperationWithFence(
+            tx,
+            createOp.id,
+            createOp.fenceToken,
+            {
+              status: 'succeeded',
+              claimOwner: null,
+              claimUntil: null,
+              nextAttemptAt: null,
+              lastErrorCode: null,
+              updatedAt: dbNow,
+            },
+          );
+        }
       }
-
+      const providerCancellationConflict =
+        lockedPayment.collectionStatus === 'cancelled' &&
+        lockedPayment.providerPaymentId !== null &&
+        obs.collectionStatus === 'captured';
       let logEvent:
         | 'payment_applied'
         | 'payment_compensation_required'
@@ -930,7 +989,15 @@ export class PaymentsService {
           {
             providerPaymentId:
               currentPayment.providerPaymentId ?? obs.providerPaymentId,
+            ...(providerCancellationConflict
+              ? {
+                  reviewRequired: true,
+                  reviewReasonCode: 'captured_after_cancelled',
+                  nextReconcileAt: null,
+                }
+              : {}),
             collectionStatus: 'captured',
+            cancelledAt: null,
             capturedAmountMinor: obs.capturedAmountMinor,
             capturedAt: dbNow,
             updatedAt: dbNow,
@@ -939,9 +1006,11 @@ export class PaymentsService {
         captureObservedNow = true;
       } else if (
         currentPayment.collectionStatus !== 'captured' &&
-        currentPayment.collectionStatus !== 'cancelled' &&
         canTransitionCollectionStatus(
-          currentPayment.collectionStatus,
+          currentPayment.collectionStatus === 'cancelled' &&
+            !currentPayment.providerPaymentId
+            ? 'provisioning'
+            : currentPayment.collectionStatus,
           obs.collectionStatus,
         )
       ) {
@@ -961,34 +1030,37 @@ export class PaymentsService {
             updatedAt: dbNow,
           },
         );
-
-        if (obs.collectionStatus === 'cancelled') {
-          const cancelOp = await this.repository.lockOperation(
+      }
+      if (
+        currentPayment.collectionStatus === 'captured' ||
+        currentPayment.collectionStatus === 'cancelled'
+      ) {
+        const cancelOp = await this.repository.lockOperation(
+          tx,
+          currentPayment.id,
+          'cancel_intent',
+        );
+        if (cancelOp && cancelOp.status !== 'succeeded') {
+          await this.repository.updateOperationWithFence(
             tx,
-            currentPayment.id,
-            'cancel_intent',
+            cancelOp.id,
+            cancelOp.fenceToken,
+            {
+              status: 'succeeded',
+              claimOwner: null,
+              claimUntil: null,
+              nextAttemptAt: null,
+              lastErrorCode: null,
+              updatedAt: dbNow,
+            },
           );
-          if (cancelOp && cancelOp.status !== 'succeeded') {
-            await this.repository.updateOperationWithFence(
-              tx,
-              cancelOp.id,
-              cancelOp.fenceToken,
-              {
-                status: 'succeeded',
-                claimOwner: null,
-                claimUntil: null,
-                nextAttemptAt: null,
-                lastErrorCode: null,
-                updatedAt: dbNow,
-              },
-            );
-          }
         }
       }
 
       if (
         currentPayment.collectionStatus === 'captured' &&
-        currentPayment.applicationStatus === 'pending'
+        currentPayment.applicationStatus === 'pending' &&
+        !currentPayment.reviewRequired
       ) {
         const outcome = await this.applyCapturedPaymentInTx(
           tx,
@@ -1187,20 +1259,25 @@ export class PaymentsService {
       if (!op || op.status === 'succeeded' || op.status === 'review_required') {
         return null;
       }
-      return { payment, op };
+      const claimed = await this.operations.claimInTx(tx, op, workerId, {
+        invalidReason:
+          payment.provider !== this.gateway.provider ||
+          payment.providerScope !== this.gateway.providerScope
+            ? 'provider_scope_mismatch'
+            : payment.reviewRequired
+              ? 'payment_review_required'
+              : undefined,
+      });
+      return claimed ? { payment, claimed } : null;
     });
-
     if (!prep) return false;
-
-    const claimed = await this.operations.claimForExecution(
-      prep.op.id,
-      workerId,
-    );
-    if (!claimed) return false;
+    const { claimed } = prep;
 
     try {
       const obs = await this.operations.runWithTimeout(() =>
         this.gateway.cancelPaymentIntent({
+          provider: prep.payment.provider,
+          providerScope: prep.payment.providerScope,
           paymentId: prep.payment.id,
           checkoutId: prep.payment.checkoutId,
           providerPaymentId: prep.payment.providerPaymentId!,
@@ -1222,6 +1299,8 @@ export class PaymentsService {
         try {
           const obs = await this.operations.runWithTimeout(() =>
             this.gateway.retrievePaymentIntent({
+              provider: prep.payment.provider,
+              providerScope: prep.payment.providerScope,
               providerPaymentId: prep.payment.providerPaymentId!,
             }),
           );
@@ -1323,8 +1402,19 @@ export class PaymentsService {
             ? await this.checkout.expireCheckoutIfPastDeadline(tx, checkout.id)
             : await this.orders.lockCheckout(tx, checkout.id);
 
+        if (
+          refreshedCheckout?.status !== 'expired' &&
+          refreshedCheckout?.status !== 'cancelled'
+        ) {
+          return this.flagCapturedInconsistency(
+            tx,
+            payment,
+            dbNow,
+            'checkout_state_inconsistent',
+          );
+        }
         const reason: PaymentCompensationReason =
-          refreshedCheckout?.status === 'cancelled'
+          refreshedCheckout.status === 'cancelled'
             ? 'checkout_cancelled'
             : 'checkout_expired';
 
@@ -1337,8 +1427,27 @@ export class PaymentsService {
       }
     }
 
+    if (checkout.status === 'confirmed') {
+      return this.flagCapturedInconsistency(
+        tx,
+        payment,
+        dbNow,
+        'checkout_state_inconsistent',
+      );
+    }
     if (checkout.status === 'pending_payment') {
-      await this.checkout.expireCheckoutIfPastDeadline(tx, checkout.id);
+      const expired = await this.checkout.expireCheckoutIfPastDeadline(
+        tx,
+        checkout.id,
+      );
+      if (expired?.status !== 'expired') {
+        return this.flagCapturedInconsistency(
+          tx,
+          payment,
+          dbNow,
+          'checkout_state_inconsistent',
+        );
+      }
     }
 
     const reason: PaymentCompensationReason =
@@ -1346,6 +1455,21 @@ export class PaymentsService {
         ? 'checkout_cancelled'
         : 'checkout_expired';
     return this.rejectAndScheduleCompensationInTx(tx, payment, reason, dbNow);
+  }
+
+  private async flagCapturedInconsistency(
+    tx: DatabaseTransaction,
+    payment: PaymentRow,
+    dbNow: Date,
+    reason: string,
+  ) {
+    const flagged = await this.repository.updatePayment(tx, payment.id, {
+      reviewRequired: true,
+      reviewReasonCode: reason,
+      nextReconcileAt: null,
+      updatedAt: dbNow,
+    });
+    return { payment: flagged, logEvent: 'payment_review_required' as const };
   }
 
   private async rejectAndScheduleCompensationInTx(
@@ -1373,7 +1497,7 @@ export class PaymentsService {
     };
   }
 
-  private detectPaymentMismatch(
+  detectPaymentMismatch(
     payment: PaymentRow,
     obs: GatewayPaymentObservation,
   ): string | null {
@@ -1435,23 +1559,14 @@ export class PaymentsService {
     paymentId: string | null = event.paymentId,
   ) {
     const updated = await this.repository.transactionWithRetry(async (tx) => {
-      const locked = await this.repository.readProviderEventById(tx, event.id);
-      if (
-        !locked ||
-        locked.processingStatus === 'processed' ||
-        locked.processingStatus === 'ignored'
-      ) {
-        return null;
-      }
-
       const dbNow = await this.repository.readDatabaseTime(tx);
-      const nextAttempts = locked.attemptCount + 1;
+      const nextAttempts = event.attemptCount;
       const terminalFailure =
         status === 'failed' && nextAttempts >= this.config.maxRetryAttempts;
       const effectiveStatus = terminalFailure ? 'review_required' : status;
 
-      return this.repository.updateProviderEvent(tx, locked.id, {
-        paymentId: locked.paymentId ?? paymentId,
+      return this.repository.finishEventClaim(tx, event, {
+        paymentId: event.paymentId ?? paymentId,
         processingStatus: effectiveStatus,
         attemptCount: nextAttempts,
         nextAttemptAt:

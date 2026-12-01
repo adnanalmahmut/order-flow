@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getDrizzleToken } from '@nestjs/drizzle';
+import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
@@ -9,6 +10,8 @@ import {
   SIMULATED_GATEWAY_STORE,
   SimulatedGatewayStore,
 } from '../../src/modules/payments/gateways/simulated.gateway.js';
+import { PaymentReconciliationService } from '../../src/modules/payments/payment-reconciliation.service.js';
+import { payments } from '../../src/modules/payments/payments.tables.js';
 import {
   setGlobalRole,
   signIn,
@@ -216,6 +219,20 @@ describe('Payments initiation and admin reconciliation HTTP flows (E2E)', () => 
       .send({ status: 'captured' })
       .expect(400);
 
+    // A flagged, terminal payment is excluded from ordinary polling.
+    const [local] = await db
+      .update(payments)
+      .set({
+        collectionStatus: 'cancelled',
+        cancelledAt: new Date(),
+        reviewRequired: true,
+        reviewReasonCode: 'dispute_requires_review',
+        nextReconcileAt: null,
+      })
+      .where(eq(payments.id, paymentId))
+      .returning();
+    storeFixture.simulateCancel(local!.providerPaymentId!);
+    const readsBefore = storeFixture.retrieveIntentCalls;
     const reconcileRes = await http
       .post(`/api/v1/admin/payments/${paymentId}/reconcile`)
       .set('Origin', TRUSTED_ORIGIN)
@@ -227,5 +244,21 @@ describe('Payments initiation and admin reconciliation HTTP flows (E2E)', () => 
       status: 'queued',
       requestedAt: expect.any(String),
     });
+    await app.get(PaymentReconciliationService).runSweep();
+    expect(storeFixture.retrieveIntentCalls).toBeGreaterThan(readsBefore);
+    const verified = await http
+      .get(`/api/v1/admin/payments/${paymentId}`)
+      .set('Cookie', adminCookies)
+      .expect(200);
+    expect(verified.body).toMatchObject({
+      verificationStatus: 'verified',
+      verificationCompletedAt: expect.any(String),
+      observedCollectionStatus: 'cancelled',
+      collectionStatus: 'cancelled',
+      reviewRequired: true,
+      reviewReasonCode: 'dispute_requires_review',
+    });
+    expect(storeFixture.cancelIntentCalls).toBe(0);
+    expect(storeFixture.createRefundCalls).toBe(0);
   });
 });

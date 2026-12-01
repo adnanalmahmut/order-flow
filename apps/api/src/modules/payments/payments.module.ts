@@ -69,11 +69,11 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
         if (
           config.provider === 'stripe_test' &&
           stripeClient &&
+          config.stripeAccountId &&
           config.stripeWebhookSecret
         ) {
           return new StripePaymentGateway(
             stripeClient,
-            config.stripeProviderScope,
             config.stripeWebhookSecret,
             config.stripeAccountId,
           );

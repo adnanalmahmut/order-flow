@@ -50,13 +50,16 @@ describe('paymentsConfig', () => {
     expect(() => paymentsConfig()).toThrow();
 
     process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_12345';
+    delete process.env.STRIPE_ACCOUNT_ID;
+    expect(() => paymentsConfig()).toThrow();
+
     process.env.STRIPE_ACCOUNT_ID = 'bad-account';
     expect(() => paymentsConfig()).toThrow();
 
     process.env.STRIPE_ACCOUNT_ID = 'acct_123ABC';
     expect(paymentsConfig()).toMatchObject({
       provider: 'stripe_test',
-      stripeProviderScope: 'stripe_test:acct_123ABC',
+      stripeAccountId: 'acct_123ABC',
     });
   });
 });

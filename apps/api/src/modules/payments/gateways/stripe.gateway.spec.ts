@@ -1,6 +1,9 @@
 import Stripe from 'stripe';
 import { describe, expect, it, vi } from 'vitest';
-import { PaymentGatewayError } from './payment-gateway.contract.js';
+import {
+  type GatewayIdentity,
+  PaymentGatewayError,
+} from './payment-gateway.contract.js';
 import { PaymentsException } from '../payments.exception.js';
 import { STRIPE_API_VERSION, StripePaymentGateway } from './stripe.gateway.js';
 
@@ -12,6 +15,8 @@ function createGateway(overrides: Record<string, unknown> = {}) {
     apiVersion: STRIPE_API_VERSION,
   });
   const fakeClient = {
+    accounts: { retrieve: vi.fn().mockResolvedValue({ id: 'acct_test123' }) },
+    balance: { retrieve: vi.fn().mockResolvedValue({ livemode: false }) },
     webhooks: realStripe.webhooks,
     paymentIntents: {
       create: vi.fn(),
@@ -30,7 +35,6 @@ function createGateway(overrides: Record<string, unknown> = {}) {
     fakeClient,
     gateway: new StripePaymentGateway(
       fakeClient,
-      PROVIDER_SCOPE,
       WEBHOOK_SECRET,
       'acct_test123',
     ),
@@ -38,6 +42,156 @@ function createGateway(overrides: Record<string, unknown> = {}) {
 }
 
 describe('StripePaymentGateway adapter & webhook verification', () => {
+  const identity: GatewayIdentity = {
+    provider: 'stripe_test',
+    providerScope: PROVIDER_SCOPE,
+  };
+
+  function allOperations(
+    gateway: StripePaymentGateway,
+    scope: GatewayIdentity,
+  ) {
+    const base = {
+      ...scope,
+      paymentId: 'payment',
+      checkoutId: 'checkout',
+      providerPaymentId: 'pi_example',
+      amountMinor: 100,
+      currency: 'USD' as const,
+      idempotencyKey: 'key',
+    };
+    return [
+      gateway.createPaymentIntent({
+        ...base,
+        customerUserId: 'user',
+        requestFingerprint: 'fingerprint',
+      }),
+      gateway.retrievePaymentIntent(base),
+      gateway.cancelPaymentIntent(base),
+      gateway.createCompensatingRefund({
+        ...base,
+        refundId: 'refund',
+        reason: 'checkout_cancelled',
+      }),
+      gateway.retrieveRefund({ ...scope, providerRefundId: 're_example' }),
+    ];
+  }
+
+  function assertNoFinancialCalls(client: Stripe) {
+    for (const method of [
+      client.paymentIntents.create,
+      client.paymentIntents.retrieve,
+      client.paymentIntents.cancel,
+      client.refunds.create,
+      client.refunds.retrieve,
+    ]) {
+      expect(method).not.toHaveBeenCalled();
+    }
+  }
+
+  it.each<GatewayIdentity>([
+    { provider: 'simulated', providerScope: PROVIDER_SCOPE },
+    { provider: 'stripe_test', providerScope: 'stripe_test:default' },
+    { provider: 'stripe_test', providerScope: 'stripe_test:acct_other' },
+  ])(
+    'refuses all operations outside the persisted identity $provider/$providerScope',
+    async (scope) => {
+      const { gateway, fakeClient } = createGateway();
+      const results = await Promise.allSettled(allOperations(gateway, scope));
+      for (const result of results) {
+        expect(result).toMatchObject({
+          status: 'rejected',
+          reason: { code: 'PAYMENT_PROVIDER_SCOPE_MISMATCH' },
+        });
+      }
+      expect(fakeClient.accounts.retrieve).not.toHaveBeenCalled();
+      assertNoFinancialCalls(fakeClient);
+    },
+  );
+
+  it.each([
+    {
+      accountId: 'acct_other',
+      livemode: false,
+      code: 'STRIPE_ACCOUNT_MISMATCH',
+    },
+    { accountId: 'acct_test123', livemode: true, code: 'STRIPE_MODE_MISMATCH' },
+    {
+      accountId: 'acct_test123',
+      livemode: undefined,
+      code: 'STRIPE_MODE_MISMATCH',
+    },
+  ])(
+    'prevents all five calls with unverified credential ($code)',
+    async ({ accountId, livemode, code }) => {
+      const { gateway, fakeClient } = createGateway({
+        accounts: { retrieve: vi.fn().mockResolvedValue({ id: accountId }) },
+        balance: { retrieve: vi.fn().mockResolvedValue({ livemode }) },
+      });
+      const results = await Promise.allSettled(
+        allOperations(gateway, identity),
+      );
+      for (const result of results) {
+        expect(result).toMatchObject({ status: 'rejected', reason: { code } });
+      }
+      expect(fakeClient.accounts.retrieve).toHaveBeenCalledExactlyOnceWith(
+        null,
+      );
+      assertNoFinancialCalls(fakeClient);
+    },
+  );
+
+  it('recovers after an identity lookup fails and rechecks the account after credential rotation', async () => {
+    const accounts = {
+      retrieve: vi
+        .fn()
+        .mockRejectedValueOnce({ type: 'StripeConnectionError' })
+        .mockResolvedValue({ id: 'acct_test123' }),
+    };
+    const refunds = {
+      retrieve: vi.fn().mockResolvedValue({
+        id: 're_one',
+        status: 'succeeded',
+        payment_intent: 'pi_one',
+        created: 1,
+      }),
+    };
+    const first = createGateway({ accounts, refunds });
+    const input = { ...identity, providerRefundId: 're_one' };
+    await expect(first.gateway.retrieveRefund(input)).rejects.toMatchObject({
+      code: 'STRIPE_PROVIDER_UNAVAILABLE',
+    });
+    expect(refunds.retrieve).not.toHaveBeenCalled();
+    await expect(first.gateway.retrieveRefund(input)).resolves.toMatchObject({
+      liveMode: false,
+    });
+    await first.gateway.retrieveRefund(input);
+    expect(accounts.retrieve).toHaveBeenCalledTimes(2);
+    expect(first.fakeClient.balance.retrieve).toHaveBeenCalledTimes(1);
+
+    const rotated = createGateway({
+      accounts: { retrieve: vi.fn().mockResolvedValue({ id: 'acct_rotated' }) },
+    });
+    await expect(rotated.gateway.retrieveRefund(input)).rejects.toMatchObject({
+      code: 'STRIPE_ACCOUNT_MISMATCH',
+    });
+    assertNoFinancialCalls(rotated.fakeClient);
+  });
+
+  it('rejects a live PaymentIntent returned under an attested test credential', async () => {
+    const { gateway } = createGateway({
+      paymentIntents: {
+        retrieve: vi.fn().mockResolvedValue({ livemode: true }),
+      },
+    });
+    await expect(
+      gateway.retrievePaymentIntent({
+        ...identity,
+        providerPaymentId: 'pi_example',
+      }),
+    ).rejects.toMatchObject({ code: 'STRIPE_MODE_MISMATCH' });
+  });
+
   it('creates card PaymentIntent in lowercase usd with automatic capture and idempotencyKey', async () => {
     const createMock = vi.fn().mockResolvedValue({
       id: 'pi_test_1',
@@ -65,6 +219,8 @@ describe('StripePaymentGateway adapter & webhook verification', () => {
     });
 
     const obs = await gateway.createPaymentIntent({
+      provider: 'stripe_test',
+      providerScope: PROVIDER_SCOPE,
       paymentId: '11111111-1111-4111-8111-111111111111',
       checkoutId: '22222222-2222-4222-8222-222222222222',
       customerUserId: 'user-1',
@@ -123,6 +279,8 @@ describe('StripePaymentGateway adapter & webhook verification', () => {
 
     await expect(
       gateway.cancelPaymentIntent({
+        provider: 'stripe_test',
+        providerScope: PROVIDER_SCOPE,
         paymentId: '111',
         checkoutId: '222',
         providerPaymentId: 'pi_test_cap',

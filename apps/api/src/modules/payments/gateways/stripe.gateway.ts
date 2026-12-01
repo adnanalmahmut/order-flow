@@ -7,6 +7,8 @@ import type {
 } from '../payments.contract.js';
 import { PaymentsException } from '../payments.exception.js';
 import {
+  assertGatewayIdentity,
+  type GatewayIdentity,
   type CancelPaymentIntentInput,
   type CreateCompensatingRefundInput,
   type CreatePaymentIntentInput,
@@ -103,15 +105,49 @@ export class StripePaymentGateway implements PaymentGateway {
 
   constructor(
     private readonly stripe: Stripe,
-    readonly providerScope: string,
     private readonly webhookSecret: string,
-    private readonly expectedAccountId?: string,
+    private readonly expectedAccountId: string,
   ) {}
+
+  get providerScope(): string {
+    return `stripe_test:${this.expectedAccountId}`;
+  }
+
+  // Each immutable SDK client attests its own credential. A rotated client must attest again.
+  private verifiedCredential?: Promise<void>;
+
+  private async verifyIdentity(input: GatewayIdentity): Promise<void> {
+    assertGatewayIdentity(input, this);
+    this.verifiedCredential ??= this.verifyCredential().catch(
+      (error: unknown) => {
+        this.verifiedCredential = undefined;
+        const classified = classifyStripeError(error);
+        throw new PaymentGatewayError(
+          classified.code,
+          classified.retryable,
+          false,
+        );
+      },
+    );
+    await this.verifiedCredential;
+  }
+
+  private async verifyCredential(): Promise<void> {
+    const account = await this.stripe.accounts.retrieve(null);
+    if (account.id !== this.expectedAccountId) {
+      throw new PaymentGatewayError('STRIPE_ACCOUNT_MISMATCH', false, false);
+    }
+    const balance = await this.stripe.balance.retrieve();
+    if (balance.livemode !== false) {
+      throw new PaymentGatewayError('STRIPE_MODE_MISMATCH', false, false);
+    }
+  }
 
   async createPaymentIntent(
     input: CreatePaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
     try {
+      await this.verifyIdentity(input);
       const pi = await this.stripe.paymentIntents.create(
         {
           amount: input.amountMinor,
@@ -137,10 +173,11 @@ export class StripePaymentGateway implements PaymentGateway {
     input: RetrievePaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
     try {
+      await this.verifyIdentity(input);
       const pi = await this.stripe.paymentIntents.retrieve(
         input.providerPaymentId,
       );
-      return this.mapPaymentIntent(pi);
+      return this.mapPaymentIntent(pi, input.providerPaymentId);
     } catch (error) {
       throw classifyStripeError(error);
     }
@@ -150,16 +187,19 @@ export class StripePaymentGateway implements PaymentGateway {
     input: CancelPaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
     try {
+      await this.verifyIdentity(input);
       const pi = await this.stripe.paymentIntents.cancel(
         input.providerPaymentId,
         { cancellation_reason: 'abandoned' },
         { idempotencyKey: input.idempotencyKey },
       );
-      return this.mapPaymentIntent(pi);
+      return this.mapPaymentIntent(pi, input.providerPaymentId);
     } catch (error) {
       const err = error as { code?: string };
       if (err?.code === 'payment_intent_unexpected_state') {
         const latest = await this.retrievePaymentIntent({
+          provider: input.provider,
+          providerScope: input.providerScope,
           providerPaymentId: input.providerPaymentId,
         });
         if (latest.collectionStatus === 'captured') {
@@ -181,6 +221,7 @@ export class StripePaymentGateway implements PaymentGateway {
     input: CreateCompensatingRefundInput,
   ): Promise<GatewayRefundObservation> {
     try {
+      await this.verifyIdentity(input);
       const refund = await this.stripe.refunds.create(
         {
           payment_intent: input.providerPaymentId,
@@ -206,7 +247,11 @@ export class StripePaymentGateway implements PaymentGateway {
     input: RetrieveRefundInput,
   ): Promise<GatewayRefundObservation> {
     try {
+      await this.verifyIdentity(input);
       const refund = await this.stripe.refunds.retrieve(input.providerRefundId);
+      if (refund.id !== input.providerRefundId) {
+        throw new PaymentGatewayError('STRIPE_OBJECT_MISMATCH', false, true);
+      }
       return this.mapRefund(refund);
     } catch (error) {
       throw classifyStripeError(error);
@@ -228,13 +273,12 @@ export class StripePaymentGateway implements PaymentGateway {
       throw new PaymentsException('PAYMENT_WEBHOOK_SIGNATURE_INVALID');
     }
 
-    if (event.livemode) {
+    if (event.livemode !== false) {
       throw new PaymentsException('PAYMENT_PROVIDER_CONFLICT');
     }
 
     if (
-      this.expectedAccountId &&
-      event.account &&
+      event.account !== undefined &&
       event.account !== this.expectedAccountId
     ) {
       throw new PaymentsException('PAYMENT_PROVIDER_CONFLICT');
@@ -248,6 +292,10 @@ export class StripePaymentGateway implements PaymentGateway {
     let providerObjectId = event.id;
     let correlationPaymentId: string | null = null;
     let correlationCheckoutId: string | null = null;
+    let chargeIdForRefundLookup: string | null = null;
+    let chargeRefundId: string | null = null;
+    let chargeRefundAmountMinor: number | null = null;
+    let chargeRefundCurrency: string | null = null;
     let requiresReview = false;
     let reviewReasonCode: string | null = null;
 
@@ -276,7 +324,10 @@ export class StripePaymentGateway implements PaymentGateway {
       correlationCheckoutId = extractUuid(refund.metadata?.checkout_id);
     } else if (
       event.type === 'charge.dispute.created' ||
-      event.type === 'charge.dispute.updated'
+      event.type === 'charge.dispute.updated' ||
+      event.type === 'charge.dispute.closed' ||
+      event.type === 'charge.dispute.funds_withdrawn' ||
+      event.type === 'charge.dispute.funds_reinstated'
     ) {
       const dispute = event.data.object;
       const piId =
@@ -297,6 +348,36 @@ export class StripePaymentGateway implements PaymentGateway {
       providerObjectId = piId ?? charge.id;
       correlationPaymentId = extractUuid(charge.metadata?.payment_id);
       correlationCheckoutId = extractUuid(charge.metadata?.checkout_id);
+      const fullCharge =
+        piId &&
+        charge.refunded === true &&
+        Number.isSafeInteger(charge.amount) &&
+        charge.amount > 0 &&
+        charge.amount_refunded === charge.amount &&
+        typeof charge.currency === 'string';
+      if (fullCharge) {
+        chargeRefundAmountMinor = charge.amount;
+        chargeRefundCurrency = charge.currency.toUpperCase();
+        const refund = charge.refunds?.data?.[0];
+        if (!charge.refunds) {
+          chargeIdForRefundLookup = charge.id;
+        } else if (
+          charge.refunds.has_more === false &&
+          charge.refunds.data.length === 1 &&
+          refund?.id &&
+          refund.status === 'succeeded' &&
+          refund.amount === charge.amount &&
+          refund.currency === charge.currency &&
+          (typeof refund.charge === 'string'
+            ? refund.charge
+            : refund.charge?.id) === charge.id &&
+          (typeof refund.payment_intent === 'string'
+            ? refund.payment_intent
+            : refund.payment_intent?.id) === piId
+        ) {
+          chargeRefundId = refund.id;
+        }
+      }
       requiresReview = true;
       reviewReasonCode = 'unexpected_external_refund';
     }
@@ -310,6 +391,10 @@ export class StripePaymentGateway implements PaymentGateway {
       providerObjectId,
       correlationPaymentId,
       correlationCheckoutId,
+      chargeIdForRefundLookup,
+      chargeRefundId,
+      chargeRefundAmountMinor,
+      chargeRefundCurrency,
       requiresReview,
       reviewReasonCode,
     };
@@ -317,7 +402,14 @@ export class StripePaymentGateway implements PaymentGateway {
 
   private mapPaymentIntent(
     pi: Stripe.PaymentIntent,
+    requestedId?: string,
   ): GatewayPaymentObservation {
+    if (pi.livemode !== false) {
+      throw new PaymentGatewayError('STRIPE_MODE_MISMATCH', false, true);
+    }
+    if (requestedId !== undefined && pi.id !== requestedId) {
+      throw new PaymentGatewayError('STRIPE_OBJECT_MISMATCH', false, true);
+    }
     const collectionStatus = normalizeIntentStatus(pi.status);
     const terminal =
       collectionStatus === 'captured' || collectionStatus === 'cancelled';
@@ -355,13 +447,20 @@ export class StripePaymentGateway implements PaymentGateway {
       provider: this.provider,
       providerScope: this.providerScope,
       providerRefundId: refund.id,
+      providerChargeId:
+        typeof refund.charge === 'string'
+          ? refund.charge
+          : (refund.charge?.id ?? null),
       providerPaymentId,
       status: normalizeRefundStatus(refund.status),
       amountMinor: refund.amount,
       currency: refund.currency,
+      // Stripe Refund has no livemode field. The authenticated balance established test mode.
       liveMode: false,
       correlationPaymentId: extractUuid(refund.metadata?.payment_id),
       correlationRefundId: extractUuid(refund.metadata?.refund_id),
+      correlationCheckoutId: extractUuid(refund.metadata?.checkout_id),
+      compensationReason: refund.metadata?.compensation_reason ?? null,
       observedAt: new Date(refund.created * 1000),
       failureCode: refund.failure_reason ?? null,
     };

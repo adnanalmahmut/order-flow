@@ -76,6 +76,7 @@ Offline unit, integration, and E2E suites run without external Stripe credential
 PAYMENTS_PROVIDER=stripe_test
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_... # from stripe listen below
+STRIPE_ACCOUNT_ID=acct_...
 ```
 
 2. Start PostgreSQL, Redis, migrations, and the API server (`pnpm infra:dev:up && pnpm db:migrate && pnpm dev:api`).

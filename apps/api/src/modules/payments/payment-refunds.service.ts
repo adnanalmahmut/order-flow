@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
-import { paymentsConfig } from '../../config/index.js';
 import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import {
@@ -16,9 +14,12 @@ import {
   computeBackoffMs,
   PaymentOperationsService,
 } from './payment-operations.service.js';
-import type { PaymentCompensationReason } from './payments.contract.js';
+import type {
+  PaymentCompensationReason,
+  PaymentProvider,
+} from './payments.contract.js';
 import {
-  type PaymentOperationRow,
+  type EventClaim,
   type PaymentRefundRow,
   type PaymentRow,
   PaymentsRepository,
@@ -28,8 +29,6 @@ import { canTransitionRefundStatus } from './payments.state-machine.js';
 @Injectable()
 export class PaymentRefundsService {
   constructor(
-    @Inject(paymentsConfig.KEY)
-    private readonly config: ConfigType<typeof paymentsConfig>,
     @Inject(PAYMENT_GATEWAY)
     private readonly gateway: PaymentGateway,
     private readonly repository: PaymentsRepository,
@@ -128,10 +127,6 @@ export class PaymentRefundsService {
     );
     if (!lookup) return false;
 
-    const currentDbNow = await this.repository.readDatabaseTime(
-      this.repository.executor,
-    );
-
     const prep = await this.repository.transactionWithRetry(async (tx) => {
       const checkout = await this.orders.lockCheckout(tx, lookup.checkoutId);
       const payment = await this.repository.lockPaymentByCheckoutId(
@@ -153,98 +148,68 @@ export class PaymentRefundsService {
       if (!refund || !op || op.id !== operationId) {
         return { kind: 'skip' as const };
       }
-      if (refund.status === 'succeeded' || op.status === 'succeeded') {
-        return { kind: 'skip' as const };
-      }
-      if (
-        payment.provider !== this.gateway.provider ||
-        payment.providerScope !== this.gateway.providerScope
-      ) {
+      const dbNow = await this.repository.readDatabaseTime(tx);
+      if (op.status === 'succeeded') return { kind: 'skip' as const };
+      if (refund.providerRefundId) {
+        // Knowing the refund ID resolves the create operation. All further I/O is read-only.
+        await this.repository.updateOperationWithFence(
+          tx,
+          op.id,
+          op.fenceToken,
+          {
+            status: 'succeeded',
+            claimOwner: null,
+            claimUntil: null,
+            nextAttemptAt: null,
+            lastErrorCode: null,
+            updatedAt: dbNow,
+          },
+        );
         return {
-          kind: 'review' as const,
-          fenceToken: op.fenceToken,
-          reason: 'provider_scope_mismatch',
-        };
-      }
-      if (
-        payment.collectionStatus !== 'captured' ||
-        !payment.providerPaymentId
-      ) {
-        return {
-          kind: 'review' as const,
-          fenceToken: op.fenceToken,
-          reason: 'refund_without_captured_payment',
-        };
-      }
-      if (refund.providerRefundId && op.status === 'uncertain') {
-        // Known providerRefundId can be polled via retrieveRefund safely even after 23h.
-        return {
-          kind: 'retrieve_refund' as const,
+          kind: 'retrieve' as const,
+          refund,
           providerRefundId: refund.providerRefundId,
-          fenceToken: op.fenceToken,
         };
       }
-      if (
-        op.status === 'uncertain' &&
-        !this.operations.canReplayOperation(op, currentDbNow)
-      ) {
-        return {
-          kind: 'review' as const,
-          fenceToken: op.fenceToken,
-          reason: 'refund_replay_window_expired',
-        };
-      }
-      return {
-        kind: 'claim_and_create' as const,
-        payment,
-        refund,
-        op,
-      };
+      const invalidReason =
+        payment.provider !== this.gateway.provider ||
+        payment.providerScope !== this.gateway.providerScope ||
+        refund.provider !== payment.provider ||
+        refund.providerScope !== payment.providerScope
+          ? 'provider_scope_mismatch'
+          : payment.collectionStatus !== 'captured' ||
+              payment.applicationStatus !== 'rejected' ||
+              !payment.providerPaymentId ||
+              refund.compensationReason !== payment.rejectionReasonCode ||
+              refund.amountMinor !== payment.capturedAmountMinor ||
+              refund.currency !== payment.currency
+            ? 'refund_payment_mismatch'
+            : payment.reviewRequired
+              ? 'payment_review_required'
+              : undefined;
+      const claimed = await this.operations.claimInTx(tx, op, workerId, {
+        invalidReason,
+      });
+      return claimed
+        ? { kind: 'create' as const, payment, refund, claimed }
+        : { kind: 'skip' as const };
     });
 
     if (prep.kind === 'skip') return false;
-    if (prep.kind === 'review') {
-      await this.operations.escalateOperationReview(
-        lookup.checkoutId,
+    if (prep.kind === 'retrieve')
+      return this.reconcileKnownRefund(
         lookup.id,
-        operationId,
-        prep.fenceToken,
-        prep.reason,
+        prep.providerRefundId,
+        prep.refund.provider,
+        prep.refund.providerScope,
       );
-      return false;
-    }
 
-    if (prep.kind === 'retrieve_refund') {
-      try {
-        const obs = await this.operations.runWithTimeout(() =>
-          this.gateway.retrieveRefund({
-            providerRefundId: prep.providerRefundId,
-          }),
-        );
-        await this.applyVerifiedRefundObservation(obs, prep.fenceToken);
-        return true;
-      } catch (error) {
-        await this.operations.recordOperationFailure(
-          lookup.checkoutId,
-          lookup.id,
-          operationId,
-          prep.fenceToken,
-          error,
-        );
-        return false;
-      }
-    }
-
-    const claimed = await this.operations.claimForExecution(
-      operationId,
-      workerId,
-    );
-    if (!claimed) return false;
-
-    const { payment, refund } = prep;
+    const { payment, refund, claimed } = prep;
     try {
       const obs = await this.operations.runWithTimeout(() =>
         this.gateway.createCompensatingRefund({
+          provider: refund.provider,
+          providerScope: refund.providerScope,
           paymentId: payment.id,
           checkoutId: payment.checkoutId,
           refundId: refund.id,
@@ -255,8 +220,10 @@ export class PaymentRefundsService {
           idempotencyKey: claimed.idempotencyKey,
         }),
       );
-      await this.applyVerifiedRefundObservation(obs, claimed.fenceToken);
-      return true;
+      return await this.applyVerifiedRefundObservation(obs, {
+        expectedPaymentId: payment.id,
+        expectedOpFenceToken: claimed.fenceToken,
+      });
     } catch (error) {
       await this.operations.recordOperationFailure(
         lookup.checkoutId,
@@ -272,12 +239,20 @@ export class PaymentRefundsService {
   async reconcileKnownRefund(
     paymentId: string,
     providerRefundId: string,
+    provider: PaymentProvider,
+    providerScope: string,
   ): Promise<boolean> {
     try {
       const obs = await this.operations.runWithTimeout(() =>
-        this.gateway.retrieveRefund({ providerRefundId }),
+        this.gateway.retrieveRefund({
+          providerRefundId,
+          provider,
+          providerScope,
+        }),
       );
-      return await this.applyVerifiedRefundObservation(obs);
+      return await this.applyVerifiedRefundObservation(obs, {
+        expectedPaymentId: paymentId,
+      });
     } catch (error) {
       this.logger.warn({
         event: 'payment_reconciliation_failed',
@@ -291,33 +266,47 @@ export class PaymentRefundsService {
 
   async applyVerifiedRefundObservation(
     obs: GatewayRefundObservation,
-    expectedOpFenceToken?: number,
+    {
+      eventClaim,
+      expectedPaymentId,
+      expectedOpFenceToken,
+    }: {
+      eventClaim?: EventClaim;
+      expectedPaymentId?: string;
+      expectedOpFenceToken?: number;
+    } = {},
   ): Promise<boolean> {
-    const lookup =
-      (await this.repository.findPaymentLookupByRefundId(
-        this.repository.executor,
-        obs.provider,
-        obs.providerScope,
-        obs.providerRefundId,
-      )) ??
-      (await this.repository.findPaymentLookupByProviderId(
-        this.repository.executor,
-        obs.provider,
-        obs.providerScope,
-        obs.providerPaymentId,
-      )) ??
-      (obs.correlationPaymentId
-        ? await this.repository.findPaymentLookupById(
-            this.repository.executor,
-            obs.correlationPaymentId,
-          )
-        : null);
+    const lookup = expectedPaymentId
+      ? await this.repository.findPaymentLookupById(
+          this.repository.executor,
+          expectedPaymentId,
+        )
+      : ((await this.repository.findPaymentLookupByRefundId(
+          this.repository.executor,
+          obs.provider,
+          obs.providerScope,
+          obs.providerRefundId,
+        )) ??
+        (await this.repository.findPaymentLookupByProviderId(
+          this.repository.executor,
+          obs.provider,
+          obs.providerScope,
+          obs.providerPaymentId,
+        )) ??
+        (obs.correlationPaymentId
+          ? await this.repository.findPaymentLookupById(
+              this.repository.executor,
+              obs.correlationPaymentId,
+            )
+          : null));
 
     if (!lookup) {
       return false;
     }
 
     const result = await this.repository.transactionWithRetry(async (tx) => {
+      if (eventClaim && !(await this.repository.lockEventClaim(tx, eventClaim)))
+        return { outcome: 'missing' as const };
       const checkout = await this.orders.lockCheckout(tx, lookup.checkoutId);
       const payment = await this.repository.lockPaymentByCheckoutId(
         tx,
@@ -338,7 +327,25 @@ export class PaymentRefundsService {
         'create_compensating_refund',
       );
 
+      if (
+        expectedOpFenceToken !== undefined &&
+        (!op ||
+          op.status !== 'in_progress' ||
+          op.fenceToken !== expectedOpFenceToken)
+      )
+        return { outcome: 'unchanged' as const };
+
       if (!refund) {
+        if (
+          eventClaim &&
+          !(await this.repository.finishEventClaim(tx, eventClaim, {
+            processingStatus: 'review_required',
+            paymentId: payment.id,
+            lastErrorCode: 'unexpected_external_refund',
+            nextAttemptAt: null,
+          }))
+        )
+          return { outcome: 'missing' as const };
         await this.repository.updatePayment(tx, payment.id, {
           reviewRequired: true,
           reviewReasonCode: 'unexpected_external_refund',
@@ -351,8 +358,23 @@ export class PaymentRefundsService {
         };
       }
 
-      const mismatchReason = this.detectRefundMismatch(payment, refund, obs);
+      const mismatchReason =
+        eventClaim &&
+        !refund.providerRefundId &&
+        obs.correlationRefundId !== refund.id
+          ? 'unexpected_external_refund'
+          : this.detectRefundMismatch(payment, refund, obs);
       if (mismatchReason) {
+        if (
+          eventClaim &&
+          !(await this.repository.finishEventClaim(tx, eventClaim, {
+            processingStatus: 'review_required',
+            paymentId: payment.id,
+            lastErrorCode: mismatchReason,
+            nextAttemptAt: null,
+          }))
+        )
+          return { outcome: 'missing' as const };
         await this.repository.updatePayment(tx, payment.id, {
           reviewRequired: true,
           reviewReasonCode: mismatchReason,
@@ -361,6 +383,7 @@ export class PaymentRefundsService {
         });
         if (
           op &&
+          op.status !== 'succeeded' &&
           (expectedOpFenceToken === undefined ||
             op.fenceToken === expectedOpFenceToken)
         ) {
@@ -475,13 +498,28 @@ export class PaymentRefundsService {
     return result.outcome === 'succeeded' || result.outcome === 'updated';
   }
 
-  private detectRefundMismatch(
+  detectRefundMismatch(
     payment: PaymentRow,
     refund: PaymentRefundRow,
     obs: GatewayRefundObservation,
   ): string | null {
+    if (
+      payment.applicationStatus !== 'rejected' ||
+      payment.collectionStatus !== 'captured' ||
+      refund.compensationReason !== payment.rejectionReasonCode ||
+      obs.compensationReason !== refund.compensationReason
+    )
+      return 'refund_reason_mismatch';
+    if (
+      obs.correlationPaymentId !== payment.id ||
+      obs.correlationRefundId !== refund.id ||
+      obs.correlationCheckoutId !== payment.checkoutId
+    )
+      return 'correlation_mismatch';
     if (obs.liveMode) return 'live_mode_rejected';
     if (
+      obs.provider !== refund.provider ||
+      obs.providerScope !== refund.providerScope ||
       obs.provider !== payment.provider ||
       obs.providerScope !== payment.providerScope
     ) {
@@ -502,7 +540,10 @@ export class PaymentRefundsService {
     if (obs.currency.toLowerCase() !== 'usd') {
       return 'currency_mismatch';
     }
-    if (obs.amountMinor !== refund.amountMinor) {
+    if (
+      obs.amountMinor !== refund.amountMinor ||
+      obs.amountMinor !== payment.capturedAmountMinor
+    ) {
       return 'refund_amount_mismatch';
     }
     if (obs.correlationPaymentId && obs.correlationPaymentId !== payment.id) {

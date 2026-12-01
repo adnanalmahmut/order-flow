@@ -60,6 +60,7 @@ interface FakeStripeIntent {
 interface FakeStripeRefund {
   id: string;
   object: 'refund';
+  charge?: string;
   payment_intent: string;
   amount: number;
   currency: string;
@@ -91,6 +92,8 @@ class FakeStripeBackend {
 
   asClient(): Stripe {
     return {
+      accounts: { retrieve: async () => ({ id: ACCOUNT_ID }) },
+      balance: { retrieve: async () => ({ livemode: false }) },
       webhooks: this.realStripe.webhooks,
       paymentIntents: {
         create: async (
@@ -538,6 +541,24 @@ describe('Stripe test mode payments & signed webhooks (E2E)', () => {
       .send(secondCap.payload)
       .expect(200);
 
+    expect(await db.$count(paymentProviderEvents)).toBe(3);
+    expect(
+      await db.$count(
+        paymentProviderEvents,
+        eq(paymentProviderEvents.processingStatus, 'received'),
+      ),
+    ).toBe(3);
+    expect(
+      (await db.select().from(checkouts).where(eq(checkouts.id, checkoutId)))[0]
+        ?.status,
+    ).toBe('pending_payment');
+    await app.get(PaymentReconciliationService).runSweep();
+    expect(
+      await db.$count(
+        paymentProviderEvents,
+        eq(paymentProviderEvents.processingStatus, 'ignored'),
+      ),
+    ).toBe(1);
     const checkoutAfter = await http
       .get(`/api/v1/checkouts/${checkoutId}`)
       .set('Cookie', customer.cookies)
@@ -657,6 +678,7 @@ describe('Stripe test mode payments & signed webhooks (E2E)', () => {
       .send(refundEvt1.payload)
       .expect(200);
 
+    await app.get(PaymentReconciliationService).runSweep();
     const latePayRead = await http
       .get(`/api/v1/checkouts/${lateCheckoutId}/payment`)
       .set('Cookie', customer.cookies)
@@ -714,6 +736,67 @@ describe('Stripe test mode payments & signed webhooks (E2E)', () => {
     expect(fakeStripe.intents.size).toBe(intentsBeforeUncertainty + 1);
     const uncertainPaymentId = uncertainInit.body.payment.id as string;
 
+    const chargeId = 'ch_late';
+    fakeRefund.charge = chargeId;
+    const charge = {
+      id: chargeId,
+      object: 'charge',
+      payment_intent: latePi.id,
+      amount: fakeRefund.amount,
+      amount_refunded: fakeRefund.amount,
+      refunded: true,
+      currency: 'usd',
+      refunds: {
+        data: [{ ...fakeRefund, charge: chargeId }],
+        has_more: false,
+      },
+    };
+    const notices = [
+      {
+        id: 'evt_unexpanded_charge_refund',
+        type: 'charge.refunded',
+        data: { object: { ...charge, refunds: undefined } },
+      },
+      {
+        id: 'evt_expected_charge_refund',
+        type: 'charge.refunded',
+        data: { object: charge },
+      },
+      {
+        id: 'evt_external_charge_refund',
+        type: 'charge.refunded',
+        data: {
+          object: {
+            ...charge,
+            refunds: {
+              data: [{ ...fakeRefund, id: 're_external', charge: chargeId }],
+              has_more: false,
+            },
+          },
+        },
+      },
+      {
+        id: 'evt_received_dispute',
+        type: 'charge.dispute.created',
+        data: {
+          object: {
+            id: 'dp_e2e',
+            object: 'dispute',
+            payment_intent: pi.id,
+          },
+        },
+      },
+    ];
+    for (const notice of notices) {
+      const signed = fakeStripe.signEvent(notice);
+      await http
+        .post('/api/webhooks/stripe')
+        .set('Content-Type', 'application/json')
+        .set('stripe-signature', signed.header)
+        .send(signed.payload)
+        .expect(200);
+    }
+
     // Close Nest app and restart new instance sharing FakeStripeBackend & PostgreSQL.
     await context.close();
     context = await bootStripeApp();
@@ -724,6 +807,42 @@ describe('Stripe test mode payments & signed webhooks (E2E)', () => {
     await context.app.get(PaymentReconciliationService).runSweep();
 
     expect(fakeStripe.intents.size).toBe(intentsBeforeUncertainty + 1);
+    for (const [id, status, reason] of [
+      ['evt_unexpanded_charge_refund', 'ignored', null],
+      ['evt_expected_charge_refund', 'ignored', null],
+      [
+        'evt_external_charge_refund',
+        'review_required',
+        'unexpected_external_refund',
+      ],
+      ['evt_received_dispute', 'review_required', 'external_dispute_activity'],
+    ] as const) {
+      const [event] = await restartedDb
+        .select()
+        .from(paymentProviderEvents)
+        .where(eq(paymentProviderEvents.providerEventId, id));
+      expect(event).toMatchObject({
+        processingStatus: status,
+        lastErrorCode: reason,
+        attemptCount: 1,
+      });
+    }
+    expect(
+      (
+        await restartedDb
+          .select()
+          .from(payments)
+          .where(eq(payments.id, latePaymentId))
+      )[0]?.reviewReasonCode,
+    ).toBe('unexpected_external_refund');
+    expect(
+      (
+        await restartedDb
+          .select()
+          .from(payments)
+          .where(eq(payments.id, paymentId))
+      )[0]?.reviewReasonCode,
+    ).toBe('external_dispute_activity');
     http = request(context.app.getHttpServer());
     const recoveredPay = await http
       .get(`/api/v1/checkouts/${uncertainCheckoutId}/payment`)
