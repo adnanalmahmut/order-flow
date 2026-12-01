@@ -13,7 +13,9 @@ Every series also carries `job` (`orderflow/orderflow-api` or
 `service_name`, `service_version` and `deployment_environment_name`.
 
 **Label rule:** only bounded values (routes, operations, queues, providers,
-outcomes). Unknown values collapse to `other`. Entity identifiers never appear
+outcomes). Unknown values collapse to `other`; library label values are
+shape-validated (route templates, tokens) and non-conforming values are
+dropped or collapsed to `_OTHER`. Unrouted requests use `http_route="(unrouted)"`. Entity identifiers never appear
 as labels; `telemetry-metrics.integration.spec.ts` asserts this.
 
 ## HTTP (API)
@@ -76,8 +78,14 @@ Pool utilization = `sum(db_client_connection_count{db_client_connection_state="u
 ## Durable backlog (PostgreSQL-authoritative, worker)
 
 Read-only observations every `ORDERFLOW_BACKLOG_OBSERVATION_INTERVAL_MS`
-(default 20 s), PostgreSQL time, capped counts (10 000), existing partial
-indexes. Labelled `orderflow_observation_scope="global"`: every worker
+(default 20 s) using PostgreSQL time and partial indexes. States mirror how the
+relay, repair loop and payment scheduler actually select work. Each count is
+capped at `ORDERFLOW_BACKLOG_COUNT_CAP` (default 10 000); a capped count is a
+lower bound flagged by `orderflow_backlog_capped`. Oldest ages come from
+separate index-ordered lookups, so the cap never hides the oldest item; an age
+is 0 when nothing is in that state.
+
+Series are labelled `orderflow_observation_scope="global"`: every worker
 reports the same value, so **aggregate with `max`, never `sum`**. A failed or
 stale observation emits no data point (gauges use delta temporality), never a
 zero. Set `ORDERFLOW_BACKLOG_OBSERVER_ENABLED=false` on replicas to keep a
@@ -85,17 +93,27 @@ single observer.
 
 | Series | Meaning |
 | --- | --- |
-| `orderflow_outbox_eligible` | `pending` deliveries with `available_at` and `next_attempt_at` in the past |
-| `orderflow_outbox_oldest_eligible_age_seconds` | now − latest of (`available_at`, `next_attempt_at`) for the oldest eligible delivery |
+| `orderflow_outbox_deliveries{orderflow_outbox_state}` | `due` (`pending`, `next_attempt_at` reached — claimable now; future `available_at` work is dispatched early as a delayed job), `backoff` (`pending`, waiting for `next_attempt_at`), `scheduled` (`dispatched` delayed job before `available_at`), `in_flight` (live lease), `lease_expired` (repair-eligible), `dead_lettered` |
+| `orderflow_outbox_eligible` | same as `state="due"` |
+| `orderflow_outbox_oldest_eligible_age_seconds` | now − `next_attempt_at` of the oldest due delivery |
+| `orderflow_outbox_oldest_expired_lease_age_seconds` | now − `lease_until` of the oldest expired lease |
 | `orderflow_outbox_dead_lettered` | unresolved dead letters |
 | `orderflow_checkout_expiration_overdue` | `pending_payment` checkouts past `reservation_expires_at` |
 | `orderflow_checkout_expiration_oldest_overdue_age_seconds` | lateness of the oldest overdue checkout |
-| `orderflow_payment_operations_pending` | gateway operations `pending`/`in_progress`/`uncertain` (includes backoff) |
-| `orderflow_payment_operations_overdue` | due for longer than two scheduler intervals, or with an expired claim |
+| `orderflow_payment_operations{orderflow_payment_operation_state}` | `due`, `backoff` (retry delay), `in_flight` (live claim), `claim_expired` |
+| `orderflow_payment_operations_pending` | sum of all operation states |
+| `orderflow_payment_operations_overdue` | due for longer than two scheduler intervals, or claim expired that long |
+| `orderflow_payment_operations_oldest_due_age_seconds` | age of the oldest due operation |
+| `orderflow_payment_provider_events{orderflow_payment_event_state}` | `due`, `backoff`, `in_flight`, `review_required` |
+| `orderflow_payment_provider_events_exhausted` | unresolved events whose attempt budget is exhausted (escalated to review on the next claim) |
+| `orderflow_payment_provider_events_oldest_due_age_seconds` | age of the oldest due provider event |
 | `orderflow_payment_review_required` | payments requiring review |
-| `orderflow_refund_pending` / `orderflow_refund_oldest_pending_age_seconds` | refunds `requested`/`processing` |
+| `orderflow_refunds{orderflow_refund_state}` | unresolved refunds: `requested`, `processing`, `failed` (failed refunds are retried, not completed) |
+| `orderflow_refund_pending` | `requested` + `processing` |
+| `orderflow_refund_oldest_unresolved_age_seconds` | age of the oldest requested, processing or failed refund |
 | `orderflow_invariant_unguarded{orderflow_invariant}` | 1 if the unique constraint guarding `duplicate_payment`, `duplicate_refund` or `duplicate_inventory_consumption` is missing/invalid |
-| `orderflow_backlog_observation_last_success_seconds{orderflow_backlog_source}` | freshness |
+| `orderflow_backlog_capped{orderflow_backlog_source,orderflow_backlog_metric}` | 1 when that count reached the cap |
+| `orderflow_backlog_observation_last_success_seconds{orderflow_backlog_source}` | freshness for every expected source (`outbox`, `checkout`, `payments`, `invariants`); 0 if a source never succeeded |
 | `orderflow_backlog_observation_errors_total{orderflow_backlog_source}` / `_duration_seconds_*` | collection health |
 
 ## Business transitions
@@ -113,6 +131,7 @@ a ledger: reconcile financial totals from PostgreSQL.
 | `orderflow_refund_transitions_total{orderflow_transition}` | `requested`, `succeeded`, `failed` |
 | `orderflow_gateway_calls_total{orderflow_payment_provider,orderflow_gateway_outcome}` | `success`, `timeout`, `failure`, `circuit_rejected` |
 | `orderflow_gateway_call_duration_seconds_*` | provider latency (excludes local rejections) |
+| `orderflow_payment_provider_events_escalated_total` | provider events escalated to review after exhausting their attempt budget |
 | `orderflow_messaging_events_total{orderflow_messaging_event,orderflow_outbox_consumer}` | `dispatched`, `dispatch_failed`, `processed`, `duplicate`, `stale`, `rescheduled`, `retry_scheduled`, `dead_lettered`, `replayed`, `repaired` |
 | `orderflow_outbox_dispatch_latency_seconds_*` | eligible → first successful dispatch |
 | `orderflow_checkout_expiration_lateness_seconds_*` | deadline → committed expiration |

@@ -3,164 +3,253 @@ import type { ExportResult } from '@opentelemetry/core';
 import type { ReadableSpan, SpanExporter } from '@opentelemetry/sdk-trace';
 import { describe, expect, it } from 'vitest';
 import {
-  describeError,
+  classifyError,
   isAllowedAttributeKey,
   redactSensitiveText,
   SanitizingSpanExporter,
   sanitizeAttributes,
+  sanitizeSpanName,
   summarizeSql,
 } from '../telemetry.sanitizer.js';
+import { boundedAttributes } from '../telemetry.views.js';
 
-const SECRET_VALUES = [
-  'postgres://orderflow:hunter2@db.internal:5432/orderflow',
-  'redis://:local-redis-password@cache:6379',
-  'Bearer eyJhbGciOiJIUzI1NiJ9.payload.signature',
-  'sk_live_51Habcdefghijklmnop',
-  'whsec_abcdefghijklmnop',
-  'pi_3Nabc_secret_xyz123456',
-  't=1700000000,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd',
-  'customer@example.com',
-  '4242 4242 4242 4242',
-  'https://app.test/reset-password?token=abcdef123456',
-];
+// Opaque markers match no secret pattern: only structural policy stops them.
+const MARKER = 'zqOpaqueMarker7Kd9';
+const MARKER_WITH_SPACES = `value ${MARKER} here`;
 
-describe('telemetry attribute policy', () => {
-  it('redacts credentials, payment data and PII from free text', () => {
-    for (const secret of SECRET_VALUES) {
-      const redacted = redactSensitiveText(`failure: ${secret} end`);
-      expect(redacted).not.toContain(secret);
-      expect(redacted).toContain('[redacted');
+const spanContext = {
+  traceId: '0af7651916cd43dd8448eb211c80319c',
+  spanId: 'b7ad6b7169203331',
+  traceFlags: TraceFlags.SAMPLED,
+};
+
+function span(overrides: Partial<ReadableSpan>): ReadableSpan {
+  return {
+    name: 'span',
+    kind: SpanKind.INTERNAL,
+    spanContext: () => spanContext,
+    parentSpanContext: undefined,
+    startTime: [0, 0],
+    endTime: [1, 0],
+    status: { code: SpanStatusCode.UNSET },
+    attributes: {},
+    links: [],
+    events: [],
+    duration: [1, 0],
+    ended: true,
+    resource: {} as ReadableSpan['resource'],
+    instrumentationScope: { name: 'test' },
+    droppedAttributesCount: 0,
+    droppedEventsCount: 0,
+    droppedLinksCount: 0,
+    ...overrides,
+  } as ReadableSpan;
+}
+
+function exportOne(input: ReadableSpan): ReadableSpan {
+  const exported: ReadableSpan[] = [];
+  const delegate: SpanExporter = {
+    export(spans, done: (result: ExportResult) => void) {
+      exported.push(...spans);
+      done({ code: 0 });
+    },
+    shutdown: () => Promise.resolve(),
+  };
+  new SanitizingSpanExporter(delegate).export([input], () => undefined);
+  return exported[0]!;
+}
+
+describe('attribute policy', () => {
+  it('keeps allowlisted keys with conforming values and drops everything else', () => {
+    expect(
+      sanitizeAttributes({
+        'http.request.method': 'POST',
+        'http.request.method_original': MARKER,
+        'http.route': '/api/v1/checkouts/:checkoutId',
+        'http.response.status_code': 201,
+        'url.full': `https://api.test/x?q=${MARKER}`,
+        'url.path': `/api/v1/stores/${MARKER}`,
+        'user_agent.original': MARKER,
+        'client.address': '10.0.0.1',
+        'db.user': 'orderflow',
+        'orderflow.checkout.outcome': 'created',
+        'orderflow.checkout.id': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+        'orderflow.customer.email': 'customer@example.com',
+        'orderflow.note': MARKER_WITH_SPACES,
+        'bullmq.job.failed.reason': MARKER,
+      }),
+    ).toEqual({
+      'http.request.method': 'POST',
+      'http.route': '/api/v1/checkouts/:checkoutId',
+      'http.response.status_code': 201,
+      'orderflow.checkout.outcome': 'created',
+      'orderflow.checkout.id': '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+    });
+  });
+
+  it('rejects concrete or encoded paths where a route template is expected', () => {
+    for (const route of [
+      `/api/v1/stores/${MARKER}?token=x`,
+      '/api/v1/stores/%2Fsecret%40mail',
+      'api/v1/no-leading-slash',
+      '//double/slash',
+    ]) {
+      expect(sanitizeAttributes({ 'http.route': route })).toEqual({});
     }
-  });
-
-  it('bounds string length', () => {
-    expect(redactSensitiveText('x'.repeat(1_000)).length).toBeLessThanOrEqual(
-      256,
-    );
-  });
-
-  it('keeps allowlisted keys and drops everything else', () => {
-    const result = sanitizeAttributes({
-      'http.request.method': 'POST',
-      'http.route': '/api/v1/checkouts',
-      'http.response.status_code': 201,
-      'url.full': 'https://api.test/api/v1/checkouts?email=a@b.test',
-      'url.path': '/api/v1/checkouts/7b0c',
-      'url.query': 'token=abc',
-      'user_agent.original': 'curl',
-      'client.address': '10.0.0.1',
-      'db.user': 'orderflow',
-      'db.connection_string': SECRET_VALUES[0]!,
-      'orderflow.checkout.outcome': 'created',
-      'orderflow.customer.email': 'customer@example.com',
-      'orderflow.auth.token': 'abc',
-      'http.request.header.cookie': 'session=abc',
-    });
-    expect(result).toEqual({
-      'http.request.method': 'POST',
-      'http.route': '/api/v1/checkouts',
-      'http.response.status_code': 201,
-      'orderflow.checkout.outcome': 'created',
+    expect(sanitizeAttributes({ 'http.route': '(unrouted)' })).toEqual({
+      'http.route': '(unrouted)',
     });
   });
 
-  it('replaces SQL statements with a literal-free summary', () => {
-    const result = sanitizeAttributes({
-      'db.system.name': 'postgresql',
-      'db.query.text':
-        'select * from "payments" where customer_email = \'a@b.test\' and id = $1',
-    });
-    expect(result).toEqual({
+  it('collapses non-conforming classifications instead of exporting them', () => {
+    expect(
+      sanitizeAttributes({
+        'error.type': `duplicate key ${MARKER}`,
+        'exception.type': 'QueryFailedError',
+        'exception.message': MARKER,
+      }),
+    ).toEqual({ 'error.type': '_OTHER', 'exception.type': 'QueryFailedError' });
+  });
+
+  it('replaces SQL with a literal-free summary', () => {
+    expect(
+      sanitizeAttributes({
+        'db.system.name': 'postgresql',
+        'db.query.text': `select * from "payments" where note = '${MARKER}'`,
+      }),
+    ).toEqual({
       'db.system.name': 'postgresql',
       'db.query.summary': 'SELECT payments',
     });
     expect(summarizeSql('INSERT INTO outbox_events (id) VALUES ($1)')).toBe(
       'INSERT outbox_events',
     );
-    expect(summarizeSql('BEGIN')).toBe('BEGIN');
   });
 
-  it('rejects application keys that look like credential carriers', () => {
+  it('rejects application keys that look like credential or free-text carriers', () => {
     expect(isAllowedAttributeKey('orderflow.payment.outcome')).toBe(true);
     expect(isAllowedAttributeKey('orderflow.webhook.signature')).toBe(false);
     expect(isAllowedAttributeKey('orderflow.request.body')).toBe(false);
+    expect(isAllowedAttributeKey('orderflow.provider.message')).toBe(false);
   });
 
-  it('describes errors with a bounded type and redacted message', () => {
-    const error = Object.assign(
-      new Error('connect failed for postgres://u:p@h/db'),
-      { code: 'ECONNREFUSED' },
+  it('classifies errors without their messages', () => {
+    expect(
+      classifyError(
+        Object.assign(new Error(`connect failed ${MARKER}`), {
+          code: 'ECONNREFUSED',
+        }),
+      ),
+    ).toBe('ECONNREFUSED');
+    expect(classifyError(new TypeError(MARKER))).toBe('TypeError');
+    expect(classifyError(MARKER)).toBe('unknown_error');
+  });
+
+  it('keeps regex redaction as defence in depth for log bodies', () => {
+    expect(redactSensitiveText('mail customer@example.com')).toBe(
+      'mail [redacted-email]',
     );
-    expect(describeError(error)).toEqual({
-      type: 'ECONNREFUSED',
-      message: 'connect failed for [redacted-url]',
-    });
-    expect(describeError('boom')).toEqual({
-      type: 'unknown_error',
-      message: 'unknown_error',
-    });
   });
 });
 
-describe('SanitizingSpanExporter', () => {
-  it('sanitizes attributes, events, links and status before export', () => {
-    const exported: ReadableSpan[] = [];
-    const delegate: SpanExporter = {
-      export(spans, done: (result: ExportResult) => void) {
-        exported.push(...spans);
-        done({ code: 0 });
-      },
-      shutdown: () => Promise.resolve(),
-    };
-    const spanContext = {
-      traceId: '0af7651916cd43dd8448eb211c80319c',
-      spanId: 'b7ad6b7169203331',
-      traceFlags: TraceFlags.SAMPLED,
-    };
-    const span = {
-      name: 'POST /api/v1/checkouts',
-      kind: SpanKind.SERVER,
-      spanContext: () => spanContext,
-      parentSpanContext: undefined,
-      startTime: [0, 0],
-      endTime: [1, 0],
-      status: {
-        code: SpanStatusCode.ERROR,
-        message: 'card 4242424242424242 declined for customer@example.com',
-      },
-      attributes: { 'http.route': '/x', 'http.request.body': '{"a":1}' },
-      links: [{ context: spanContext, attributes: { 'stripe.secret': 's' } }],
-      events: [
-        {
-          name: 'exception',
-          time: [0, 1],
-          attributes: {
-            'exception.type': 'Error',
-            'exception.message': 'token=abc for customer@example.com',
-            'exception.stacktrace': 'at secret (/app/x.ts:1:1)',
-          },
+describe('library-produced spans', () => {
+  it('strips PostgreSQL driver error text from status, events and attributes', () => {
+    const pgError = `duplicate key value violates unique constraint "user_email_key" Key (email)=(${MARKER}@example.com) already exists.`;
+    const result = exportOne(
+      span({
+        name: 'pg.query:INSERT order_flow',
+        kind: SpanKind.CLIENT,
+        status: { code: SpanStatusCode.ERROR, message: pgError },
+        attributes: {
+          'db.system.name': 'postgresql',
+          'db.query.text': `INSERT INTO "user" (email) VALUES ('${MARKER}')`,
+          'db.response.status_code': '23505',
+          'error.type': '23505',
         },
-      ],
-      duration: [1, 0],
-      ended: true,
-      resource: {} as ReadableSpan['resource'],
-      instrumentationScope: { name: 'test' },
-      droppedAttributesCount: 0,
-      droppedEventsCount: 0,
-      droppedLinksCount: 0,
-    } as unknown as ReadableSpan;
-
-    new SanitizingSpanExporter(delegate).export([span], () => undefined);
-
-    const [result] = exported;
-    expect(result?.attributes).toEqual({ 'http.route': '/x' });
-    expect(result?.links[0]?.attributes).toEqual({});
-    expect(result?.events[0]?.attributes).toEqual({
-      'exception.type': 'Error',
-      'exception.message': 'token=abc for [redacted-email]',
+        events: [
+          {
+            name: 'exception',
+            time: [0, 1],
+            attributes: {
+              'exception.type': 'DatabaseError',
+              'exception.message': pgError,
+              'exception.stacktrace': `at ${MARKER}`,
+            },
+          },
+        ],
+      }),
+    );
+    expect(result.status).toEqual({ code: SpanStatusCode.ERROR });
+    expect(result.attributes).toEqual({
+      'db.system.name': 'postgresql',
+      'db.query.summary': 'INSERT user',
+      'db.response.status_code': '23505',
+      'error.type': '23505',
     });
-    expect(result?.status.message).not.toContain('4242424242424242');
-    expect(result?.status.message).not.toContain('customer@example.com');
-    expect(result?.spanContext()).toBe(spanContext);
+    expect(result.events[0]?.attributes).toEqual({
+      'exception.type': 'DatabaseError',
+    });
+    expect(JSON.stringify(result)).not.toContain(MARKER);
+  });
+
+  it('strips provider error responses from client spans', () => {
+    const providerError = `{"error":{"message":"No such payment_intent: '${MARKER}'","type":"invalid_request_error"}}`;
+    const result = exportOne(
+      span({
+        name: 'POST',
+        kind: SpanKind.CLIENT,
+        status: { code: SpanStatusCode.ERROR, message: providerError },
+        attributes: {
+          'http.request.method': 'POST',
+          'http.response.status_code': 404,
+          'server.address': 'api.stripe.com',
+          'url.full': `https://api.stripe.com/v1/payment_intents/${MARKER}`,
+          'error.type': providerError,
+        },
+      }),
+    );
+    expect(result.attributes).toEqual({
+      'http.request.method': 'POST',
+      'http.response.status_code': 404,
+      'server.address': 'api.stripe.com',
+      'error.type': '_OTHER',
+    });
+    expect(JSON.stringify(result)).not.toContain(MARKER);
+  });
+
+  it('replaces span names that are not route-template shaped', () => {
+    expect(sanitizeSpanName('GET /api/v1/stores/:slug')).toBe(
+      'GET /api/v1/stores/:slug',
+    );
+    expect(sanitizeSpanName(`GET /api/v1/stores/x?token=${MARKER}`)).toBe(
+      'span',
+    );
+    expect(sanitizeSpanName(`GET /x/%2F${MARKER}`)).toBe('span');
+  });
+});
+
+describe('metric attribute values', () => {
+  it('validates library-produced values, not only keys', () => {
+    const processor = boundedAttributes([
+      'http.request.method',
+      'http.route',
+      'http.response.status_code',
+      'error.type',
+      'db.operation.name',
+    ]);
+    expect(
+      processor.process({
+        'http.request.method': 'GET',
+        'http.route': `/api/v1/stores/${MARKER}?x=1`,
+        'http.response.status_code': 500,
+        'error.type': `boom ${MARKER}`,
+        'db.operation.name': `SELECT ${MARKER}`,
+        'url.path': MARKER,
+      }),
+    ).toEqual({
+      'http.request.method': 'GET',
+      'http.response.status_code': 500,
+      'error.type': '_OTHER',
+    });
   });
 });

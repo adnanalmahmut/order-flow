@@ -12,7 +12,7 @@ import {
 } from '@opentelemetry/api';
 import { getRPCMetadata, RPCType } from '@opentelemetry/core';
 import { TELEMETRY_SCOPE_NAME } from './telemetry.constants.js';
-import { describeError } from './telemetry.sanitizer.js';
+import { classifyError, UNROUTED } from './telemetry.sanitizer.js';
 
 /**
  * Stable span names for application orchestration boundaries. Names never
@@ -93,13 +93,11 @@ export async function withSpan<T>(
 }
 
 export function recordSpanError(span: Span, error: unknown): void {
-  const { type, message } = describeError(error);
+  // Classification only: error messages may contain user or provider text.
+  const type = classifyError(error);
   span.setAttribute('error.type', type);
-  span.addEvent('exception', {
-    'exception.type': type,
-    'exception.message': message,
-  });
-  span.setStatus({ code: SpanStatusCode.ERROR, message: type });
+  span.addEvent('exception', { 'exception.type': type });
+  span.setStatus({ code: SpanStatusCode.ERROR });
 }
 
 /** Adds attributes/events to the active span, if any. Never throws. */
@@ -135,6 +133,17 @@ export function normalizeRouteTemplate(path: string): string {
  * the HTTP instrumentation's request metadata, which becomes `http.route` on
  * the server span name and on `http.server.request.duration`.
  */
+/**
+ * Marks the request as unrouted until a route handler runs, so 404s and
+ * requests rejected before routing get a bounded label instead of none.
+ */
+export function markRequestUnrouted(): void {
+  const metadata = getRPCMetadata(context.active());
+  if (metadata?.type === RPCType.HTTP && metadata.route === undefined) {
+    metadata.route = UNROUTED;
+  }
+}
+
 export function recordMatchedRoute(_method: unknown, path: string): void {
   const metadata = getRPCMetadata(context.active());
   if (metadata?.type === RPCType.HTTP) {

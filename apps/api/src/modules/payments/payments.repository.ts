@@ -656,6 +656,36 @@ export class PaymentsRepository {
     return row ?? null;
   }
 
+  /**
+   * A worker can crash after recording the final permitted attempt. Its claim
+   * then expires and the event stays due, while every later attempt start is
+   * refused. Escalate such an exhausted, still-current claim to durable review
+   * so it leaves due-work batches. The receipt, attempt count and verified
+   * evidence columns are kept; nothing financial is mutated.
+   */
+  async escalateExhaustedEventClaim(
+    claim: EventClaim,
+    maxRetryAttempts: number,
+  ): Promise<PaymentProviderEventRow | null> {
+    const e = paymentProviderEvents;
+    const [row] = await this.executor
+      .update(e)
+      .set({
+        processingStatus: 'review_required',
+        lastErrorCode: 'PROVIDER_EVENT_ATTEMPTS_EXHAUSTED',
+        nextAttemptAt: null,
+        eventClaimUntil: null,
+      })
+      .where(
+        and(
+          this.currentEventClaim(claim),
+          sql`${e.attemptCount} >= ${maxRetryAttempts}`,
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
   async deferProviderEventForCircuit(
     eventId: string,
     delayMs: number,
@@ -1018,65 +1048,73 @@ export class PaymentsRepository {
   }
 
   /**
-   * Read-only payment backlog snapshot with PostgreSQL time. Operations in
-   * retry backoff (next_attempt_at in the future) are pending but not
-   * overdue; work is overdue only after it has been due for longer than the
-   * grace period that covers one scheduler pass.
+   * Read-only payment backlog snapshot (PostgreSQL time), classified like the
+   * payment scheduler selects work. Retry backoff is pending, not overdue;
+   * work is overdue only once due for longer than the grace period covering
+   * a scheduler pass. Counts are capped at `cap + 1`; oldest ages use
+   * index-ordered lookups and are never truncated by the cap.
    */
   async observeBacklog(
     executor: DatabaseExecutor,
     overdueGraceSeconds: number,
-  ): Promise<{
-    operationsPending: number;
-    operationsOverdue: number;
-    reviewRequired: number;
-    refundsPending: number;
-    oldestRefundPendingAgeSeconds: number;
-  }> {
-    const result = await executor.execute<{
-      operations_pending: string;
-      operations_overdue: string;
-      review_required: string;
-      refunds_pending: string;
-      oldest_refund_age_s: string | null;
-    }>(sql`
-      with ops as (
-        select status, next_attempt_at, claim_until, created_at
-        from payment_gateway_operations
-        where status in ('pending', 'in_progress', 'uncertain')
-        limit 10000
-      ),
-      refunds as (
-        select created_at
-        from payment_refunds
-        where status in ('requested', 'processing')
-        limit 10000
-      )
+    cap: number,
+    maxEventAttempts: number,
+  ): Promise<PaymentBacklogSnapshot> {
+    const limit = cap + 1;
+    const result = await executor.execute<Record<string, string | null>>(sql`
+      with t as (select clock_timestamp() as now,
+                        clock_timestamp() - make_interval(secs => ${overdueGraceSeconds}) as overdue_before)
       select
-        (select count(*) from ops)::text as operations_pending,
-        (select count(*) from ops where
-          (status in ('pending', 'uncertain')
-            and coalesce(next_attempt_at, created_at) <= clock_timestamp() - make_interval(secs => ${overdueGraceSeconds}))
-          or (status = 'in_progress'
-            and claim_until is not null
-            and claim_until <= clock_timestamp() - make_interval(secs => ${overdueGraceSeconds}))
-        )::text as operations_overdue,
-        (select count(*) from (
-          select 1 from payments where review_required = true limit 10000
-        ) r)::text as review_required,
-        (select count(*) from refunds)::text as refunds_pending,
-        (select extract(epoch from clock_timestamp() - min(created_at)) from refunds)::text as oldest_refund_age_s
+        (select count(*) from (select 1 from payment_gateway_operations, t where status in ('pending', 'uncertain') and coalesce(next_attempt_at, created_at) <= t.now limit ${limit}) x)::text as op_due,
+        (select count(*) from (select 1 from payment_gateway_operations, t where status in ('pending', 'uncertain') and next_attempt_at > t.now limit ${limit}) x)::text as op_backoff,
+        (select count(*) from (select 1 from payment_gateway_operations, t where status = 'in_progress' and (claim_until is null or claim_until > t.now) limit ${limit}) x)::text as op_in_flight,
+        (select count(*) from (select 1 from payment_gateway_operations, t where status = 'in_progress' and claim_until <= t.now limit ${limit}) x)::text as op_claim_expired,
+        (select count(*) from (select 1 from payment_gateway_operations, t where (status in ('pending', 'uncertain') and coalesce(next_attempt_at, created_at) <= t.overdue_before) or (status = 'in_progress' and claim_until <= t.overdue_before) limit ${limit}) x)::text as op_overdue,
+        (select extract(epoch from t.now - coalesce(o.next_attempt_at, o.created_at)) from payment_gateway_operations o, t where o.status in ('pending', 'uncertain') and coalesce(o.next_attempt_at, o.created_at) <= t.now order by coalesce(o.next_attempt_at, o.created_at) asc limit 1)::text as op_oldest_due_s,
+        (select count(*) from (select 1 from payment_provider_events, t where processing_status in ('received', 'failed') and (next_attempt_at is null or next_attempt_at <= t.now) and (event_claim_until is null or event_claim_until <= t.now) limit ${limit}) x)::text as ev_due,
+        (select count(*) from (select 1 from payment_provider_events, t where processing_status in ('received', 'failed') and next_attempt_at > t.now limit ${limit}) x)::text as ev_backoff,
+        (select count(*) from (select 1 from payment_provider_events, t where processing_status in ('received', 'failed') and event_claim_until > t.now limit ${limit}) x)::text as ev_in_flight,
+        (select count(*) from (select 1 from payment_provider_events where processing_status in ('received', 'failed') and attempt_count >= ${maxEventAttempts} limit ${limit}) x)::text as ev_exhausted,
+        (select count(*) from (select 1 from payment_provider_events where processing_status = 'review_required' limit ${limit}) x)::text as ev_review,
+        (select extract(epoch from t.now - coalesce(e.next_attempt_at, e.received_at)) from payment_provider_events e, t where e.processing_status in ('received', 'failed') and (e.next_attempt_at is null or e.next_attempt_at <= t.now) order by coalesce(e.next_attempt_at, e.received_at) asc limit 1)::text as ev_oldest_due_s,
+        (select count(*) from (select 1 from payments where review_required = true limit ${limit}) x)::text as review_required,
+        (select count(*) from (select 1 from payment_refunds where status = 'requested' limit ${limit}) x)::text as rf_requested,
+        (select count(*) from (select 1 from payment_refunds where status = 'processing' limit ${limit}) x)::text as rf_processing,
+        (select count(*) from (select 1 from payment_refunds where status = 'failed' limit ${limit}) x)::text as rf_failed,
+        (select extract(epoch from t.now - r.created_at) from payment_refunds r, t where r.status in ('requested', 'processing', 'failed') order by r.created_at asc limit 1)::text as rf_oldest_s
     `);
-    const row = result.rows[0];
+    const row = result.rows[0] ?? {};
+    const n = (key: string) => Number(row[key] ?? 0);
+    const age = (key: string) => {
+      const value = row[key];
+      return value === null || value === undefined
+        ? null
+        : Math.max(0, Number(value));
+    };
     return {
-      operationsPending: Number(row?.operations_pending ?? 0),
-      operationsOverdue: Number(row?.operations_overdue ?? 0),
-      reviewRequired: Number(row?.review_required ?? 0),
-      refundsPending: Number(row?.refunds_pending ?? 0),
-      oldestRefundPendingAgeSeconds: Math.max(
-        0,
-        Number(row?.oldest_refund_age_s ?? 0),
-      ),
+      operations: {
+        due: n('op_due'),
+        backoff: n('op_backoff'),
+        in_flight: n('op_in_flight'),
+        claim_expired: n('op_claim_expired'),
+      },
+      operationsOverdue: n('op_overdue'),
+      oldestDueOperationAgeSeconds: age('op_oldest_due_s'),
+      providerEvents: {
+        due: n('ev_due'),
+        backoff: n('ev_backoff'),
+        in_flight: n('ev_in_flight'),
+        review_required: n('ev_review'),
+      },
+      providerEventsExhausted: n('ev_exhausted'),
+      oldestDueProviderEventAgeSeconds: age('ev_oldest_due_s'),
+      reviewRequired: n('review_required'),
+      refunds: {
+        requested: n('rf_requested'),
+        processing: n('rf_processing'),
+        failed: n('rf_failed'),
+      },
+      oldestUnresolvedRefundAgeSeconds: age('rf_oldest_s'),
     };
   }
 
@@ -1111,6 +1149,21 @@ export class PaymentsRepository {
       ]),
     );
   }
+}
+
+export interface PaymentBacklogSnapshot {
+  operations: Record<'due' | 'backoff' | 'in_flight' | 'claim_expired', number>;
+  operationsOverdue: number;
+  oldestDueOperationAgeSeconds: number | null;
+  providerEvents: Record<
+    'due' | 'backoff' | 'in_flight' | 'review_required',
+    number
+  >;
+  providerEventsExhausted: number;
+  oldestDueProviderEventAgeSeconds: number | null;
+  reviewRequired: number;
+  refunds: Record<'requested' | 'processing' | 'failed', number>;
+  oldestUnresolvedRefundAgeSeconds: number | null;
 }
 
 interface CountedPaymentState {

@@ -16,7 +16,7 @@ import type {
 } from 'bullmq';
 import { getTracer } from '../observability/telemetry.tracing.js';
 import { getTelemetryRuntime } from '../observability/telemetry.bootstrap.js';
-import { describeError } from '../observability/telemetry.sanitizer.js';
+import { classifyError } from '../observability/telemetry.sanitizer.js';
 
 /**
  * BullMQ wraps long blocking polls (`getNextJob`), lock renewals and stall
@@ -67,12 +67,9 @@ class QueueSpan implements BullSpan<Context> {
   }
 
   recordException(exception: unknown): void {
-    const { type, message } = describeError(exception);
+    const type = classifyError(exception);
     this.span.setAttribute('error.type', type);
-    this.span.addEvent('exception', {
-      'exception.type': type,
-      'exception.message': message,
-    });
+    this.span.addEvent('exception', { 'exception.type': type });
   }
 
   end(): void {

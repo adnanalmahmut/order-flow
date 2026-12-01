@@ -322,6 +322,10 @@ export const paymentRefunds = pgTable(
       'payment_refund_reconcile_attempts_non_negative',
       sql`${t.reconcileAttempts} >= 0`,
     ),
+    // Bounded backlog observation of unresolved refunds, oldest first.
+    index('payment_refund_unresolved_idx')
+      .on(t.createdAt, t.id)
+      .where(sql`${t.status} in ('requested', 'processing', 'failed')`),
     index('payment_refund_reconcile_due_idx')
       .on(t.nextReconcileAt, t.id)
       .where(sql`${t.nextReconcileAt} is not null`),
@@ -482,6 +486,9 @@ export const paymentProviderEvents = pgTable(
     index('payment_provider_event_pending_idx')
       .on(t.processingStatus, t.nextAttemptAt, t.receivedAt, t.id)
       .where(sql`${t.processingStatus} in ('received', 'failed')`),
+    index('payment_provider_event_review_idx')
+      .on(t.receivedAt, t.id)
+      .where(sql`${t.processingStatus} = 'review_required'`),
     index('payment_provider_event_payment_idx')
       .on(t.paymentId, t.receivedAt.desc())
       .where(sql`${t.paymentId} is not null`),

@@ -93,6 +93,9 @@ Required CI (deterministic, no external backend):
 | Backlog semantics, idempotent replay, rollback | `telemetry-metrics.integration.spec.ts`, `transaction-retry.spec.ts` |
 | Legacy outbox rows, malformed job metadata, migration | `durable-trace-context`, `outbox-trace-context-migration` |
 | Dashboards/alerts reference catalogued metrics, never `sum` global gauges | `observability-provisioning.spec.ts` |
+| SLI values and alert states for healthy, erroring, low-traffic and missing telemetry; stale, never-successful and absent backlog sources (real Prometheus engine) | `alert-rules-promql.integration.spec.ts` |
+| Privacy with opaque markers: provider errors, database errors, encoded paths, unrouted requests | `telemetry-privacy.integration.spec.ts`, `telemetry-runtime` |
+| Exhausted provider-event claims escalate to review once | `exhausted-provider-event.integration.spec.ts` |
 
 Real stack (not in required CI): `pnpm observability:smoke` — see
 [local-setup.md](./local-setup.md#smoke-test). Signed Stripe webhooks are

@@ -393,6 +393,24 @@ export class PaymentOperationsService {
       if (admission?.admitted) {
         admission.cancel();
       }
+      // Distinguish a lost claim (another worker owns it) from an exhausted
+      // budget on our own claim; only the latter is escalated.
+      const escalated = await this.repository.escalateExhaustedEventClaim(
+        claim,
+        this.config.maxRetryAttempts,
+      );
+      if (escalated) {
+        Metrics.paymentEventEscalated();
+        this.logger.warn(
+          {
+            event: 'payment_provider_event_review_required',
+            providerEventRecordId: escalated.id,
+            attemptCount: escalated.attemptCount,
+            reason: 'PROVIDER_EVENT_ATTEMPTS_EXHAUSTED',
+          },
+          'Provider event exhausted its attempt budget; escalated to review',
+        );
+      }
       return { kind: 'stale' };
     }
     onStarted?.(started);

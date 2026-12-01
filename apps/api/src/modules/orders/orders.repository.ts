@@ -684,33 +684,30 @@ export class OrdersRepository {
 
   /**
    * Pending checkouts past their reservation deadline (PostgreSQL time),
-   * served by checkout_pending_expiration_idx. Capped count; lateness is
-   * measured from the deadline of the oldest overdue checkout.
+   * served by checkout_pending_expiration_idx. The count is capped at
+   * `cap + 1`; lateness comes from an index-ordered lookup of the oldest.
    */
-  async observeExpirationBacklog(executor: DatabaseExecutor): Promise<{
-    overdue: number;
-    oldestOverdueAgeSeconds: number;
-  }> {
+  async observeExpirationBacklog(
+    executor: DatabaseExecutor,
+    cap: number,
+  ): Promise<{ overdue: number; oldestOverdueAgeSeconds: number | null }> {
     const result = await executor.execute<{
       overdue: string;
       oldest_age_s: string | null;
     }>(sql`
-      with overdue as (
-        select reservation_expires_at
-        from checkouts
-        where status = 'pending_payment'
-          and reservation_expires_at <= clock_timestamp()
-        order by reservation_expires_at
-        limit 10000
-      )
+      with t as (select clock_timestamp() as now)
       select
-        (select count(*) from overdue)::text as overdue,
-        (select extract(epoch from clock_timestamp() - min(reservation_expires_at)) from overdue)::text as oldest_age_s
+        (select count(*) from (select 1 from checkouts, t where status = 'pending_payment' and reservation_expires_at <= t.now limit ${cap + 1}) x)::text as overdue,
+        (select extract(epoch from t.now - c.reservation_expires_at) from checkouts c, t where c.status = 'pending_payment' and c.reservation_expires_at <= t.now order by c.reservation_expires_at asc limit 1)::text as oldest_age_s
     `);
     const row = result.rows[0];
+    const oldest = row?.oldest_age_s;
     return {
       overdue: Number(row?.overdue ?? 0),
-      oldestOverdueAgeSeconds: Math.max(0, Number(row?.oldest_age_s ?? 0)),
+      oldestOverdueAgeSeconds:
+        oldest === null || oldest === undefined
+          ? null
+          : Math.max(0, Number(oldest)),
     };
   }
 }

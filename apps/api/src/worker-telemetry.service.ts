@@ -17,91 +17,141 @@ import { CheckoutFacade } from './modules/checkout/checkout.facade.js';
 import { MessagingFacade } from './modules/messaging/messaging.facade.js';
 import { PaymentsFacade } from './modules/payments/payments.facade.js';
 
-type GaugeValues = Record<string, number>;
+interface BacklogPoint {
+  name: string;
+  value: number;
+  attributes?: Record<string, string>;
+}
 
 interface SourceSnapshot {
-  values: GaugeValues | null;
+  points: BacklogPoint[] | null;
   lastSuccessAtMs: number | null;
   lastAttemptOk: boolean;
 }
 
-/** Backlog gauge name -> source/value key. Units: counts or seconds. */
+/** Sources every observer must report; a source that never succeeds is alertable. */
+export const BACKLOG_SOURCES = [
+  'outbox',
+  'checkout',
+  'payments',
+  'invariants',
+] as const;
+type BacklogSource = (typeof BACKLOG_SOURCES)[number];
+
 const BACKLOG_GAUGES: ReadonlyArray<{
   name: string;
-  source: string;
-  key: string;
   unit: string;
   description: string;
 }> = [
   {
-    name: 'orderflow.outbox.eligible',
-    source: 'outbox',
-    key: 'eligible',
+    name: 'orderflow.outbox.deliveries',
     unit: '{delivery}',
-    description: 'Outbox deliveries currently eligible for dispatch.',
+    description: 'Outbox deliveries by dispatch/repair eligibility state.',
+  },
+  {
+    name: 'orderflow.outbox.eligible',
+    unit: '{delivery}',
+    description: 'Outbox deliveries the relay can claim now (state=due).',
   },
   {
     name: 'orderflow.outbox.oldest_eligible_age',
-    source: 'outbox',
-    key: 'oldestEligibleAgeSeconds',
     unit: 's',
-    description: 'Age of the oldest eligible outbox delivery.',
+    description:
+      'Time since the oldest due outbox delivery became claimable (0 when none).',
+  },
+  {
+    name: 'orderflow.outbox.oldest_expired_lease_age',
+    unit: 's',
+    description: 'Time since the oldest expired delivery lease (0 when none).',
   },
   {
     name: 'orderflow.outbox.dead_lettered',
-    source: 'outbox',
-    key: 'deadLettered',
     unit: '{delivery}',
     description: 'Unresolved dead-lettered outbox deliveries.',
   },
   {
     name: 'orderflow.checkout.expiration.overdue',
-    source: 'checkout',
-    key: 'overdue',
     unit: '{checkout}',
     description: 'Pending checkouts past their expiration deadline.',
   },
   {
     name: 'orderflow.checkout.expiration.oldest_overdue_age',
-    source: 'checkout',
-    key: 'oldestOverdueAgeSeconds',
     unit: 's',
-    description: 'Lateness of the oldest overdue checkout expiration.',
+    description:
+      'Lateness of the oldest overdue checkout expiration (0 when none).',
+  },
+  {
+    name: 'orderflow.payment.operations',
+    unit: '{operation}',
+    description: 'Gateway operations by scheduling state.',
   },
   {
     name: 'orderflow.payment.operations.pending',
-    source: 'payments',
-    key: 'operationsPending',
     unit: '{operation}',
-    description: 'Gateway operations pending, in progress or uncertain.',
+    description: 'Unfinished gateway operations (all scheduling states).',
   },
   {
     name: 'orderflow.payment.operations.overdue',
-    source: 'payments',
-    key: 'operationsOverdue',
     unit: '{operation}',
-    description: 'Gateway operations past their scheduled execution time.',
+    description:
+      'Gateway operations due longer than two scheduler intervals, or with an expired claim.',
+  },
+  {
+    name: 'orderflow.payment.operations.oldest_due_age',
+    unit: 's',
+    description:
+      'Time since the oldest due gateway operation became due (0 when none).',
+  },
+  {
+    name: 'orderflow.payment.provider_events',
+    unit: '{event}',
+    description: 'Provider events by processing state.',
+  },
+  {
+    name: 'orderflow.payment.provider_events.exhausted',
+    unit: '{event}',
+    description:
+      'Unresolved provider events whose attempt budget is exhausted.',
+  },
+  {
+    name: 'orderflow.payment.provider_events.oldest_due_age',
+    unit: 's',
+    description:
+      'Time since the oldest due provider event became due (0 when none).',
   },
   {
     name: 'orderflow.payment.review_required',
-    source: 'payments',
-    key: 'reviewRequired',
     unit: '{payment}',
     description: 'Payments requiring operator review.',
   },
   {
-    name: 'orderflow.refund.pending',
-    source: 'payments',
-    key: 'refundsPending',
+    name: 'orderflow.refunds',
     unit: '{refund}',
-    description: 'Outstanding refunds (requested or processing).',
+    description:
+      'Unresolved refunds by state (failed refunds are unresolved, not completed).',
   },
   {
-    name: 'orderflow.refund.oldest_pending_age',
-    source: 'payments',
-    key: 'oldestRefundPendingAgeSeconds',
+    name: 'orderflow.refund.pending',
+    unit: '{refund}',
+    description: 'Refunds requested or processing.',
+  },
+  {
+    name: 'orderflow.refund.oldest_unresolved_age',
     unit: 's',
-    description: 'Age of the oldest outstanding refund.',
+    description:
+      'Age of the oldest unresolved (requested, processing or failed) refund (0 when none).',
+  },
+  {
+    name: 'orderflow.invariant.unguarded',
+    unit: '{invariant}',
+    description:
+      'Financial invariants whose PostgreSQL unique guard is missing or invalid (1).',
+  },
+  {
+    name: 'orderflow.backlog.capped',
+    unit: '{flag}',
+    description:
+      'Backlog counts that reached the observation cap (1 = value is a lower bound).',
   },
 ];
 
@@ -178,14 +228,25 @@ export class WorkerTelemetryService
   /** One observation pass; exposed for deterministic tests. */
   async observeOnce(): Promise<void> {
     const started = Date.now();
+    const cap = this.config.backlog.countCap;
     await Promise.all([
-      this.observeSource('outbox', () => this.messaging.observeBacklog()),
-      this.observeSource('checkout', () =>
-        this.checkout.observeExpirationBacklog(),
+      this.observeSource('outbox', async () =>
+        outboxPoints(await this.messaging.observeBacklog(cap), cap),
       ),
-      this.observeSource('payments', () => this.payments.observeBacklog()),
-      this.observeSource('invariants', () =>
-        this.payments.observeInvariantGuards(),
+      this.observeSource('checkout', async () =>
+        checkoutPoints(await this.checkout.observeExpirationBacklog(cap), cap),
+      ),
+      this.observeSource('payments', async () =>
+        paymentPoints(await this.payments.observeBacklog(cap), cap),
+      ),
+      this.observeSource('invariants', async () =>
+        Object.entries(await this.payments.observeInvariantGuards()).map(
+          ([invariant, value]) => ({
+            name: 'orderflow.invariant.unguarded',
+            value,
+            attributes: { 'orderflow.invariant': invariant },
+          }),
+        ),
       ),
       this.observeQueues(),
     ]);
@@ -198,22 +259,22 @@ export class WorkerTelemetryService
   }
 
   private async observeSource(
-    source: string,
-    read: () => Promise<GaugeValues>,
+    source: BacklogSource,
+    read: () => Promise<BacklogPoint[]>,
   ): Promise<void> {
     const started = Date.now();
     const previous = this.snapshots.get(source);
     try {
-      const values = await read();
+      const points = await read();
       this.snapshots.set(source, {
-        values,
+        points,
         lastSuccessAtMs: Date.now(),
         lastAttemptOk: true,
       });
       Metrics.backlogObservation(source, Date.now() - started, false);
     } catch (error) {
       this.snapshots.set(source, {
-        values: previous?.values ?? null,
+        points: null,
         lastSuccessAtMs: previous?.lastSuccessAtMs ?? null,
         lastAttemptOk: false,
       });
@@ -257,18 +318,27 @@ export class WorkerTelemetryService
           gauge.name,
           { description: gauge.description, unit: gauge.unit },
           (observe) => {
-            const snapshot = this.snapshots.get(gauge.source);
-            // Failed or stale observations produce no data point (not zero).
-            if (
-              !snapshot?.lastAttemptOk ||
-              !snapshot.values ||
-              !this.isFresh(snapshot.lastSuccessAtMs)
-            ) {
-              return;
-            }
-            const value = snapshot.values[gauge.key];
-            if (typeof value === 'number' && Number.isFinite(value)) {
-              observe(value, { 'orderflow.observation.scope': 'global' });
+            for (const snapshot of this.snapshots.values()) {
+              // Failed or stale observations produce no data point (not zero).
+              if (
+                !snapshot.lastAttemptOk ||
+                !snapshot.points ||
+                !this.isFresh(snapshot.lastSuccessAtMs)
+              ) {
+                continue;
+              }
+              for (const point of snapshot.points) {
+                if (
+                  point.name !== gauge.name ||
+                  !Number.isFinite(point.value)
+                ) {
+                  continue;
+                }
+                observe(point.value, {
+                  'orderflow.observation.scope': 'global',
+                  ...point.attributes,
+                });
+              }
             }
           },
         ),
@@ -277,39 +347,20 @@ export class WorkerTelemetryService
 
     this.unregister.push(
       observeGauge(
-        'orderflow.invariant.unguarded',
-        {
-          description:
-            'Financial invariants whose PostgreSQL unique guard is missing or invalid (1).',
-          unit: '{invariant}',
-        },
-        (observe) => {
-          const snapshot = this.snapshots.get('invariants');
-          if (
-            !snapshot?.lastAttemptOk ||
-            !snapshot.values ||
-            !this.isFresh(snapshot.lastSuccessAtMs)
-          ) {
-            return;
-          }
-          for (const [invariant, value] of Object.entries(snapshot.values)) {
-            observe(value, { 'orderflow.invariant': invariant });
-          }
-        },
-      ),
-      observeGauge(
         'orderflow.backlog.observation.last_success',
         {
-          description: 'Unix time of the last successful backlog observation.',
+          description:
+            'Unix time of the last successful backlog observation per expected source (0 = never).',
           unit: 's',
         },
         (observe) => {
-          for (const [source, snapshot] of this.snapshots) {
-            if (snapshot.lastSuccessAtMs !== null) {
-              observe(Math.floor(snapshot.lastSuccessAtMs / 1_000), {
-                'orderflow.backlog.source': source,
-              });
-            }
+          // Every expected source is always reported, so a source that never
+          // succeeds is visible (value 0) rather than silently absent.
+          for (const source of BACKLOG_SOURCES) {
+            const at = this.snapshots.get(source)?.lastSuccessAtMs ?? null;
+            observe(at === null ? 0 : Math.floor(at / 1_000), {
+              'orderflow.backlog.source': source,
+            });
           }
         },
       ),
@@ -367,4 +418,169 @@ export class WorkerTelemetryService
       ),
     );
   }
+}
+
+function capped(
+  source: string,
+  metric: string,
+  value: number,
+  cap: number,
+  points: BacklogPoint[],
+): number {
+  points.push({
+    name: 'orderflow.backlog.capped',
+    value: value > cap ? 1 : 0,
+    attributes: {
+      'orderflow.backlog.source': source,
+      'orderflow.backlog.metric': metric,
+    },
+  });
+  return Math.min(value, cap);
+}
+
+function age(value: number | null): number {
+  return value ?? 0;
+}
+
+export function outboxPoints(
+  snapshot: Awaited<ReturnType<MessagingFacade['observeBacklog']>>,
+  cap: number,
+): BacklogPoint[] {
+  const points: BacklogPoint[] = [];
+  for (const [state, count] of Object.entries(snapshot.counts)) {
+    points.push({
+      name: 'orderflow.outbox.deliveries',
+      value: capped('outbox', state, count, cap, points),
+      attributes: { 'orderflow.outbox.state': state },
+    });
+  }
+  points.push(
+    {
+      name: 'orderflow.outbox.eligible',
+      value: Math.min(snapshot.counts.due, cap),
+    },
+    {
+      name: 'orderflow.outbox.dead_lettered',
+      value: Math.min(snapshot.counts.dead_lettered, cap),
+    },
+    {
+      name: 'orderflow.outbox.oldest_eligible_age',
+      value: age(snapshot.oldestDueAgeSeconds),
+    },
+    {
+      name: 'orderflow.outbox.oldest_expired_lease_age',
+      value: age(snapshot.oldestExpiredLeaseAgeSeconds),
+    },
+  );
+  return points;
+}
+
+export function checkoutPoints(
+  snapshot: Awaited<ReturnType<CheckoutFacade['observeExpirationBacklog']>>,
+  cap: number,
+): BacklogPoint[] {
+  const points: BacklogPoint[] = [];
+  points.push(
+    {
+      name: 'orderflow.checkout.expiration.overdue',
+      value: capped(
+        'checkout',
+        'expiration_overdue',
+        snapshot.overdue,
+        cap,
+        points,
+      ),
+    },
+    {
+      name: 'orderflow.checkout.expiration.oldest_overdue_age',
+      value: age(snapshot.oldestOverdueAgeSeconds),
+    },
+  );
+  return points;
+}
+
+export function paymentPoints(
+  snapshot: Awaited<ReturnType<PaymentsFacade['observeBacklog']>>,
+  cap: number,
+): BacklogPoint[] {
+  const points: BacklogPoint[] = [];
+  let pending = 0;
+  for (const [state, count] of Object.entries(snapshot.operations)) {
+    pending += count;
+    points.push({
+      name: 'orderflow.payment.operations',
+      value: capped('payments', `operations_${state}`, count, cap, points),
+      attributes: { 'orderflow.payment.operation_state': state },
+    });
+  }
+  for (const [state, count] of Object.entries(snapshot.providerEvents)) {
+    points.push({
+      name: 'orderflow.payment.provider_events',
+      value: capped('payments', `provider_events_${state}`, count, cap, points),
+      attributes: { 'orderflow.payment.event_state': state },
+    });
+  }
+  for (const [state, count] of Object.entries(snapshot.refunds)) {
+    points.push({
+      name: 'orderflow.refunds',
+      value: capped('payments', `refunds_${state}`, count, cap, points),
+      attributes: { 'orderflow.refund.state': state },
+    });
+  }
+  points.push(
+    {
+      name: 'orderflow.payment.operations.pending',
+      value: Math.min(pending, cap),
+    },
+    {
+      name: 'orderflow.payment.operations.overdue',
+      value: capped(
+        'payments',
+        'operations_overdue',
+        snapshot.operationsOverdue,
+        cap,
+        points,
+      ),
+    },
+    {
+      name: 'orderflow.payment.operations.oldest_due_age',
+      value: age(snapshot.oldestDueOperationAgeSeconds),
+    },
+    {
+      name: 'orderflow.payment.provider_events.exhausted',
+      value: capped(
+        'payments',
+        'provider_events_exhausted',
+        snapshot.providerEventsExhausted,
+        cap,
+        points,
+      ),
+    },
+    {
+      name: 'orderflow.payment.provider_events.oldest_due_age',
+      value: age(snapshot.oldestDueProviderEventAgeSeconds),
+    },
+    {
+      name: 'orderflow.payment.review_required',
+      value: capped(
+        'payments',
+        'review_required',
+        snapshot.reviewRequired,
+        cap,
+        points,
+      ),
+    },
+    {
+      name: 'orderflow.refund.pending',
+      value: Math.min(
+        snapshot.refunds.requested + snapshot.refunds.processing,
+        cap,
+      ),
+    },
+    {
+      name: 'orderflow.refund.oldest_unresolved_age',
+      value: age(snapshot.oldestUnresolvedRefundAgeSeconds),
+    },
+  );
+  return points;
 }

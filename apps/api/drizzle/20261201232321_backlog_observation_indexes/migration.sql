@@ -1,0 +1,3 @@
+CREATE INDEX "outbox_delivery_lease_idx" ON "outbox_deliveries" ("lease_until","id") WHERE "state" in ('dispatching', 'dispatched', 'processing');--> statement-breakpoint
+CREATE INDEX "payment_provider_event_review_idx" ON "payment_provider_events" ("received_at","id") WHERE "processing_status" = 'review_required';--> statement-breakpoint
+CREATE INDEX "payment_refund_unresolved_idx" ON "payment_refunds" ("created_at","id") WHERE "status" in ('requested', 'processing', 'failed');
