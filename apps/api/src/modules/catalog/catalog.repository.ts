@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq, inArray, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, ne, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import { hasDatabaseCode } from '../../infrastructure/database/database-errors.js';
 import type {
@@ -277,6 +277,7 @@ export class CatalogRepository {
     return executor
       .select({
         id: products.id,
+        organizationId: products.organizationId,
         name: products.name,
         sku: products.sku,
         priceMinor: products.priceMinor,
@@ -290,6 +291,50 @@ export class CatalogRepository {
       .from(products)
       .innerJoin(directory, eq(directory.id, products.storeId))
       .where(inArray(products.id, [...ids]));
+  }
+
+  async productStoreIds(
+    executor: DatabaseExecutor,
+    productIds: readonly string[],
+  ) {
+    const uniqueIds = [...new Set(productIds.map((id) => id.toLowerCase()))];
+    if (uniqueIds.length > 100) {
+      throw new RangeError('Product batch exceeds 100 IDs.');
+    }
+    if (!uniqueIds.length) return [];
+    const rows = await executor
+      .select({ storeId: products.storeId })
+      .from(products)
+      .where(inArray(products.id, uniqueIds));
+    return [...new Set(rows.map((row) => row.storeId))];
+  }
+
+  async lockProductsForCheckout(
+    tx: DatabaseTransaction,
+    ids: readonly string[],
+  ) {
+    const uniqueSorted = [...new Set(ids.map((id) => id.toLowerCase()))].sort(
+      (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+    );
+    if (uniqueSorted.length > 100) {
+      throw new RangeError('Product batch exceeds 100 IDs.');
+    }
+    if (!uniqueSorted.length) return [];
+    return tx
+      .select({
+        id: products.id,
+        organizationId: products.organizationId,
+        storeId: products.storeId,
+        sku: products.sku,
+        name: products.name,
+        priceMinor: products.priceMinor,
+        currency: products.currency,
+        status: products.status,
+      })
+      .from(products)
+      .where(inArray(products.id, uniqueSorted))
+      .orderBy(asc(products.id))
+      .for('share');
   }
   async tenantProductPage(
     executor: DatabaseExecutor,

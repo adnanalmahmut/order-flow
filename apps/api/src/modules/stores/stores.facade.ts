@@ -45,4 +45,8 @@ export class StoresFacade {
     } = await this.repository.publicBySlug(slug);
     return { id, name, description, currency, slug: publicSlug };
   }
+
+  lockByIdsForCheckout(tx: DatabaseTransaction, ids: readonly string[]) {
+    return this.repository.lockByIdsForCheckout(tx, ids);
+  }
 }

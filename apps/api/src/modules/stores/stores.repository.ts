@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, desc, eq, lt, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import type {
   Database,
@@ -133,5 +133,28 @@ export class StoresRepository {
     >,
   ) {
     await tx.insert(stores).values(values);
+  }
+
+  async lockByIdsForCheckout(tx: DatabaseTransaction, ids: readonly string[]) {
+    const uniqueSorted = [...new Set(ids.map((id) => id.toLowerCase()))].sort(
+      (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+    );
+    if (uniqueSorted.length > 100) {
+      throw new RangeError('Store batch exceeds 100 IDs.');
+    }
+    if (!uniqueSorted.length) return [];
+    return tx
+      .select({
+        id: stores.id,
+        organizationId: stores.organizationId,
+        name: stores.name,
+        slug: stores.slug,
+        status: stores.status,
+        currency: stores.currency,
+      })
+      .from(stores)
+      .where(inArray(stores.id, uniqueSorted))
+      .orderBy(asc(stores.id))
+      .for('share');
   }
 }
