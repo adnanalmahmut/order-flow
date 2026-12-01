@@ -12,7 +12,9 @@ import {
 } from './gateways/payment-gateway.contract.js';
 import type { PaymentGatewayOperationType } from './payments.contract.js';
 import {
+  type EventClaim,
   type PaymentOperationRow,
+  type PaymentProviderEventRow,
   PaymentsRepository,
 } from './payments.repository.js';
 
@@ -266,6 +268,8 @@ export class PaymentOperationsService {
       const started = await this.repository.recordOperationAttemptStart(
         operationId,
         expectedFence,
+        this.config.maxRetryAttempts,
+        this.config.idempotencyReplayWindowMs,
       );
       if (!started) {
         if (admission?.admitted) {
@@ -305,6 +309,45 @@ export class PaymentOperationsService {
       );
     }
     return this.runWithTimeout(() => call(this.gateway));
+  }
+
+  /**
+   * Executes a webhook/event provider read only after circuit admission succeeds,
+   * recording the event attempt immediately before calling the provider so
+   * local circuit rejections never consume event retry budgets.
+   */
+  async runEventReadWithAdmission<T>(
+    claim: EventClaim,
+    call: (gateway: PaymentGateway) => Promise<T>,
+    onStarted?: (updated: PaymentProviderEventRow) => void,
+  ): Promise<
+    { kind: 'ok'; value: T; event: PaymentProviderEventRow } | { kind: 'stale' }
+  > {
+    const admission = this.gateway.acquireCircuitAdmission?.();
+    if (admission && !admission.admitted) {
+      throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
+    }
+
+    const started = await this.repository.recordEventAttemptStart(
+      claim,
+      this.config.maxRetryAttempts,
+    );
+    if (!started) {
+      if (admission?.admitted) {
+        admission.cancel();
+      }
+      return { kind: 'stale' };
+    }
+    onStarted?.(started);
+
+    if (admission?.admitted) {
+      const value = await admission.execute((gw) =>
+        this.runWithTimeout(() => call(gw)),
+      );
+      return { kind: 'ok', value, event: started };
+    }
+    const value = await this.runWithTimeout(() => call(this.gateway));
+    return { kind: 'ok', value, event: started };
   }
 
   async recordOperationFailure(
