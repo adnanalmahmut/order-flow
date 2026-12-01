@@ -1,0 +1,1649 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "19767985-8420-4f78-87c9-ab47f92a807f",
+  "prevIds": [
+    "7c52bdc3-da97-48ea-90f2-8380e5dc3678"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "checkouts"
+      ],
+      "writes": [
+        "s|tbl|public.checkouts",
+        "n|tbl|public.checkouts",
+        "e|tbl|public.checkouts",
+        "n|rel|public.checkouts",
+        "n|type|public.checkouts",
+        "n|rel|public.checkouts_pkey",
+        "n|rel|public.checkout_customer_idempotency_key",
+        "n|rel|public.checkout_source_cart_revision_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "order_items"
+      ],
+      "writes": [
+        "s|tbl|public.order_items",
+        "n|tbl|public.order_items",
+        "e|tbl|public.order_items",
+        "n|rel|public.order_items",
+        "n|type|public.order_items",
+        "n|rel|public.order_items_pkey",
+        "n|rel|public.order_item_store_order_product_unique",
+        "n|rel|public.order_item_reservation_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "store_orders"
+      ],
+      "writes": [
+        "s|tbl|public.store_orders",
+        "n|tbl|public.store_orders",
+        "e|tbl|public.store_orders",
+        "n|rel|public.store_orders",
+        "n|type|public.store_orders",
+        "n|rel|public.store_orders_pkey",
+        "n|rel|public.store_order_checkout_store_unique",
+        "n|rel|public.store_order_tenant_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "checkouts",
+        "checkout_created_page"
+      ],
+      "writes": [
+        "s|idx|public.checkout_created_page",
+        "n|idx|public.checkout_created_page",
+        "e|idx|public.checkout_created_page",
+        "n|rel|public.checkout_created_page"
+      ],
+      "reads": [
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.checkouts.created_at",
+        "n|col|public.checkouts.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "checkouts",
+        "checkout_status_page"
+      ],
+      "writes": [
+        "s|idx|public.checkout_status_page",
+        "n|idx|public.checkout_status_page",
+        "e|idx|public.checkout_status_page",
+        "n|rel|public.checkout_status_page"
+      ],
+      "reads": [
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.checkouts.status",
+        "n|col|public.checkouts.created_at",
+        "n|col|public.checkouts.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "checkouts",
+        "checkout_customer_page"
+      ],
+      "writes": [
+        "s|idx|public.checkout_customer_page",
+        "n|idx|public.checkout_customer_page",
+        "e|idx|public.checkout_customer_page",
+        "n|rel|public.checkout_customer_page"
+      ],
+      "reads": [
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.checkouts.customer_user_id",
+        "n|col|public.checkouts.created_at",
+        "n|col|public.checkouts.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "checkouts",
+        "checkout_customer_status_page"
+      ],
+      "writes": [
+        "s|idx|public.checkout_customer_status_page",
+        "n|idx|public.checkout_customer_status_page",
+        "e|idx|public.checkout_customer_status_page",
+        "n|rel|public.checkout_customer_status_page"
+      ],
+      "reads": [
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.checkouts.customer_user_id",
+        "n|col|public.checkouts.status",
+        "n|col|public.checkouts.created_at",
+        "n|col|public.checkouts.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "checkouts",
+        "checkout_pending_expiration_idx"
+      ],
+      "writes": [
+        "s|idx|public.checkout_pending_expiration_idx",
+        "n|idx|public.checkout_pending_expiration_idx",
+        "e|idx|public.checkout_pending_expiration_idx",
+        "n|rel|public.checkout_pending_expiration_idx"
+      ],
+      "reads": [
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.checkouts.reservation_expires_at",
+        "n|col|public.checkouts.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "order_items",
+        "order_item_checkout_idx"
+      ],
+      "writes": [
+        "s|idx|public.order_item_checkout_idx",
+        "n|idx|public.order_item_checkout_idx",
+        "e|idx|public.order_item_checkout_idx",
+        "n|rel|public.order_item_checkout_idx"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public",
+        "n|col|public.order_items.checkout_id",
+        "n|col|public.order_items.product_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "store_orders",
+        "store_order_organization_page"
+      ],
+      "writes": [
+        "s|idx|public.store_order_organization_page",
+        "n|idx|public.store_order_organization_page",
+        "e|idx|public.store_order_organization_page",
+        "n|rel|public.store_order_organization_page"
+      ],
+      "reads": [
+        "n|tbl|public.store_orders",
+        "n|sch|public",
+        "n|col|public.store_orders.organization_id",
+        "n|col|public.store_orders.created_at",
+        "n|col|public.store_orders.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "store_orders",
+        "store_order_checkout_idx"
+      ],
+      "writes": [
+        "s|idx|public.store_order_checkout_idx",
+        "n|idx|public.store_order_checkout_idx",
+        "e|idx|public.store_order_checkout_idx",
+        "n|rel|public.store_order_checkout_idx"
+      ],
+      "reads": [
+        "n|tbl|public.store_orders",
+        "n|sch|public",
+        "n|col|public.store_orders.checkout_id",
+        "n|col|public.store_orders.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "checkouts"
+      ],
+      "writes": [
+        "s|fk|public.checkouts.checkouts_customer_user_id_user_id_fkey",
+        "n|fk|public.checkouts.checkouts_customer_user_id_user_id_fkey",
+        "e|fk|public.checkouts.checkouts_customer_user_id_user_id_fkey",
+        "n|con|public.checkouts.checkouts_customer_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|tbl|auth.user",
+        "n|sch|auth",
+        "n|col|public.checkouts.customer_user_id",
+        "n|col|auth.user.id",
+        "e|uniqueness|auth.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "order_items"
+      ],
+      "writes": [
+        "s|fk|public.order_items.order_item_store_order_fk",
+        "n|fk|public.order_items.order_item_store_order_fk",
+        "e|fk|public.order_items.order_item_store_order_fk",
+        "n|con|public.order_items.order_item_store_order_fk"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public",
+        "n|tbl|public.store_orders",
+        "n|sch|public",
+        "n|col|public.order_items.store_order_id",
+        "n|col|public.order_items.checkout_id",
+        "n|col|public.order_items.organization_id",
+        "n|col|public.order_items.store_id",
+        "n|col|public.store_orders.id",
+        "n|col|public.store_orders.checkout_id",
+        "n|col|public.store_orders.organization_id",
+        "n|col|public.store_orders.store_id",
+        "e|uniqueness|public.store_orders.checkout_id.id.organization_id.store_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "order_items"
+      ],
+      "writes": [
+        "s|fk|public.order_items.order_item_product_tenant_fk",
+        "n|fk|public.order_items.order_item_product_tenant_fk",
+        "e|fk|public.order_items.order_item_product_tenant_fk",
+        "n|con|public.order_items.order_item_product_tenant_fk"
+      ],
+      "reads": [
+        "n|tbl|public.order_items",
+        "n|sch|public",
+        "n|tbl|public.products",
+        "n|sch|public",
+        "n|col|public.order_items.product_id",
+        "n|col|public.order_items.organization_id",
+        "n|col|public.order_items.store_id",
+        "n|col|public.products.id",
+        "n|col|public.products.organization_id",
+        "n|col|public.products.store_id",
+        "e|uniqueness|public.products.id.organization_id.store_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "store_orders"
+      ],
+      "writes": [
+        "s|fk|public.store_orders.store_orders_checkout_id_checkouts_id_fkey",
+        "n|fk|public.store_orders.store_orders_checkout_id_checkouts_id_fkey",
+        "e|fk|public.store_orders.store_orders_checkout_id_checkouts_id_fkey",
+        "n|con|public.store_orders.store_orders_checkout_id_checkouts_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.store_orders",
+        "n|sch|public",
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.store_orders.checkout_id",
+        "n|col|public.checkouts.id",
+        "e|uniqueness|public.checkouts.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "store_orders"
+      ],
+      "writes": [
+        "s|fk|public.store_orders.store_order_store_organization_fk",
+        "n|fk|public.store_orders.store_order_store_organization_fk",
+        "e|fk|public.store_orders.store_order_store_organization_fk",
+        "n|con|public.store_orders.store_order_store_organization_fk"
+      ],
+      "reads": [
+        "n|tbl|public.store_orders",
+        "n|sch|public",
+        "n|tbl|public.stores",
+        "n|sch|public",
+        "n|col|public.store_orders.store_id",
+        "n|col|public.store_orders.organization_id",
+        "n|col|public.stores.id",
+        "n|col|public.stores.organization_id",
+        "e|uniqueness|public.stores.id.organization_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "checkouts",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "order_items",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "store_orders",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "customer_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "source_cart_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "source_cart_revision",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "idempotency_key",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "request_fingerprint",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'pending_payment'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "total_amount_minor",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "currency",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'USD'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "reservation_expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "confirmed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "cancelled_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "expired_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "store_order_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "checkout_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "organization_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "store_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "product_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "product_name_snapshot",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "sku_snapshot",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "unit_price_minor",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "quantity",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "line_total_minor",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "checkout_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "organization_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_name_snapshot",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_slug_snapshot",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "subtotal_minor",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "currency",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'USD'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_created_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_status_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_customer_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "customer_user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_customer_status_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "customer_user_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_pending_expiration_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "reservation_expires_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"status\" = 'pending_payment'",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_checkout_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "checkout_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "product_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_organization_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "organization_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_checkout_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "checkout_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkouts_customer_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "customer_user_id"
+        ],
+        "schemaTo": "auth",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_store_order_fk",
+        "nameExplicit": true,
+        "columns": [
+          "store_order_id",
+          "checkout_id",
+          "organization_id",
+          "store_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "store_orders",
+        "columnsTo": [
+          "id",
+          "checkout_id",
+          "organization_id",
+          "store_id"
+        ],
+        "onUpdate": "RESTRICT",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_product_tenant_fk",
+        "nameExplicit": true,
+        "columns": [
+          "product_id",
+          "organization_id",
+          "store_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "products",
+        "columnsTo": [
+          "id",
+          "organization_id",
+          "store_id"
+        ],
+        "onUpdate": "RESTRICT",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_orders_checkout_id_checkouts_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "checkout_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "checkouts",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_store_organization_fk",
+        "nameExplicit": true,
+        "columns": [
+          "store_id",
+          "organization_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "stores",
+        "columnsTo": [
+          "id",
+          "organization_id"
+        ],
+        "onUpdate": "RESTRICT",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkouts_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_items_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_orders_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_customer_idempotency_key",
+        "nameExplicit": true,
+        "columns": [
+          "customer_user_id",
+          "idempotency_key"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_source_cart_revision_unique",
+        "nameExplicit": true,
+        "columns": [
+          "source_cart_id",
+          "source_cart_revision"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_store_order_product_unique",
+        "nameExplicit": true,
+        "columns": [
+          "store_order_id",
+          "product_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_reservation_key",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "checkout_id",
+          "product_id",
+          "organization_id",
+          "store_id",
+          "quantity"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_checkout_store_unique",
+        "nameExplicit": true,
+        "columns": [
+          "checkout_id",
+          "store_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_tenant_key",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "checkout_id",
+          "organization_id",
+          "store_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_source_cart_revision_positive",
+        "value": "\"source_cart_revision\" >= 1",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_fingerprint_non_empty",
+        "value": "length(trim(\"request_fingerprint\")) > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_status",
+        "value": "\"status\" in ('pending_payment', 'confirmed', 'cancelled', 'expired')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_total_bounds",
+        "value": "\"total_amount_minor\" between 1 and 21260088105300",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_currency_usd",
+        "value": "\"currency\" = 'USD'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_reservation_deadline_valid",
+        "value": "\"reservation_expires_at\" > \"created_at\"",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_lifecycle_timestamps",
+        "value": "\n      (\"status\" = 'pending_payment' and \"confirmed_at\" is null and \"cancelled_at\" is null and \"expired_at\" is null)\n      or (\"status\" = 'confirmed' and \"confirmed_at\" is not null and \"cancelled_at\" is null and \"expired_at\" is null)\n      or (\"status\" = 'cancelled' and \"confirmed_at\" is null and \"cancelled_at\" is not null and \"expired_at\" is null)\n      or (\"status\" = 'expired' and \"confirmed_at\" is null and \"cancelled_at\" is null and \"expired_at\" is not null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_unit_price_positive",
+        "value": "\"unit_price_minor\" > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_quantity_bounds",
+        "value": "\"quantity\" between 1 and 99",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_line_total_exact",
+        "value": "\"line_total_minor\" = \"unit_price_minor\"::bigint * \"quantity\"::bigint",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "order_items",
+        "name": "order_item_snapshots_non_empty",
+        "value": "length(trim(\"product_name_snapshot\")) > 0 and length(trim(\"sku_snapshot\")) > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_subtotal_bounds",
+        "value": "\"subtotal_minor\" between 1 and 21260088105300",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_currency_usd",
+        "value": "\"currency\" = 'USD'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "store_orders",
+        "name": "store_order_snapshots_non_empty",
+        "value": "length(trim(\"store_name_snapshot\")) > 0 and length(trim(\"store_slug_snapshot\")) > 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}
