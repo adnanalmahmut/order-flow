@@ -156,7 +156,7 @@ export class WorkerConsumersService
 
   private async stop(): Promise<void> {
     if (this.stopped) {
-      await Promise.all([...this.activeLoops.values()]);
+      await Promise.all(this.activeLoops.values());
       return;
     }
     this.stopped = true;

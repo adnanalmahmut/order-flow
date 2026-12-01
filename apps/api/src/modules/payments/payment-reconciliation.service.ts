@@ -3,16 +3,10 @@ import {
   type BeforeApplicationShutdown,
   Inject,
   Injectable,
-  type OnApplicationBootstrap,
   type OnModuleDestroy,
-  Optional,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
-import {
-  RUNTIME_PROCESS_ROLE,
-  type RuntimeProcessRole,
-} from '../../common/runtime/runtime-role.js';
 import { paymentsConfig } from '../../config/index.js';
 import { QueueProducerService } from '../../infrastructure/queue/queue-producer.service.js';
 import { PAYMENT_PROCESSING_QUEUE } from '../../infrastructure/queue/queue.constants.js';
@@ -38,9 +32,8 @@ import { PaymentsService } from './payments.service.js';
 
 @Injectable()
 export class PaymentReconciliationService
-  implements OnApplicationBootstrap, BeforeApplicationShutdown, OnModuleDestroy
+  implements BeforeApplicationShutdown, OnModuleDestroy
 {
-  private timer: NodeJS.Timeout | null = null;
   private activeSweep: Promise<number> | null = null;
   private stopped = false;
   private readonly workerId = `pay-reconciler:${randomUUID()}`;
@@ -57,25 +50,7 @@ export class PaymentReconciliationService
     private readonly orders: OrdersFacade,
     private readonly queueProducer: QueueProducerService,
     private readonly logger: PinoLogger,
-    @Optional()
-    @Inject(RUNTIME_PROCESS_ROLE)
-    private readonly runtimeRole: RuntimeProcessRole = 'api',
   ) {}
-
-  onApplicationBootstrap(): void {
-    if (
-      this.runtimeRole !== 'api' ||
-      !this.config.reconciliationEnabled ||
-      this.timer
-    ) {
-      return;
-    }
-
-    this.timer = setInterval(() => {
-      void this.triggerScheduledSweep();
-    }, this.config.reconciliationIntervalMs);
-    this.timer.unref();
-  }
 
   async beforeApplicationShutdown(): Promise<void> {
     await this.stop();
@@ -87,25 +62,9 @@ export class PaymentReconciliationService
 
   private async stop(): Promise<void> {
     this.stopped = true;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
     if (this.activeSweep) {
       await this.activeSweep;
     }
-  }
-
-  private triggerScheduledSweep(): Promise<number> {
-    if (this.stopped) return Promise.resolve(0);
-    if (this.activeSweep) return this.activeSweep;
-    return this.runSweep().catch((error: unknown) => {
-      this.logger.error({
-        event: 'payment_reconciliation_failed',
-        reason: error instanceof Error ? error.name : 'unknown_error',
-      });
-      return 0;
-    });
   }
 
   runSweep(maxBatch = this.config.reconciliationBatchSize): Promise<number> {

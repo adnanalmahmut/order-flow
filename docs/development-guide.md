@@ -13,8 +13,14 @@ cp apps/api/.env.example apps/api/.env
 
 Common root commands:
 
-- `pnpm dev:api` — Start `@app/api` in watch mode
-- `pnpm build` — Build `@repo/authz-policy` and `@app/api`
+- `pnpm dev` — Start both `@app/api` HTTP server and background worker in watch mode
+- `pnpm dev:api` — Start `@app/api` HTTP server in watch mode
+- `pnpm dev:worker` — Start `@app/api` background worker (`worker.main`) in watch mode
+- `pnpm start:worker` — Run compiled background worker (`node dist/worker.main`)
+- `pnpm worker:status` — Print JSON status of outbox deliveries, due checkouts, and due payment work (requires `pnpm build`)
+- `pnpm messaging:dlq:list` — List dead-lettered outbox deliveries and diagnostics (requires `pnpm build`)
+- `pnpm messaging:dlq:replay -- --delivery-id <uuid> --reason "<text>" [--actor "<name>"]` — Replay a dead-lettered delivery with audit trail (requires `pnpm build`)
+- `pnpm build` — Build `@repo/authz-policy` and `@app/api` (`main`, `worker.main`, `messaging.cli`)
 - `pnpm typecheck` — Run TypeScript typechecks across packages, `src/`, and `test/`
 - `pnpm lint` — Run `oxlint --type-aware` on `apps/api/src` and `apps/api/test`
 - `pnpm format` / `pnpm format:check` — Format or check code with Prettier
@@ -79,7 +85,7 @@ STRIPE_WEBHOOK_SECRET=whsec_... # from stripe listen below
 STRIPE_ACCOUNT_ID=acct_...
 ```
 
-2. Start PostgreSQL, Redis, migrations, and the API server (`pnpm infra:dev:up && pnpm db:migrate && pnpm dev:api`).
+2. Start PostgreSQL, Redis, migrations, and the API + worker processes (`pnpm infra:dev:up && pnpm db:migrate && pnpm dev`).
 3. Forward Stripe test webhooks to the version-neutral endpoint:
 
 ```bash

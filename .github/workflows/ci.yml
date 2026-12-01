@@ -58,6 +58,14 @@ jobs:
       - name: Format Check
         run: pnpm format:check
 
+      - name: Database Migration Check
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: pnpm db:check
+
+      - name: Build Application
+        run: pnpm build
+
       - name: Run Unit Tests
         run: pnpm test
 
@@ -99,6 +107,3 @@ jobs:
           revision: 'HEAD:apps/api/openapi.json'
           fail-on: 'ERR'
           err-ignore: '.github/oasdiff.err-ignore.txt'
-
-      - name: Build Application
-        run: pnpm build
