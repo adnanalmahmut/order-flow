@@ -101,6 +101,11 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
       ) => {
         let inner: PaymentGateway | null = null;
         if (config.provider === 'simulated') {
+          if (!config.simulatedUrl && config.nodeEnv !== 'test') {
+            throw new Error(
+              'PAYMENTS_SIMULATED_URL is required when PAYMENTS_PROVIDER=simulated outside isolated test mode.',
+            );
+          }
           inner = config.simulatedUrl
             ? new RemoteSimulatedPaymentGateway(
                 config.simulatedUrl,

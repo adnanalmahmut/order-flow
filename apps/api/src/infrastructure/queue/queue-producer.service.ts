@@ -124,6 +124,64 @@ export class QueueProducerService implements OnApplicationShutdown {
   }
 
   /**
+   * Enqueues a job only if no active/waiting/delayed job with the same deterministic
+   * jobId already exists. Retained terminal jobs (completed/failed) are removed
+   * before re-enqueuing so PostgreSQL remains the source of truth for due work.
+   */
+  async enqueueCoalesced<Q extends QueueName>(
+    queueName: Q,
+    jobName: string,
+    payload: QueueJobPayloadMap[Q],
+    options: EnqueueOptions & { jobId: string },
+  ): Promise<{ enqueued: boolean; job?: Job<QueueJobPayloadMap[Q]> }> {
+    const validated = QUEUE_PAYLOAD_SCHEMAS[queueName].parse(payload);
+    const client = this.getOrCreateClient();
+    if (client.status === 'wait') {
+      await client.connect();
+    }
+    if (!this.policyChecked) {
+      this.policyChecked = true;
+      await assertRedisQueuePolicy(client, this.logger);
+    }
+
+    const queue = this.getOrCreateQueue(queueName);
+    const existing = await queue.getJob(options.jobId);
+    if (existing) {
+      const state = await existing.getState();
+      if (
+        state === 'waiting' ||
+        state === 'active' ||
+        state === 'delayed' ||
+        state === 'waiting-children' ||
+        state === 'prioritized'
+      ) {
+        return { enqueued: false };
+      }
+      if (state === 'completed' || state === 'failed' || state === 'unknown') {
+        try {
+          await existing.remove();
+        } catch {
+          // Another scheduler or worker may have already removed or replaced it.
+        }
+      }
+    }
+
+    const jobOptions: JobsOptions = {
+      jobId: options.jobId,
+      ...(options.delayMs !== undefined && options.delayMs > 0
+        ? { delay: options.delayMs }
+        : {}),
+      ...(options.attempts !== undefined ? { attempts: options.attempts } : {}),
+      ...(options.backoff !== undefined ? { backoff: options.backoff } : {}),
+    };
+
+    const job = (await queue.add(jobName, validated, jobOptions)) as Job<
+      QueueJobPayloadMap[Q]
+    >;
+    return { enqueued: true, job };
+  }
+
+  /**
    * Exposed for diagnostics and tests that inspect BullMQ queue counts.
    */
   getQueue(queueName: QueueName): Queue {

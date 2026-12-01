@@ -23,7 +23,7 @@ import {
   PaymentGatewayError,
 } from './gateways/payment-gateway.contract.js';
 import {
-  computeBackoffMs,
+  computeJitteredBackoffMs,
   PaymentOperationsService,
 } from './payment-operations.service.js';
 import { PaymentRefundsService } from './payment-refunds.service.js';
@@ -89,7 +89,7 @@ export class PaymentReconciliationService
     let scheduled = 0;
 
     const enqueueWork = async (workKind: PaymentWorkKind, recordId: string) => {
-      await this.queueProducer.enqueue(
+      const result = await this.queueProducer.enqueueCoalesced(
         PAYMENT_PROCESSING_QUEUE,
         workKind,
         {
@@ -99,11 +99,13 @@ export class PaymentReconciliationService
           generation,
         },
         {
-          jobId: buildDeterministicJobId(workKind, recordId, generation),
+          jobId: buildDeterministicJobId(workKind, recordId),
           attempts: 1,
         },
       );
-      scheduled += 1;
+      if (result.enqueued) {
+        scheduled += 1;
+      }
     };
 
     for (const { id } of await this.repository.listDueVerifications(maxBatch)) {
@@ -186,18 +188,7 @@ export class PaymentReconciliationService
 
   async reconcileRefundByPaymentId(paymentId: string): Promise<boolean> {
     if (this.config.provider === 'disabled') return false;
-    const refund = await this.repository.readRefundByPaymentId(
-      this.repository.executor,
-      paymentId,
-    );
-    if (!refund?.providerRefundId) return false;
-
-    return this.refunds.reconcileKnownRefund(
-      refund.paymentId,
-      refund.providerRefundId,
-      refund.provider,
-      refund.providerScope,
-    );
+    return this.refunds.reconcileRefundByPaymentId(paymentId, this.workerId);
   }
 
   verifyAdminRequestById(paymentId: string): Promise<boolean> {
@@ -262,8 +253,9 @@ export class PaymentReconciliationService
   }
 
   private async verifyAdminRequest(paymentId: string): Promise<boolean> {
-    const circuitOpenDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
-    if (circuitOpenDelayMs !== null && circuitOpenDelayMs > 0) {
+    const preCircuitDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
+    if (preCircuitDelayMs !== null && preCircuitDelayMs > 0) {
+      await this.deferVerificationForCircuit(paymentId, preCircuitDelayMs);
       return false;
     }
 
@@ -278,11 +270,13 @@ export class PaymentReconciliationService
     let refund: GatewayRefundObservation | null = null;
     let reason: string | null = null;
     let retry = false;
+    let circuitRejected = false;
     const scope = {
       provider: claim.provider,
       providerScope: claim.providerScope,
     };
-    if (claim.verificationAttempts > this.config.maxRetryAttempts) {
+    const nextAttempts = claim.verificationAttempts + 1;
+    if (nextAttempts > this.config.maxRetryAttempts) {
       reason = 'verification_attempts_exhausted';
     } else if (
       claim.provider !== this.gateway.provider ||
@@ -294,8 +288,8 @@ export class PaymentReconciliationService
     } else {
       const providerPaymentId = claim.providerPaymentId;
       try {
-        intent = await this.operations.runWithTimeout(() =>
-          this.gateway.retrievePaymentIntent({
+        intent = await this.operations.runReadWithTimeout((gw) =>
+          gw.retrievePaymentIntent({
             ...scope,
             providerPaymentId,
           }),
@@ -307,16 +301,20 @@ export class PaymentReconciliationService
         );
         if (!reason && local?.providerRefundId) {
           const providerRefundId = local.providerRefundId;
-          refund = await this.operations.runWithTimeout(() =>
-            this.gateway.retrieveRefund({ ...scope, providerRefundId }),
+          refund = await this.operations.runReadWithTimeout((gw) =>
+            gw.retrieveRefund({ ...scope, providerRefundId }),
           );
         }
       } catch (error) {
         const failure = this.operations.classifyError(error);
-        reason = failure.code;
-        retry =
-          (failure.retryable || failure.uncertain) &&
-          claim.verificationAttempts < this.config.maxRetryAttempts;
+        if (failure.code === 'PROVIDER_CIRCUIT_OPEN') {
+          circuitRejected = true;
+        } else {
+          reason = failure.code;
+          retry =
+            (failure.retryable || failure.uncertain) &&
+            nextAttempts < this.config.maxRetryAttempts;
+        }
       }
     }
 
@@ -331,8 +329,20 @@ export class PaymentReconciliationService
         current.reconcileFenceToken !== claim.reconcileFenceToken
       )
         return false;
-      const local = await this.repository.lockRefundByPaymentId(tx, current.id);
       const now = await this.repository.readDatabaseTime(tx);
+      if (circuitRejected) {
+        const delayMs =
+          this.gateway.getCircuitOpenDelayMs?.() ?? computeJitteredBackoffMs(1);
+        await this.repository.updatePayment(tx, current.id, {
+          verificationStatus: 'queued',
+          verificationDueAt: new Date(now.getTime() + delayMs),
+          verificationReason: 'PROVIDER_CIRCUIT_OPEN',
+          reconcileClaimOwner: null,
+          updatedAt: now,
+        });
+        return false;
+      }
+      const local = await this.repository.lockRefundByPaymentId(tx, current.id);
       if (!reason && intent) {
         reason = this.payments.detectPaymentMismatch(current, intent);
         if (!reason && current.collectionStatus !== intent.collectionStatus)
@@ -345,6 +355,7 @@ export class PaymentReconciliationService
             reason = 'refund_status_mismatch';
         }
       }
+      const recordedAttempts = current.verificationAttempts + 1;
       // The request records read-only findings. Only ordinary orchestration may change financial state.
       await this.repository.updatePayment(tx, current.id, {
         verificationStatus: retry
@@ -352,10 +363,9 @@ export class PaymentReconciliationService
           : reason
             ? 'review_required'
             : 'verified',
+        verificationAttempts: recordedAttempts,
         verificationDueAt: retry
-          ? new Date(
-              now.getTime() + computeBackoffMs(current.verificationAttempts),
-            )
+          ? new Date(now.getTime() + computeJitteredBackoffMs(recordedAttempts))
           : null,
         verificationReason: reason,
         verificationCompletedAt: retry ? null : now,
@@ -369,6 +379,41 @@ export class PaymentReconciliationService
         updatedAt: now,
       });
       return true;
+    });
+  }
+
+  private async deferVerificationForCircuit(
+    paymentId: string,
+    delayMs: number,
+  ): Promise<void> {
+    const lookup = await this.repository.findPaymentLookupById(
+      this.repository.executor,
+      paymentId,
+    );
+    if (!lookup) return;
+    await this.repository.transactionWithRetry(async (tx) => {
+      const current = await this.repository.lockPaymentByCheckoutId(
+        tx,
+        lookup.checkoutId,
+      );
+      if (
+        !current ||
+        (current.verificationStatus !== 'queued' &&
+          current.verificationStatus !== 'running')
+      ) {
+        return;
+      }
+      const now = await this.repository.readDatabaseTime(tx);
+      if (current.verificationDueAt && current.verificationDueAt > now) {
+        return;
+      }
+      await this.repository.updatePayment(tx, current.id, {
+        verificationStatus: 'queued',
+        verificationDueAt: new Date(now.getTime() + delayMs),
+        verificationReason: 'PROVIDER_CIRCUIT_OPEN',
+        reconcileClaimOwner: null,
+        updatedAt: now,
+      });
     });
   }
 
@@ -492,18 +537,21 @@ export class PaymentReconciliationService
     if (prep.kind === 'skip') return false;
     const { claimed } = prep;
     try {
-      const obs = await this.operations.runWithTimeout(() =>
-        this.gateway.createPaymentIntent({
-          provider: prep.payment.provider,
-          providerScope: prep.payment.providerScope,
-          paymentId: prep.payment.id,
-          checkoutId: prep.payment.checkoutId,
-          customerUserId: prep.payment.customerUserId,
-          amountMinor: prep.payment.expectedAmountMinor,
-          currency: 'USD',
-          idempotencyKey: claimed.idempotencyKey,
-          requestFingerprint: claimed.requestFingerprint,
-        }),
+      const obs = await this.operations.executeOperationWithAdmission(
+        claimed.id,
+        claimed.fenceToken,
+        (gw) =>
+          gw.createPaymentIntent({
+            provider: prep.payment.provider,
+            providerScope: prep.payment.providerScope,
+            paymentId: prep.payment.id,
+            checkoutId: prep.payment.checkoutId,
+            customerUserId: prep.payment.customerUserId,
+            amountMinor: prep.payment.expectedAmountMinor,
+            currency: 'USD',
+            idempotencyKey: claimed.idempotencyKey,
+            requestFingerprint: claimed.requestFingerprint,
+          }),
       );
       await this.payments.applyVerifiedPaymentObservation(obs, {
         expectedPaymentId: prep.payment.id,
@@ -596,6 +644,14 @@ export class PaymentReconciliationService
         return { kind: 'skip' as const };
       }
 
+      if (payment.nextReconcileAt && payment.nextReconcileAt > dbNow) {
+        return { kind: 'skip' as const };
+      }
+
+      if (payment.reconcileClaimUntil && payment.reconcileClaimUntil > dbNow) {
+        return { kind: 'skip' as const };
+      }
+
       const circuitOpenDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
       if (circuitOpenDelayMs !== null && circuitOpenDelayMs > 0) {
         await this.repository.updatePayment(tx, payment.id, {
@@ -605,8 +661,19 @@ export class PaymentReconciliationService
         return { kind: 'skip' as const };
       }
 
+      const nextFence = payment.reconcileFenceToken + 1;
+      await this.repository.updatePayment(tx, payment.id, {
+        reconcileClaimOwner: this.workerId,
+        reconcileClaimUntil: new Date(
+          dbNow.getTime() + this.config.claimLeaseMs,
+        ),
+        reconcileFenceToken: nextFence,
+        updatedAt: dbNow,
+      });
+
       return {
         version: await this.repository.readPaymentVersion(tx, paymentId),
+        reconcileFenceToken: nextFence,
         kind: 'poll' as const,
         provider: payment.provider,
         providerScope: payment.providerScope,
@@ -619,8 +686,8 @@ export class PaymentReconciliationService
     if (prep.kind !== 'poll') return false;
 
     try {
-      const obs = await this.operations.runWithTimeout(() =>
-        this.gateway.retrievePaymentIntent({
+      const obs = await this.operations.runReadWithTimeout((gw) =>
+        gw.retrievePaymentIntent({
           provider: prep.provider,
           providerScope: prep.providerScope,
           providerPaymentId: prep.providerPaymentId,
@@ -631,6 +698,12 @@ export class PaymentReconciliationService
         expectedPaymentVersion: prep.version,
         scheduleCancelIfNonPayable: true,
       });
+
+      await this.releaseReconcileClaimIfHeld(
+        lookup.checkoutId,
+        paymentId,
+        prep.reconcileFenceToken,
+      );
 
       if (
         applied.matched &&
@@ -643,7 +716,11 @@ export class PaymentReconciliationService
 
       return true;
     } catch (error) {
+      const isCircuitOpen =
+        error instanceof PaymentGatewayError &&
+        error.code === 'PROVIDER_CIRCUIT_OPEN';
       if (
+        !isCircuitOpen &&
         error instanceof PaymentGatewayError &&
         !error.retryable &&
         !error.uncertain
@@ -657,18 +734,25 @@ export class PaymentReconciliationService
           );
           if (
             p &&
-            prep.version ===
-              (await this.repository.readPaymentVersion(tx, paymentId))
+            (p.reconcileFenceToken === prep.reconcileFenceToken ||
+              prep.version ===
+                (await this.repository.readPaymentVersion(tx, paymentId)))
           ) {
             await this.repository.updatePayment(tx, p.id, {
               reviewRequired: true,
               reviewReasonCode: error.code,
               nextReconcileAt: null,
+              reconcileClaimOwner: null,
+              reconcileClaimUntil: null,
               updatedAt: dbNow,
             });
           }
         });
       } else {
+        const delayMs = isCircuitOpen
+          ? (this.gateway.getCircuitOpenDelayMs?.() ??
+            computeJitteredBackoffMs(1))
+          : computeJitteredBackoffMs(1);
         await this.repository.transactionWithRetry(async (tx) => {
           const dbNow = await this.repository.readDatabaseTime(tx);
           await this.orders.lockCheckout(tx, lookup.checkoutId);
@@ -678,11 +762,14 @@ export class PaymentReconciliationService
           );
           if (
             p &&
-            prep.version ===
-              (await this.repository.readPaymentVersion(tx, paymentId))
+            (p.reconcileFenceToken === prep.reconcileFenceToken ||
+              prep.version ===
+                (await this.repository.readPaymentVersion(tx, paymentId)))
           ) {
             await this.repository.updatePayment(tx, p.id, {
-              nextReconcileAt: new Date(dbNow.getTime() + computeBackoffMs(1)),
+              nextReconcileAt: new Date(dbNow.getTime() + delayMs),
+              reconcileClaimOwner: null,
+              reconcileClaimUntil: null,
               updatedAt: dbNow,
             });
           }
@@ -690,5 +777,28 @@ export class PaymentReconciliationService
       }
       return false;
     }
+  }
+
+  private async releaseReconcileClaimIfHeld(
+    checkoutId: string,
+    paymentId: string,
+    expectedFenceToken: number,
+  ): Promise<void> {
+    await this.repository.transactionWithRetry(async (tx) => {
+      const dbNow = await this.repository.readDatabaseTime(tx);
+      await this.orders.lockCheckout(tx, checkoutId);
+      const p = await this.repository.lockPaymentByCheckoutId(tx, checkoutId);
+      if (
+        p &&
+        p.id === paymentId &&
+        p.reconcileFenceToken === expectedFenceToken
+      ) {
+        await this.repository.updatePayment(tx, p.id, {
+          reconcileClaimOwner: null,
+          reconcileClaimUntil: null,
+          updatedAt: dbNow,
+        });
+      }
+    });
   }
 }

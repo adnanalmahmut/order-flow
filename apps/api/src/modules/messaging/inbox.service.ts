@@ -33,9 +33,14 @@ class DuplicateInboxRollback extends Error {
   }
 }
 
-export function computeProcessBackoffMs(processAttempts: number): number {
+export function computeProcessBackoffMs(
+  processAttempts: number,
+  random = Math.random,
+): number {
   const exponent = Math.min(Math.max(processAttempts - 1, 0), 8);
-  return Math.min(1_000 * 2 ** exponent, 300_000);
+  const base = Math.min(1_000 * 2 ** exponent, 300_000);
+  const factor = 0.75 + random() * 0.25;
+  return Math.max(1, Math.round(base * factor));
 }
 
 @Injectable()

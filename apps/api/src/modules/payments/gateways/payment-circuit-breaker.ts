@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { PinoLogger } from 'nestjs-pino';
 import {
   type CancelPaymentIntentInput,
   type CreateCompensatingRefundInput,
   type CreatePaymentIntentInput,
+  type GatewayCircuitAdmission,
   type GatewayPaymentObservation,
   type GatewayRefundObservation,
   type PaymentGateway,
@@ -35,11 +37,23 @@ export function isCircuitBreakerTransientFailure(error: unknown): boolean {
   return true;
 }
 
+export type CircuitBreakerAdmission =
+  | {
+      admitted: true;
+      run<T>(work: () => Promise<T>): Promise<T>;
+      cancel(): void;
+    }
+  | {
+      admitted: false;
+      openDelayMs: number;
+    };
+
 export class PaymentCircuitBreaker {
   private state: CircuitBreakerState = 'closed';
   private consecutiveFailures = 0;
   private openedAtMs: number | null = null;
   private halfOpenInFlight = 0;
+  private epoch = 0;
   private readonly now: () => number;
 
   constructor(private readonly options: PaymentCircuitBreakerOptions) {
@@ -66,39 +80,72 @@ export class PaymentCircuitBreaker {
     return null;
   }
 
-  async execute<T>(work: () => Promise<T>): Promise<T> {
+  acquireAdmission(): CircuitBreakerAdmission {
     const openDelay = this.getOpenDelayMs();
     if (openDelay !== null) {
-      throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
+      return { admitted: false, openDelayMs: openDelay };
     }
 
+    const capturedEpoch = this.epoch;
     const isHalfOpenProbe = this.state === 'half_open';
     if (isHalfOpenProbe) {
       this.halfOpenInFlight += 1;
     }
 
-    try {
-      const result = await work();
-      if (isHalfOpenProbe) {
+    let settled = false;
+
+    const releaseHalfOpenIfCurrent = () => {
+      if (isHalfOpenProbe && this.epoch === capturedEpoch) {
         this.halfOpenInFlight = Math.max(0, this.halfOpenInFlight - 1);
       }
-      this.onHealthyResponse('provider_call_succeeded');
-      return result;
-    } catch (error) {
-      if (isHalfOpenProbe) {
-        this.halfOpenInFlight = Math.max(0, this.halfOpenInFlight - 1);
-      }
-      if (isCircuitBreakerTransientFailure(error)) {
-        const reason =
-          error instanceof PaymentGatewayError
-            ? error.code
-            : 'unexpected_provider_error';
-        this.onTransientFailure(reason);
-      } else {
-        this.onHealthyResponse('provider_business_response');
-      }
-      throw error;
+    };
+
+    return {
+      admitted: true,
+      cancel: () => {
+        if (settled) return;
+        settled = true;
+        releaseHalfOpenIfCurrent();
+      },
+      run: async <T>(work: () => Promise<T>): Promise<T> => {
+        try {
+          const result = await work();
+          if (!settled) {
+            settled = true;
+            if (this.epoch === capturedEpoch) {
+              releaseHalfOpenIfCurrent();
+              this.onHealthyResponse('provider_call_succeeded');
+            }
+          }
+          return result;
+        } catch (error) {
+          if (!settled) {
+            settled = true;
+            if (this.epoch === capturedEpoch) {
+              releaseHalfOpenIfCurrent();
+              if (isCircuitBreakerTransientFailure(error)) {
+                const reason =
+                  error instanceof PaymentGatewayError
+                    ? error.code
+                    : 'unexpected_provider_error';
+                this.onTransientFailure(reason);
+              } else {
+                this.onHealthyResponse('provider_business_response');
+              }
+            }
+          }
+          throw error;
+        }
+      },
+    };
+  }
+
+  async execute<T>(work: () => Promise<T>): Promise<T> {
+    const decision = this.acquireAdmission();
+    if (!decision.admitted) {
+      throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
     }
+    return decision.run(work);
   }
 
   reset(): void {
@@ -107,6 +154,7 @@ export class PaymentCircuitBreaker {
     this.consecutiveFailures = 0;
     this.openedAtMs = null;
     this.halfOpenInFlight = 0;
+    this.epoch += 1;
     if (previous !== 'closed') {
       this.options.onTransition?.(previous, 'closed', 'manual_reset');
     }
@@ -151,14 +199,14 @@ export class PaymentCircuitBreaker {
     const from = this.state;
     if (from === to) return;
     this.state = to;
-    if (to !== 'half_open') {
-      this.halfOpenInFlight = 0;
-    }
+    this.epoch += 1;
+    this.halfOpenInFlight = 0;
     this.options.onTransition?.(from, to, reason);
   }
 }
 
 export class CircuitBreakerPaymentGateway implements PaymentGateway {
+  private readonly admittedContext = new AsyncLocalStorage<boolean>();
   readonly verifyWebhook?: (
     rawBody: Buffer,
     signatureHeader: string,
@@ -200,27 +248,59 @@ export class CircuitBreakerPaymentGateway implements PaymentGateway {
     return delay;
   }
 
+  acquireCircuitAdmission(): GatewayCircuitAdmission {
+    const decision = this.breaker.acquireAdmission();
+    if (!decision.admitted) {
+      if (this.logger) {
+        this.logger.debug({
+          event: 'payment_circuit_breaker_deferred',
+          provider: this.provider,
+          delayMs: decision.openDelayMs,
+        });
+      }
+      return decision;
+    }
+    return {
+      admitted: true,
+      cancel: () => decision.cancel(),
+      execute: (work) =>
+        decision.run(() => this.admittedContext.run(true, () => work(this))),
+    };
+  }
+
   createPaymentIntent(
     input: CreatePaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
+    if (this.admittedContext.getStore()) {
+      return this.inner.createPaymentIntent(input);
+    }
     return this.breaker.execute(() => this.inner.createPaymentIntent(input));
   }
 
   retrievePaymentIntent(
     input: RetrievePaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
+    if (this.admittedContext.getStore()) {
+      return this.inner.retrievePaymentIntent(input);
+    }
     return this.breaker.execute(() => this.inner.retrievePaymentIntent(input));
   }
 
   cancelPaymentIntent(
     input: CancelPaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
+    if (this.admittedContext.getStore()) {
+      return this.inner.cancelPaymentIntent(input);
+    }
     return this.breaker.execute(() => this.inner.cancelPaymentIntent(input));
   }
 
   createCompensatingRefund(
     input: CreateCompensatingRefundInput,
   ): Promise<GatewayRefundObservation> {
+    if (this.admittedContext.getStore()) {
+      return this.inner.createCompensatingRefund(input);
+    }
     return this.breaker.execute(() =>
       this.inner.createCompensatingRefund(input),
     );
@@ -229,6 +309,9 @@ export class CircuitBreakerPaymentGateway implements PaymentGateway {
   retrieveRefund(
     input: RetrieveRefundInput,
   ): Promise<GatewayRefundObservation> {
+    if (this.admittedContext.getStore()) {
+      return this.inner.retrieveRefund(input);
+    }
     return this.breaker.execute(() => this.inner.retrieveRefund(input));
   }
 }

@@ -514,6 +514,28 @@ export class PaymentsRepository {
     return row ?? null;
   }
 
+  async recordOperationAttemptStart(
+    operationId: string,
+    expectedFenceToken: number,
+  ): Promise<PaymentOperationRow | null> {
+    const [row] = await this.db
+      .update(paymentGatewayOperations)
+      .set({
+        attemptCount: sql`${paymentGatewayOperations.attemptCount} + 1`,
+        firstAttemptAt: sql`coalesce(${paymentGatewayOperations.firstAttemptAt}, clock_timestamp())`,
+        updatedAt: sql`clock_timestamp()`,
+      })
+      .where(
+        and(
+          eq(paymentGatewayOperations.id, operationId),
+          eq(paymentGatewayOperations.status, 'in_progress'),
+          eq(paymentGatewayOperations.fenceToken, expectedFenceToken),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
   async insertProviderEvent(
     tx: DatabaseTransaction,
     values: PaymentProviderEventInsert,
@@ -584,6 +606,21 @@ export class PaymentsRepository {
     return row;
   }
 
+  async deferProviderEventForCircuit(
+    eventId: string,
+    delayMs: number,
+  ): Promise<void> {
+    const e = paymentProviderEvents;
+    await this.executor
+      .update(e)
+      .set({
+        processingStatus: 'failed',
+        nextAttemptAt: sql`clock_timestamp() + ${delayMs} * interval '1 millisecond'`,
+        lastErrorCode: 'PROVIDER_CIRCUIT_OPEN',
+      })
+      .where(and(eq(e.id, eventId), this.eventDueCondition()));
+  }
+
   private currentEventClaim(claim: EventClaim) {
     const e = paymentProviderEvents;
     return and(
@@ -640,7 +677,7 @@ export class PaymentsRepository {
         ),
       )
       .orderBy(
-        asc(paymentGatewayOperations.createdAt),
+        sql`coalesce(${paymentGatewayOperations.nextAttemptAt}, ${paymentGatewayOperations.createdAt}) asc`,
         asc(paymentGatewayOperations.id),
       )
       .limit(limit);
@@ -656,7 +693,7 @@ export class PaymentsRepository {
       .from(paymentProviderEvents)
       .where(this.eventDueCondition())
       .orderBy(
-        asc(paymentProviderEvents.receivedAt),
+        sql`coalesce(${paymentProviderEvents.nextAttemptAt}, ${paymentProviderEvents.receivedAt}) asc`,
         asc(paymentProviderEvents.id),
       )
       .limit(limit);
@@ -674,22 +711,20 @@ export class PaymentsRepository {
         and(
           eq(payments.reviewRequired, false),
           or(
-            and(
-              isNotNull(payments.nextReconcileAt),
-              sql`${payments.nextReconcileAt} <= clock_timestamp()`,
-            ),
-            and(
-              inArray(payments.collectionStatus, [
-                'provisioning',
-                'awaiting_payment',
-                'requires_action',
-                'processing',
-              ]),
-              or(
-                isNull(payments.nextReconcileAt),
-                sql`${payments.nextReconcileAt} <= clock_timestamp()`,
-              ),
-            ),
+            isNull(payments.nextReconcileAt),
+            sql`${payments.nextReconcileAt} <= clock_timestamp()`,
+          ),
+          or(
+            isNull(payments.reconcileClaimUntil),
+            sql`${payments.reconcileClaimUntil} <= clock_timestamp()`,
+          ),
+          or(
+            inArray(payments.collectionStatus, [
+              'provisioning',
+              'awaiting_payment',
+              'requires_action',
+              'processing',
+            ]),
             and(
               eq(payments.collectionStatus, 'captured'),
               eq(payments.applicationStatus, 'pending'),
@@ -730,12 +765,16 @@ export class PaymentsRepository {
           isNotNull(paymentRefunds.providerRefundId),
           eq(payments.reviewRequired, false),
           or(
-            isNull(payments.nextReconcileAt),
-            sql`${payments.nextReconcileAt} <= clock_timestamp()`,
+            isNull(paymentRefunds.nextReconcileAt),
+            sql`${paymentRefunds.nextReconcileAt} <= clock_timestamp()`,
+          ),
+          or(
+            isNull(paymentRefunds.reconcileClaimUntil),
+            sql`${paymentRefunds.reconcileClaimUntil} <= clock_timestamp()`,
           ),
         ),
       )
-      .orderBy(asc(paymentRefunds.updatedAt))
+      .orderBy(asc(paymentRefunds.updatedAt), asc(paymentRefunds.id))
       .limit(limit);
     return rows.map((r) => ({
       provider: r.provider,
@@ -781,7 +820,13 @@ export class PaymentsRepository {
     return this.db
       .select({ id: payments.id })
       .from(payments)
-      .where(lte(payments.verificationDueAt, sql`clock_timestamp()`))
+      .where(
+        and(
+          inArray(payments.verificationStatus, ['queued', 'running']),
+          isNotNull(payments.verificationDueAt),
+          lte(payments.verificationDueAt, sql`clock_timestamp()`),
+        ),
+      )
       .orderBy(asc(payments.verificationDueAt), asc(payments.id))
       .limit(limit);
   }
@@ -791,7 +836,6 @@ export class PaymentsRepository {
       .update(payments)
       .set({
         verificationStatus: 'running',
-        verificationAttempts: sql`${payments.verificationAttempts} + 1`,
         reconcileFenceToken: sql`${payments.reconcileFenceToken} + 1`,
         reconcileClaimOwner: worker,
         verificationDueAt: sql`clock_timestamp() + ${leaseMs} * interval '1 millisecond'`,
@@ -799,6 +843,8 @@ export class PaymentsRepository {
       .where(
         and(
           eq(payments.id, id),
+          inArray(payments.verificationStatus, ['queued', 'running']),
+          isNotNull(payments.verificationDueAt),
           lte(payments.verificationDueAt, sql`clock_timestamp()`),
         ),
       )

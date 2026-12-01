@@ -24,8 +24,9 @@ import {
 import {
   buildOperationFingerprint,
   buildOperationIdempotencyKey,
-  computeBackoffMs,
+  computeJitteredBackoffMs,
   isRecoverableOperationReviewReason,
+  OperationLeaseLostError,
   PaymentOperationsService,
 } from './payment-operations.service.js';
 import { PaymentRefundsService } from './payment-refunds.service.js';
@@ -321,20 +322,37 @@ export class PaymentsService {
 
     if (isFreshCreate) {
       try {
-        observation = await this.operations.runWithTimeout(() =>
-          this.gateway.createPaymentIntent({
-            provider: txA.payment.provider,
-            providerScope: txA.payment.providerScope,
-            paymentId: txA.payment.id,
-            checkoutId: txA.payment.checkoutId,
-            customerUserId,
-            amountMinor: txA.payment.expectedAmountMinor,
-            currency: 'USD',
-            idempotencyKey: txA.op.idempotencyKey,
-            requestFingerprint: txA.op.requestFingerprint,
-          }),
+        observation = await this.operations.executeOperationWithAdmission(
+          txA.op.id,
+          txA.op.fenceToken,
+          (gw) =>
+            gw.createPaymentIntent({
+              provider: txA.payment.provider,
+              providerScope: txA.payment.providerScope,
+              paymentId: txA.payment.id,
+              checkoutId: txA.payment.checkoutId,
+              customerUserId,
+              amountMinor: txA.payment.expectedAmountMinor,
+              currency: 'USD',
+              idempotencyKey: txA.op.idempotencyKey,
+              requestFingerprint: txA.op.requestFingerprint,
+            }),
         );
       } catch (error) {
+        if (error instanceof OperationLeaseLostError) {
+          const latest = await this.repository.readCustomerPaymentByCheckout(
+            customerUserId,
+            checkoutId,
+          );
+          return {
+            statusCode: 202,
+            body: {
+              outcome: 'pending_reconciliation',
+              payment: latest,
+              session: null,
+            },
+          };
+        }
         const failure = await this.operations.recordOperationFailure(
           checkoutId,
           txA.payment.id,
@@ -364,8 +382,8 @@ export class PaymentsService {
       }
     } else {
       try {
-        observation = await this.operations.runWithTimeout(() =>
-          this.gateway.retrievePaymentIntent({
+        observation = await this.operations.runReadWithTimeout((gw) =>
+          gw.retrievePaymentIntent({
             provider: txA.payment.provider,
             providerScope: txA.payment.providerScope,
             providerPaymentId: txA.providerPaymentId,
@@ -495,8 +513,8 @@ export class PaymentsService {
       );
       if (local?.providerRefundId) {
         try {
-          const obs = await this.operations.runWithTimeout(() =>
-            this.gateway.retrieveRefund({
+          const obs = await this.operations.runReadWithTimeout((gw) =>
+            gw.retrieveRefund({
               provider: event.provider,
               providerScope: event.providerScope,
               providerRefundId: local.providerRefundId!,
@@ -521,15 +539,34 @@ export class PaymentsService {
           }
         } catch (error) {
           const failure = this.operations.classifyError(error);
-          if (
-            (failure.retryable || failure.uncertain) &&
-            event.attemptCount < this.config.maxRetryAttempts
-          ) {
+          if (failure.code === 'PROVIDER_CIRCUIT_OPEN') {
             await this.markEventStatus(
               event,
               'failed',
-              failure.code,
+              'PROVIDER_CIRCUIT_OPEN',
               true,
+              lookup.id,
+            );
+            return false;
+          }
+          if (failure.retryable || failure.uncertain) {
+            if (event.attemptCount < this.config.maxRetryAttempts) {
+              await this.markEventStatus(
+                event,
+                'failed',
+                failure.code,
+                true,
+                lookup.id,
+              );
+              return false;
+            }
+            // Do not misclassify an expected local refund as an unexpected external refund
+            // solely because provider verification could not complete during an outage.
+            await this.markEventStatus(
+              event,
+              'review_required',
+              failure.code,
+              false,
               lookup.id,
             );
             return false;
@@ -574,7 +611,9 @@ export class PaymentsService {
         paymentId: payment.id,
         processedAt: matchesRefund ? now : null,
         nextAttemptAt: awaitingIdentity
-          ? new Date(now.getTime() + computeBackoffMs(event.attemptCount))
+          ? new Date(
+              now.getTime() + computeJitteredBackoffMs(event.attemptCount),
+            )
           : null,
       });
       if (!finished) return false;
@@ -638,6 +677,17 @@ export class PaymentsService {
     preverifiedPaymentObs?: GatewayPaymentObservation,
     preverifiedRefundObs?: GatewayRefundObservation,
   ): Promise<boolean> {
+    if (!preverifiedPaymentObs && !preverifiedRefundObs) {
+      const openDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
+      if (openDelayMs !== null && openDelayMs > 0) {
+        await this.repository.deferProviderEventForCircuit(
+          eventId,
+          openDelayMs,
+        );
+        return false;
+      }
+    }
+
     const event = await this.repository.claimProviderEvent(
       eventId,
       this.config.claimLeaseMs,
@@ -672,8 +722,8 @@ export class PaymentsService {
       if (event.providerObjectType === 'payment_intent') {
         const obs =
           preverifiedPaymentObs ??
-          (await this.operations.runWithTimeout(() =>
-            this.gateway.retrievePaymentIntent({
+          (await this.operations.runReadWithTimeout((gw) =>
+            gw.retrievePaymentIntent({
               provider: event.provider,
               providerScope: event.providerScope,
               providerPaymentId: event.providerObjectId,
@@ -715,8 +765,8 @@ export class PaymentsService {
 
       const refundObs =
         preverifiedRefundObs ??
-        (await this.operations.runWithTimeout(() =>
-          this.gateway.retrieveRefund({
+        (await this.operations.runReadWithTimeout((gw) =>
+          gw.retrieveRefund({
             provider: event.provider,
             providerScope: event.providerScope,
             providerRefundId: event.providerObjectId,
@@ -1340,15 +1390,18 @@ export class PaymentsService {
     const { claimed } = prep;
 
     try {
-      const obs = await this.operations.runWithTimeout(() =>
-        this.gateway.cancelPaymentIntent({
-          provider: prep.payment.provider,
-          providerScope: prep.payment.providerScope,
-          paymentId: prep.payment.id,
-          checkoutId: prep.payment.checkoutId,
-          providerPaymentId: prep.payment.providerPaymentId!,
-          idempotencyKey: claimed.idempotencyKey,
-        }),
+      const obs = await this.operations.executeOperationWithAdmission(
+        claimed.id,
+        claimed.fenceToken,
+        (gw) =>
+          gw.cancelPaymentIntent({
+            provider: prep.payment.provider,
+            providerScope: prep.payment.providerScope,
+            paymentId: prep.payment.id,
+            checkoutId: prep.payment.checkoutId,
+            providerPaymentId: prep.payment.providerPaymentId!,
+            idempotencyKey: claimed.idempotencyKey,
+          }),
       );
       await this.applyVerifiedPaymentObservation(obs, {
         expectedPaymentId: prep.payment.id,
@@ -1363,8 +1416,8 @@ export class PaymentsService {
       ) {
         // Capture won the race on provider side; retrieve authoritative capture & compensate.
         try {
-          const obs = await this.operations.runWithTimeout(() =>
-            this.gateway.retrievePaymentIntent({
+          const obs = await this.operations.runReadWithTimeout((gw) =>
+            gw.retrievePaymentIntent({
               provider: prep.payment.provider,
               providerScope: prep.payment.providerScope,
               providerPaymentId: prep.payment.providerPaymentId!,
@@ -1686,8 +1739,23 @@ export class PaymentsService {
     scheduleRetry = false,
     paymentId: string | null = event.paymentId,
   ) {
+    const isCircuitRejected =
+      status === 'failed' && lastErrorCode === 'PROVIDER_CIRCUIT_OPEN';
     const updated = await this.repository.transactionWithRetry(async (tx) => {
       const dbNow = await this.repository.readDatabaseTime(tx);
+      if (isCircuitRejected) {
+        const delayMs =
+          this.gateway.getCircuitOpenDelayMs?.() ?? computeJitteredBackoffMs(1);
+        return this.repository.finishEventClaim(tx, event, {
+          paymentId: event.paymentId ?? paymentId,
+          processingStatus: 'failed',
+          attemptCount: event.attemptCount,
+          nextAttemptAt: new Date(dbNow.getTime() + delayMs),
+          lastErrorCode,
+          processedAt: null,
+        });
+      }
+
       const nextAttempts = event.attemptCount;
       const terminalFailure =
         status === 'failed' && nextAttempts >= this.config.maxRetryAttempts;
@@ -1699,7 +1767,7 @@ export class PaymentsService {
         attemptCount: nextAttempts,
         nextAttemptAt:
           effectiveStatus === 'failed' && scheduleRetry
-            ? new Date(dbNow.getTime() + computeBackoffMs(nextAttempts))
+            ? new Date(dbNow.getTime() + computeJitteredBackoffMs(nextAttempts))
             : null,
         lastErrorCode,
         processedAt:

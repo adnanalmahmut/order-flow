@@ -131,6 +131,17 @@ export interface VerifiedWebhookEvent {
   reviewReasonCode: string | null;
 }
 
+export type GatewayCircuitAdmission =
+  | {
+      admitted: true;
+      execute<T>(work: (rawGateway: PaymentGateway) => Promise<T>): Promise<T>;
+      cancel(): void;
+    }
+  | {
+      admitted: false;
+      openDelayMs: number;
+    };
+
 /**
  * Provider-neutral gateway port implemented by payment adapters.
  */
@@ -158,6 +169,8 @@ export interface PaymentGateway {
   retrieveRefund(input: RetrieveRefundInput): Promise<GatewayRefundObservation>;
 
   getCircuitOpenDelayMs?(): number | null;
+
+  acquireCircuitAdmission?(): GatewayCircuitAdmission;
 
   verifyWebhook?(
     rawBody: Buffer,

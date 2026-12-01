@@ -1,17 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
+import { paymentsConfig } from '../../config/index.js';
 import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import {
   type GatewayRefundObservation,
   PAYMENT_GATEWAY,
   type PaymentGateway,
+  PaymentGatewayError,
 } from './gateways/payment-gateway.contract.js';
 import {
   buildOperationFingerprint,
   buildOperationIdempotencyKey,
-  computeBackoffMs,
+  computeJitteredBackoffMs,
   isRecoverableOperationReviewReason,
   PaymentOperationsService,
 } from './payment-operations.service.js';
@@ -30,6 +33,8 @@ import { canTransitionRefundStatus } from './payments.state-machine.js';
 @Injectable()
 export class PaymentRefundsService {
   constructor(
+    @Inject(paymentsConfig.KEY)
+    private readonly config: ConfigType<typeof paymentsConfig>,
     @Inject(PAYMENT_GATEWAY)
     private readonly gateway: PaymentGateway,
     private readonly repository: PaymentsRepository,
@@ -208,19 +213,22 @@ export class PaymentRefundsService {
 
     const { payment, refund, claimed } = prep;
     try {
-      const obs = await this.operations.runWithTimeout(() =>
-        this.gateway.createCompensatingRefund({
-          provider: refund.provider,
-          providerScope: refund.providerScope,
-          paymentId: payment.id,
-          checkoutId: payment.checkoutId,
-          refundId: refund.id,
-          providerPaymentId: payment.providerPaymentId!,
-          amountMinor: refund.amountMinor,
-          currency: 'USD',
-          reason: refund.compensationReason,
-          idempotencyKey: claimed.idempotencyKey,
-        }),
+      const obs = await this.operations.executeOperationWithAdmission(
+        claimed.id,
+        claimed.fenceToken,
+        (gw) =>
+          gw.createCompensatingRefund({
+            provider: refund.provider,
+            providerScope: refund.providerScope,
+            paymentId: payment.id,
+            checkoutId: payment.checkoutId,
+            refundId: refund.id,
+            providerPaymentId: payment.providerPaymentId!,
+            amountMinor: refund.amountMinor,
+            currency: 'USD',
+            reason: refund.compensationReason,
+            idempotencyKey: claimed.idempotencyKey,
+          }),
       );
       return await this.applyVerifiedRefundObservation(obs, {
         expectedPaymentId: payment.id,
@@ -238,32 +246,202 @@ export class PaymentRefundsService {
     }
   }
 
+  async reconcileRefundByPaymentId(
+    paymentId: string,
+    workerId = `refund-reconciler:${randomUUID()}`,
+  ): Promise<boolean> {
+    const lookup = await this.repository.findPaymentLookupById(
+      this.repository.executor,
+      paymentId,
+    );
+    if (!lookup) return false;
+
+    const prep = await this.repository.transactionWithRetry(async (tx) => {
+      await this.orders.lockCheckout(tx, lookup.checkoutId);
+      const payment = await this.repository.lockPaymentByCheckoutId(
+        tx,
+        lookup.checkoutId,
+      );
+      const refund = await this.repository.lockRefundByPaymentId(tx, paymentId);
+      if (
+        !payment ||
+        !refund ||
+        payment.reviewRequired ||
+        !refund.providerRefundId ||
+        refund.status === 'succeeded'
+      ) {
+        return { kind: 'skip' as const };
+      }
+
+      const dbNow = await this.repository.readDatabaseTime(tx);
+      if (refund.nextReconcileAt && refund.nextReconcileAt > dbNow) {
+        return { kind: 'skip' as const };
+      }
+      if (refund.reconcileClaimUntil && refund.reconcileClaimUntil > dbNow) {
+        return { kind: 'skip' as const };
+      }
+
+      const circuitOpenDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
+      if (circuitOpenDelayMs !== null && circuitOpenDelayMs > 0) {
+        await this.repository.updateRefund(tx, refund.id, {
+          nextReconcileAt: new Date(dbNow.getTime() + circuitOpenDelayMs),
+          updatedAt: dbNow,
+        });
+        return { kind: 'skip' as const };
+      }
+
+      await this.repository.updateRefund(tx, refund.id, {
+        reconcileClaimOwner: workerId,
+        reconcileClaimUntil: new Date(
+          dbNow.getTime() + this.config.claimLeaseMs,
+        ),
+        updatedAt: dbNow,
+      });
+
+      return {
+        kind: 'poll' as const,
+        provider: refund.provider,
+        providerScope: refund.providerScope,
+        providerRefundId: refund.providerRefundId,
+      };
+    });
+
+    if (prep.kind !== 'poll') return false;
+
+    return this.reconcileKnownRefund(
+      paymentId,
+      prep.providerRefundId,
+      prep.provider,
+      prep.providerScope,
+      workerId,
+    );
+  }
+
   async reconcileKnownRefund(
     paymentId: string,
     providerRefundId: string,
     provider: PaymentProvider,
     providerScope: string,
+    expectedClaimOwner?: string,
   ): Promise<boolean> {
     try {
-      const obs = await this.operations.runWithTimeout(() =>
-        this.gateway.retrieveRefund({
+      const obs = await this.operations.runReadWithTimeout((gw) =>
+        gw.retrieveRefund({
           providerRefundId,
           provider,
           providerScope,
         }),
       );
-      return await this.applyVerifiedRefundObservation(obs, {
+      const applied = await this.applyVerifiedRefundObservation(obs, {
         expectedPaymentId: paymentId,
       });
+      await this.releaseRefundClaimIfHeld(paymentId, expectedClaimOwner);
+      return applied;
     } catch (error) {
+      const classified = this.operations.classifyError(error);
+      const isCircuitOpen = classified.code === 'PROVIDER_CIRCUIT_OPEN';
+      const lookup = await this.repository.findPaymentLookupById(
+        this.repository.executor,
+        paymentId,
+      );
+      if (lookup) {
+        await this.repository.transactionWithRetry(async (tx) => {
+          await this.orders.lockCheckout(tx, lookup.checkoutId);
+          const payment = await this.repository.lockPaymentByCheckoutId(
+            tx,
+            lookup.checkoutId,
+          );
+          const refund = await this.repository.lockRefundByPaymentId(
+            tx,
+            paymentId,
+          );
+          if (!payment || !refund) return;
+          if (
+            expectedClaimOwner &&
+            refund.reconcileClaimOwner !== expectedClaimOwner
+          ) {
+            return;
+          }
+          const dbNow = await this.repository.readDatabaseTime(tx);
+          if (
+            !isCircuitOpen &&
+            error instanceof PaymentGatewayError &&
+            !error.retryable &&
+            !error.uncertain
+          ) {
+            await this.repository.updateRefund(tx, refund.id, {
+              nextReconcileAt: null,
+              reconcileClaimOwner: null,
+              reconcileClaimUntil: null,
+              updatedAt: dbNow,
+            });
+            if (!payment.reviewRequired) {
+              await this.repository.updatePayment(tx, payment.id, {
+                reviewRequired: true,
+                reviewReasonCode: classified.code,
+                nextReconcileAt: null,
+                updatedAt: dbNow,
+              });
+            }
+          } else if (isCircuitOpen) {
+            const delayMs =
+              this.gateway.getCircuitOpenDelayMs?.() ??
+              computeJitteredBackoffMs(1);
+            await this.repository.updateRefund(tx, refund.id, {
+              nextReconcileAt: new Date(dbNow.getTime() + delayMs),
+              reconcileClaimOwner: null,
+              reconcileClaimUntil: null,
+              updatedAt: dbNow,
+            });
+          } else {
+            const nextAttempts = refund.reconcileAttempts + 1;
+            await this.repository.updateRefund(tx, refund.id, {
+              reconcileAttempts: nextAttempts,
+              nextReconcileAt: new Date(
+                dbNow.getTime() + computeJitteredBackoffMs(nextAttempts),
+              ),
+              reconcileClaimOwner: null,
+              reconcileClaimUntil: null,
+              updatedAt: dbNow,
+            });
+          }
+        });
+      }
       this.logger.warn({
         event: 'payment_reconciliation_failed',
         paymentId,
         provider: this.gateway.provider,
-        outcome: this.operations.classifyError(error).code,
+        outcome: classified.code,
       });
       return false;
     }
+  }
+
+  private async releaseRefundClaimIfHeld(
+    paymentId: string,
+    expectedClaimOwner?: string,
+  ): Promise<void> {
+    const lookup = await this.repository.findPaymentLookupById(
+      this.repository.executor,
+      paymentId,
+    );
+    if (!lookup) return;
+    await this.repository.transactionWithRetry(async (tx) => {
+      await this.orders.lockCheckout(tx, lookup.checkoutId);
+      const refund = await this.repository.lockRefundByPaymentId(tx, paymentId);
+      if (
+        refund &&
+        (!expectedClaimOwner ||
+          refund.reconcileClaimOwner === expectedClaimOwner)
+      ) {
+        const dbNow = await this.repository.readDatabaseTime(tx);
+        await this.repository.updateRefund(tx, refund.id, {
+          reconcileClaimOwner: null,
+          reconcileClaimUntil: null,
+          updatedAt: dbNow,
+        });
+      }
+    });
   }
 
   async applyVerifiedRefundObservation(
@@ -454,6 +632,11 @@ export class PaymentRefundsService {
         status: nextStatus,
         failureCode: failed ? (obs.failureCode ?? 'refund_failed') : null,
         succeededAt: succeeded ? dbNow : null,
+        nextReconcileAt: succeeded
+          ? null
+          : new Date(dbNow.getTime() + computeJitteredBackoffMs(1)),
+        reconcileClaimOwner: null,
+        reconcileClaimUntil: null,
         updatedAt: dbNow,
       });
 
@@ -473,15 +656,14 @@ export class PaymentRefundsService {
         );
       }
 
-      await this.repository.updatePayment(tx, payment.id, {
-        ...(clearRecoverableReview
-          ? { reviewRequired: false, reviewReasonCode: null }
-          : {}),
-        nextReconcileAt: succeeded
-          ? null
-          : new Date(dbNow.getTime() + computeBackoffMs(1)),
-        updatedAt: dbNow,
-      });
+      if (clearRecoverableReview) {
+        await this.repository.updatePayment(tx, payment.id, {
+          reviewRequired: false,
+          reviewReasonCode: null,
+          nextReconcileAt: null,
+          updatedAt: dbNow,
+        });
+      }
 
       return {
         outcome: succeeded ? ('succeeded' as const) : ('updated' as const),

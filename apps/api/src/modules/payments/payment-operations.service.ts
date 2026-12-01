@@ -38,6 +38,27 @@ export function computeBackoffMs(attemptCount: number): number {
   return Math.min(1_000 * 2 ** exponent, 300_000);
 }
 
+export function applyBoundedJitter(
+  baseMs: number,
+  jitterFraction = 0.25,
+  random = Math.random,
+): number {
+  const clamped = Math.max(0, Math.min(jitterFraction, 0.5));
+  const factor = 1 - clamped + random() * clamped;
+  return Math.max(1, Math.round(baseMs * factor));
+}
+
+export function computeJitteredBackoffMs(attemptCount: number): number {
+  return applyBoundedJitter(computeBackoffMs(attemptCount));
+}
+
+export class OperationLeaseLostError extends Error {
+  constructor() {
+    super('Operation lease lost before provider execution');
+    this.name = 'OperationLeaseLostError';
+  }
+}
+
 export function isWithinReplayWindow(
   firstAttemptAt: Date | null,
   dbNow: Date,
@@ -218,13 +239,72 @@ export class PaymentOperationsService {
 
     return this.repository.updateOperationWithFence(tx, op.id, op.fenceToken, {
       status: 'in_progress',
-      attemptCount: op.attemptCount + 1,
-      ...(op.firstAttemptAt === null ? { firstAttemptAt: now } : {}),
       claimOwner: workerId,
       claimUntil: new Date(now.getTime() + this.config.claimLeaseMs),
       fenceToken: op.fenceToken + 1,
       updatedAt: now,
     });
+  }
+
+  /**
+   * Executes a claimed financial operation only after the circuit breaker admits
+   * the call, recording the monotonic attemptCount and immutable firstAttemptAt
+   * immediately before invoking the provider. Local circuit rejections never
+   * consume an attempt or initialize the replay window.
+   */
+  async executeOperationWithAdmission<T>(
+    operationId: string,
+    expectedFence: number,
+    call: (gateway: PaymentGateway) => Promise<T>,
+  ): Promise<T> {
+    const admission = this.gateway.acquireCircuitAdmission?.();
+    if (admission && !admission.admitted) {
+      throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
+    }
+
+    try {
+      const started = await this.repository.recordOperationAttemptStart(
+        operationId,
+        expectedFence,
+      );
+      if (!started) {
+        if (admission?.admitted) {
+          admission.cancel();
+        }
+        throw new OperationLeaseLostError();
+      }
+
+      if (admission?.admitted) {
+        return await admission.execute((rawGateway) =>
+          this.runWithTimeout(() => call(rawGateway)),
+        );
+      }
+      return await this.runWithTimeout(() => call(this.gateway));
+    } catch (error) {
+      if (error instanceof OperationLeaseLostError) {
+        throw error;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Executes a read-only gateway call with timeout enforcement inside the
+   * circuit breaker's epoch-guarded execution scope.
+   */
+  async runReadWithTimeout<T>(
+    call: (gateway: PaymentGateway) => Promise<T>,
+  ): Promise<T> {
+    const admission = this.gateway.acquireCircuitAdmission?.();
+    if (admission) {
+      if (!admission.admitted) {
+        throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
+      }
+      return admission.execute((rawGateway) =>
+        this.runWithTimeout(() => call(rawGateway)),
+      );
+    }
+    return this.runWithTimeout(() => call(this.gateway));
   }
 
   async recordOperationFailure(
@@ -234,7 +314,17 @@ export class PaymentOperationsService {
     expectedFence: number,
     error: unknown,
   ): Promise<ClassifiedGatewayError & { escalated: boolean }> {
+    if (error instanceof OperationLeaseLostError) {
+      return {
+        code: 'OPERATION_LEASE_LOST',
+        retryable: true,
+        uncertain: false,
+        escalated: false,
+      };
+    }
+
     const classified = this.classifyError(error);
+    const isCircuitRejected = classified.code === 'PROVIDER_CIRCUIT_OPEN';
 
     const outcome = await this.repository.transactionWithRetry(async (tx) => {
       await this.orders.lockCheckout(tx, checkoutId);
@@ -257,6 +347,34 @@ export class PaymentOperationsService {
       }
 
       const dbNow = await this.repository.readDatabaseTime(tx);
+      if (isCircuitRejected) {
+        const circuitDelayMs =
+          this.gateway.getCircuitOpenDelayMs?.() ?? computeJitteredBackoffMs(1);
+        const deferUntil = new Date(dbNow.getTime() + circuitDelayMs);
+        const patched = await this.repository.updateOperationWithFence(
+          tx,
+          operationId,
+          expectedFence,
+          {
+            status: op.attemptCount === 0 ? 'pending' : 'uncertain',
+            claimOwner: null,
+            claimUntil: null,
+            nextAttemptAt: deferUntil,
+            fenceToken: expectedFence + 1,
+            lastErrorCode: 'PROVIDER_CIRCUIT_OPEN',
+            updatedAt: dbNow,
+          },
+        );
+        if (!patched) return { stale: true, escalated: false };
+        if (!lockedPayment.reviewRequired) {
+          await this.repository.updatePayment(tx, paymentId, {
+            nextReconcileAt: deferUntil,
+            updatedAt: dbNow,
+          });
+        }
+        return { stale: false, escalated: false };
+      }
+
       const canRetry =
         classified.retryable && this.canReplayOperation(op, dbNow);
 
@@ -297,7 +415,7 @@ export class PaymentOperationsService {
       }
 
       const nextAttemptAt = new Date(
-        dbNow.getTime() + computeBackoffMs(op.attemptCount),
+        dbNow.getTime() + computeJitteredBackoffMs(op.attemptCount),
       );
       const patched = await this.repository.updateOperationWithFence(
         tx,

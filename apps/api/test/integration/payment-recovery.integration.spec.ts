@@ -369,7 +369,7 @@ describe('Payment operation recovery, leases, fencing & replay limits (PostgreSQ
       failureCode: 'bank_rejected',
     });
     await db.execute(
-      sql`UPDATE payments SET next_reconcile_at = now() - interval '1 minute' WHERE id = ${pRow!.id}`,
+      sql`UPDATE payment_refunds SET next_reconcile_at = now() - interval '1 minute' WHERE payment_id = ${pRow!.id}`,
     );
     await reconciliationService.runSweep();
     pay = await paymentsService.readCustomerPaymentByCheckout(
@@ -395,7 +395,7 @@ describe('Payment operation recovery, leases, fencing & replay limits (PostgreSQ
     // Provider refund ultimately succeeds via retrieveRefund polling.
     storeFixture.simulateRefundStatus(providerRefundId!, 'succeeded');
     await db.execute(
-      sql`UPDATE payments SET next_reconcile_at = now() - interval '1 minute' WHERE id = ${pRow!.id}`,
+      sql`UPDATE payment_refunds SET next_reconcile_at = now() - interval '1 minute' WHERE payment_id = ${pRow!.id}`,
     );
     await reconciliationService.runSweep();
     pay = await paymentsService.readCustomerPaymentByCheckout(
