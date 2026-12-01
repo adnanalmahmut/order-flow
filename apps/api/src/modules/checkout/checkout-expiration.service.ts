@@ -15,6 +15,11 @@ import { MessagingFacade } from '../messaging/messaging.facade.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import { CheckoutRepository } from './checkout.repository.js';
 import { CheckoutService } from './checkout.service.js';
+import {
+  annotateActiveSpan,
+  SPAN,
+  Traced,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 
 @Injectable()
 export class CheckoutExpirationService
@@ -48,6 +53,9 @@ export class CheckoutExpirationService
     }
   }
 
+  @Traced(SPAN.workerRepair, () => ({
+    'orderflow.worker.loop': 'checkout_repair',
+  }))
   runSweep(maxBatch = this.config.sweepBatchSize): Promise<number> {
     if (this.activeSweep) {
       return this.activeSweep;
@@ -78,6 +86,9 @@ export class CheckoutExpirationService
           payload.checkoutId,
           event.correlationId ?? event.id,
         );
+        annotateActiveSpan({
+          'orderflow.checkout.expiration_outcome': outcome.outcome,
+        });
         if (outcome.outcome === 'reschedule') {
           expiredCheckoutId = null;
           return { outcome: 'reschedule', availableAt: outcome.availableAt };

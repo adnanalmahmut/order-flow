@@ -13,6 +13,8 @@ dist/worker.main.js    startTelemetry({ role: 'worker' }) -> import('./chunks/wo
 dist/messaging.cli.js  startTelemetry({ role: 'cli' })    -> import('./chunks/messaging-cli-runtime.js')
 ```
 
+Enabled instrumentations: HTTP, undici, `pg`, `ioredis` (BullMQ) and
+`redis` (application Redis); see `tracing-guide.md` for span semantics.
 `startTelemetry` enables the instrumentations and then `require`s the
 instrumented CommonJS packages once. ESM imports of those packages resolve to
 the same CommonJS module instances, so the bundled application receives the

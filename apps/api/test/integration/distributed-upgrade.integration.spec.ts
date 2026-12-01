@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 import { WorkerModule } from '../../src/worker.module.js';
 import { SimulatedGatewayHttpServer } from '../support/simulated-gateway-server.js';
 import {
+  applyMigrationsAfter,
   checkUpgrade,
   seedUpgradeProduct,
 } from '../support/upgrade-database.js';
@@ -263,6 +264,11 @@ it('recovers historical pending checkouts, payment retries, events, refunds, and
         `);
       },
       async (pool) => {
+        // The current worker runs on the current schema after the upgrade.
+        await applyMigrationsAfter(
+          pool,
+          '20261201195438_distributed_processing_hardening',
+        );
         const upgradeUrl = new URL(originalEnv.DATABASE_URL!);
         upgradeUrl.pathname = '/distributed_processing_upgrade';
 

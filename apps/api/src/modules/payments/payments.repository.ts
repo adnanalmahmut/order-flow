@@ -1,4 +1,4 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import {
   and,
@@ -13,7 +13,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import type { z } from 'zod';
-import { hasDatabaseCode } from '../../infrastructure/database/database-errors.js';
+import { runTransactionWithRetry } from '../../infrastructure/database/transaction-retry.js';
 import type {
   Database,
   DatabaseExecutor,
@@ -193,22 +193,13 @@ export class PaymentsRepository {
     return this.db.transaction(work);
   }
 
-  async transactionWithRetry<T>(
+  transactionWithRetry<T>(
     work: (tx: DatabaseTransaction) => Promise<T>,
   ): Promise<T> {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        return await this.db.transaction(work);
-      } catch (error) {
-        if (
-          !hasDatabaseCode(error, '40001') &&
-          !hasDatabaseCode(error, '40P01')
-        ) {
-          throw error;
-        }
-      }
-    }
-    throw new ConflictException('Concurrent payment update; retry request');
+    return runTransactionWithRetry(this.db, work, {
+      scope: 'payments',
+      exhaustedMessage: 'Concurrent payment update; retry request',
+    });
   }
 
   // xmin identifies the exact row version observed before a provider read, even when

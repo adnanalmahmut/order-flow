@@ -4,6 +4,10 @@ import { UnrecoverableError } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
 import { queueConfig } from '../../config/index.js';
 import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
+import {
+  SPAN,
+  withSpan,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 import type {
   ConsumerExecutionOutcome,
   OutboxConsumer,
@@ -54,7 +58,36 @@ export class InboxService {
     this.logger.setContext(InboxService.name);
   }
 
-  async executeTransactionalConsumer(
+  executeTransactionalConsumer(
+    deliveryId: string,
+    expectedGeneration: number,
+    consumer: OutboxConsumer,
+    handler: (ctx: InboxHandlerContext) => Promise<ConsumerExecutionOutcome>,
+  ): Promise<InboxExecutionResult> {
+    return withSpan(
+      SPAN.inboxProcess,
+      async (span) => {
+        const result = await this.executeConsumer(
+          deliveryId,
+          expectedGeneration,
+          consumer,
+          handler,
+        );
+        span.setAttribute('orderflow.inbox.outcome', result.status);
+        return result;
+      },
+      {
+        attributes: {
+          'messaging.operation.type': 'process',
+          'orderflow.outbox.consumer': consumer,
+          'orderflow.outbox.generation': expectedGeneration,
+          'orderflow.outbox.delivery_id': deliveryId,
+        },
+      },
+    );
+  }
+
+  private async executeConsumer(
     deliveryId: string,
     expectedGeneration: number,
     consumer: OutboxConsumer,

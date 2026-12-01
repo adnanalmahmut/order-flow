@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
+import { captureDurableTraceContext } from '../../infrastructure/observability/telemetry.tracing.js';
 import {
   type DomainOutboxEvent,
   OUTBOX_EVENT_ROUTING,
@@ -62,6 +63,9 @@ export class OutboxService {
       };
     });
 
+    // Captured in the same business transaction as the event itself.
+    const traceContext = captureDurableTraceContext();
+
     return this.repository.insertEventAndDeliveries(
       tx,
       {
@@ -72,6 +76,8 @@ export class OutboxService {
         payload: validatedPayload,
         correlationId: event.correlationId ?? null,
         causationId: event.causationId ?? null,
+        traceparent: traceContext.traceparent,
+        tracestate: traceContext.tracestate,
         occurredAt: dbNow,
       },
       deliveryInserts,

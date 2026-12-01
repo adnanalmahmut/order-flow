@@ -1,0 +1,140 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "36528b88-b92f-4f33-83d9-1a7aeaca299d",
+  "prevIds": [
+    "2470bfb4-c0a6-4c43-8600-8b119d38f893"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "outbox_events",
+        "traceparent"
+      ],
+      "writes": [
+        "s|col|public.outbox_events.traceparent",
+        "n|col|public.outbox_events.traceparent",
+        "e|col|public.outbox_events.traceparent"
+      ],
+      "reads": [
+        "n|tbl|public.outbox_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "outbox_events",
+        "tracestate"
+      ],
+      "writes": [
+        "s|col|public.outbox_events.tracestate",
+        "n|col|public.outbox_events.tracestate",
+        "e|col|public.outbox_events.tracestate"
+      ],
+      "reads": [
+        "n|tbl|public.outbox_events",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "outbox_events"
+      ],
+      "writes": [
+        "s|ck|public.outbox_events.outbox_event_traceparent_format",
+        "n|ck|public.outbox_events.outbox_event_traceparent_format",
+        "e|ck|public.outbox_events.outbox_event_traceparent_format",
+        "n|con|public.outbox_events.outbox_event_traceparent_format"
+      ],
+      "reads": [
+        "n|tbl|public.outbox_events",
+        "n|sch|public",
+        "n|col|public.outbox_events.traceparent"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "outbox_events"
+      ],
+      "writes": [
+        "s|ck|public.outbox_events.outbox_event_tracestate_bounded",
+        "n|ck|public.outbox_events.outbox_event_tracestate_bounded",
+        "e|ck|public.outbox_events.outbox_event_tracestate_bounded",
+        "n|con|public.outbox_events.outbox_event_tracestate_bounded"
+      ],
+      "reads": [
+        "n|tbl|public.outbox_events",
+        "n|sch|public",
+        "n|col|public.outbox_events.tracestate",
+        "n|col|public.outbox_events.traceparent"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "outbox_events",
+        "name": "traceparent",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "outbox_events",
+        "name": "tracestate",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "outbox_events",
+        "name": "outbox_event_traceparent_format",
+        "value": "\"traceparent\" is null or \"traceparent\" ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "outbox_events",
+        "name": "outbox_event_tracestate_bounded",
+        "value": "\"tracestate\" is null or (\"traceparent\" is not null and length(\"tracestate\") <= 512)",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

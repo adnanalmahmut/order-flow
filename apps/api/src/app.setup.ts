@@ -5,7 +5,7 @@ import {
   VersioningType,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
-import { Reflector } from '@nestjs/core';
+import { type AbstractHttpAdapter, Reflector } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule } from '@nestjs/swagger';
 import { apiReference } from '@scalar/nestjs-api-reference';
@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { resolveRequestId } from './common/http/request-id.js';
 import { createValidationPipe } from './common/validation/validation.pipe.js';
 import { configs } from './config/index.js';
+import { recordMatchedRoute } from './infrastructure/observability/telemetry.tracing.js';
 import {
   createBetterAuthOpenApiDocument,
   createOpenApiDocument,
@@ -49,6 +50,12 @@ export async function configureApp(
     resolveRequestId(request, response);
     next();
   });
+
+  // Gives HTTP spans and metrics the matched route template (never the raw
+  // path). Must be registered before routes are mapped during init.
+  (app.getHttpAdapter() as unknown as AbstractHttpAdapter).setOnRouteTriggered(
+    recordMatchedRoute,
+  );
 
   const appConf = app.get<ConfigType<typeof appConfig>>(appConfig.KEY);
   const httpConf = app.get<ConfigType<typeof httpConfig>>(httpConfig.KEY);

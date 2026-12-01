@@ -10,10 +10,7 @@ import {
   trace,
 } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
-import {
-  setGlobalErrorHandler,
-  W3CTraceContextPropagator,
-} from '@opentelemetry/core';
+import { setGlobalErrorHandler } from '@opentelemetry/core';
 import { OTLPLogExporter as OTLPJsonLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
 import { OTLPLogExporter as OTLPProtoLogExporter } from '@opentelemetry/exporter-logs-otlp-proto';
 import { OTLPMetricExporter as OTLPJsonMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
@@ -63,6 +60,7 @@ import {
   INSTRUMENTED_MODULES,
 } from './telemetry.instrumentations.js';
 import { createPinoLogBridge } from './telemetry.log-bridge.js';
+import { OrderflowPropagator } from './telemetry.propagation.js';
 import { createMetricViews } from './telemetry.views.js';
 import { SanitizingSpanExporter } from './telemetry.sanitizer.js';
 
@@ -107,6 +105,14 @@ export function getTelemetryRuntime(): TelemetryRuntime {
 
 function createSampler(settings: ObservabilitySettings['traces']): Sampler {
   const ratio = new TraceIdRatioBasedSampler(settings.samplerRatio);
+  // Remote callers cannot force sampling: remote parents are re-sampled by
+  // trace-id ratio instead of honoring their sampled flag.
+  const parentBased = (root: Sampler) =>
+    new ParentBasedSampler({
+      root,
+      remoteParentSampled: root,
+      remoteParentNotSampled: root,
+    });
   switch (settings.sampler) {
     case 'always_on':
       return new AlwaysOnSampler();
@@ -115,11 +121,11 @@ function createSampler(settings: ObservabilitySettings['traces']): Sampler {
     case 'traceidratio':
       return ratio;
     case 'parentbased_always_on':
-      return new ParentBasedSampler({ root: new AlwaysOnSampler() });
+      return parentBased(new AlwaysOnSampler());
     case 'parentbased_always_off':
-      return new ParentBasedSampler({ root: new AlwaysOffSampler() });
+      return parentBased(new AlwaysOffSampler());
     case 'parentbased_traceidratio':
-      return new ParentBasedSampler({ root: ratio });
+      return parentBased(ratio);
   }
 }
 
@@ -261,7 +267,7 @@ export function startTelemetry(
 
   context.setGlobalContextManager(new AsyncLocalStorageContextManager());
   // W3C trace context only: baggage is deliberately not propagated.
-  propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+  propagation.setGlobalPropagator(new OrderflowPropagator());
   trace.setGlobalTracerProvider(tracerProvider);
   metrics.setGlobalMeterProvider(meterProvider);
   if (loggerProvider) {
