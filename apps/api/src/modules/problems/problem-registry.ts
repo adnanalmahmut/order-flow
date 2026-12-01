@@ -26,6 +26,40 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'catalog-conflict': {
+    slug: 'catalog-conflict',
+    title: 'Catalog Conflict',
+    status: 409,
+    description: 'Catalog change conflicts with its current state.',
+    possibleCauses: [
+      'A unique key, reference or lifecycle rule prevents the change.',
+    ],
+    howToFix: ['Read the current resource and check the requested change.'],
+    exampleResponse: {
+      type: '/api/v1/problems/catalog-conflict',
+      title: 'Catalog Conflict',
+      status: 409,
+      detail: 'Catalog change conflicts with its current state.',
+      code: 'CATALOG_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
+  'catalog-not-found': {
+    slug: 'catalog-not-found',
+    title: 'Catalog Not Found',
+    status: 404,
+    description: 'Catalog resource not found.',
+    possibleCauses: ['The resource is outside the requested scope.'],
+    howToFix: ['Check the identifier and visibility.'],
+    exampleResponse: {
+      type: '/api/v1/problems/catalog-not-found',
+      title: 'Catalog Not Found',
+      status: 404,
+      detail: 'Catalog resource not found.',
+      code: 'CATALOG_NOT_FOUND',
+      requestId: 'example-request',
+    },
+  },
   'store-state-conflict': {
     slug: 'store-state-conflict',
     title: 'Store State Conflict',

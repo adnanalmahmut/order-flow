@@ -1,11 +1,21 @@
 import { Injectable } from '@nestjs/common';
 import { StoresRepository } from './stores.repository.js';
-import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
+import type {
+  Database,
+  DatabaseTransaction,
+} from '../../infrastructure/database/database.types.js';
 import type { stores } from './stores.tables.js';
 
 @Injectable()
 export class StoresFacade {
   constructor(private readonly repository: StoresRepository) {}
+
+  directory(executor: Pick<Database, 'select'>) {
+    return this.repository.directory(executor);
+  }
+  async organizationStoreId(organizationId: string) {
+    return (await this.repository.byOrganization(organizationId)).id;
+  }
 
   hasStore(tx: DatabaseTransaction, ownerUserId: string) {
     return this.repository.hasStore(tx, ownerUserId);
