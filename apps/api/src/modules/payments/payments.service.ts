@@ -20,6 +20,7 @@ import {
   buildOperationFingerprint,
   buildOperationIdempotencyKey,
   computeBackoffMs,
+  isRecoverableOperationReviewReason,
   PaymentOperationsService,
 } from './payment-operations.service.js';
 import { PaymentRefundsService } from './payment-refunds.service.js';
@@ -847,22 +848,27 @@ export class PaymentsService {
         return { matched: false as const };
       }
       let claimedOp: PaymentOperationRow | null = null;
+      let opFenceHeld = false;
       if (options.operationId && options.expectedOpFenceToken !== undefined) {
         claimedOp = await this.repository.lockOperationById(
           tx,
           options.operationId,
         );
-        if (
-          !claimedOp ||
-          claimedOp.paymentId !== lockedPayment.id ||
-          claimedOp.status !== 'in_progress' ||
-          claimedOp.fenceToken !== options.expectedOpFenceToken
-        ) {
-          return { matched: false as const };
-        }
+        opFenceHeld =
+          claimedOp !== null &&
+          claimedOp.paymentId === lockedPayment.id &&
+          claimedOp.status === 'in_progress' &&
+          claimedOp.fenceToken === options.expectedOpFenceToken;
       }
       const mismatchReason = this.detectPaymentMismatch(lockedPayment, obs);
       if (mismatchReason) {
+        if (
+          options.operationId &&
+          options.expectedOpFenceToken !== undefined &&
+          !opFenceHeld
+        ) {
+          return { matched: false as const };
+        }
         const flagged = await this.repository.updatePayment(
           tx,
           lockedPayment.id,
@@ -873,11 +879,11 @@ export class PaymentsService {
             updatedAt: dbNow,
           },
         );
-        if (options.operationId && options.expectedOpFenceToken !== undefined) {
+        if (opFenceHeld && claimedOp) {
           await this.repository.updateOperationWithFence(
             tx,
-            options.operationId,
-            options.expectedOpFenceToken,
+            claimedOp.id,
+            claimedOp.fenceToken,
             {
               status: 'review_required',
               claimOwner: null,
@@ -905,6 +911,51 @@ export class PaymentsService {
         };
       }
 
+      const createOp =
+        claimedOp?.operationType === 'create_intent'
+          ? claimedOp
+          : await this.repository.lockOperation(
+              tx,
+              lockedPayment.id,
+              'create_intent',
+            );
+      const cancelOp =
+        claimedOp?.operationType === 'cancel_intent'
+          ? claimedOp
+          : await this.repository.lockOperation(
+              tx,
+              lockedPayment.id,
+              'cancel_intent',
+            );
+      const refundOp = await this.repository.lockOperation(
+        tx,
+        lockedPayment.id,
+        'create_compensating_refund',
+      );
+      const providerCancellationConflict =
+        lockedPayment.collectionStatus === 'cancelled' &&
+        lockedPayment.providerPaymentId !== null &&
+        obs.collectionStatus === 'captured';
+      const terminalIntentStatus =
+        obs.collectionStatus === 'captured' ||
+        obs.collectionStatus === 'cancelled';
+      // Verified, fully matching provider evidence resolves only prior execution uncertainty on the matching op.
+      const clearRecoverableReview =
+        lockedPayment.reviewRequired &&
+        !providerCancellationConflict &&
+        refundOp?.status !== 'review_required' &&
+        (isRecoverableOperationReviewReason(
+          lockedPayment.reviewReasonCode,
+          'create_intent',
+          createOp,
+        ) ||
+          (terminalIntentStatus &&
+            isRecoverableOperationReviewReason(
+              lockedPayment.reviewReasonCode,
+              'cancel_intent',
+              cancelOp,
+            )));
+
       let currentPayment = lockedPayment;
       let provisionedNow = false;
 
@@ -913,7 +964,7 @@ export class PaymentsService {
         provisionedNow = true;
       }
 
-      if (claimedOp) {
+      if (opFenceHeld && claimedOp) {
         const cancelIncomplete =
           claimedOp.operationType === 'cancel_intent' &&
           obs.collectionStatus !== 'cancelled' &&
@@ -933,7 +984,7 @@ export class PaymentsService {
           },
         );
         if (!completed) return { matched: false as const };
-        if (reason)
+        if (reason && !currentPayment.reviewRequired) {
           currentPayment = await this.repository.updatePayment(
             tx,
             currentPayment.id,
@@ -944,34 +995,28 @@ export class PaymentsService {
               updatedAt: dbNow,
             },
           );
-      }
-
-      if (!claimedOp || claimedOp.operationType !== 'create_intent') {
-        const createOp = await this.repository.lockOperation(
-          tx,
-          currentPayment.id,
-          'create_intent',
-        );
-        if (createOp && createOp.status !== 'succeeded') {
-          await this.repository.updateOperationWithFence(
-            tx,
-            createOp.id,
-            createOp.fenceToken,
-            {
-              status: 'succeeded',
-              claimOwner: null,
-              claimUntil: null,
-              nextAttemptAt: null,
-              lastErrorCode: null,
-              updatedAt: dbNow,
-            },
-          );
         }
       }
-      const providerCancellationConflict =
-        lockedPayment.collectionStatus === 'cancelled' &&
-        lockedPayment.providerPaymentId !== null &&
-        obs.collectionStatus === 'captured';
+
+      if (
+        createOp &&
+        createOp.status !== 'succeeded' &&
+        !(opFenceHeld && claimedOp?.operationType === 'create_intent')
+      ) {
+        await this.repository.updateOperationWithFence(
+          tx,
+          createOp.id,
+          createOp.fenceToken,
+          {
+            status: 'succeeded',
+            claimOwner: null,
+            claimUntil: null,
+            nextAttemptAt: null,
+            lastErrorCode: null,
+            updatedAt: dbNow,
+          },
+        );
+      }
       let logEvent:
         | 'payment_applied'
         | 'payment_compensation_required'
@@ -995,7 +1040,12 @@ export class PaymentsService {
                   reviewReasonCode: 'captured_after_cancelled',
                   nextReconcileAt: null,
                 }
-              : {}),
+              : clearRecoverableReview
+                ? {
+                    reviewRequired: false,
+                    reviewReasonCode: null,
+                  }
+                : {}),
             collectionStatus: 'captured',
             cancelledAt: null,
             capturedAmountMinor: obs.capturedAmountMinor,
@@ -1024,37 +1074,46 @@ export class PaymentsService {
           {
             providerPaymentId:
               currentPayment.providerPaymentId ?? obs.providerPaymentId,
+            ...(clearRecoverableReview
+              ? { reviewRequired: false, reviewReasonCode: null }
+              : {}),
             collectionStatus: obs.collectionStatus,
             cancelledAt: obs.collectionStatus === 'cancelled' ? dbNow : null,
             nextReconcileAt,
             updatedAt: dbNow,
           },
         );
-      }
-      if (
-        currentPayment.collectionStatus === 'captured' ||
-        currentPayment.collectionStatus === 'cancelled'
-      ) {
-        const cancelOp = await this.repository.lockOperation(
+      } else if (clearRecoverableReview) {
+        currentPayment = await this.repository.updatePayment(
           tx,
           currentPayment.id,
-          'cancel_intent',
+          {
+            reviewRequired: false,
+            reviewReasonCode: null,
+            updatedAt: dbNow,
+          },
         );
-        if (cancelOp && cancelOp.status !== 'succeeded') {
-          await this.repository.updateOperationWithFence(
-            tx,
-            cancelOp.id,
-            cancelOp.fenceToken,
-            {
-              status: 'succeeded',
-              claimOwner: null,
-              claimUntil: null,
-              nextAttemptAt: null,
-              lastErrorCode: null,
-              updatedAt: dbNow,
-            },
-          );
-        }
+      }
+      if (
+        (currentPayment.collectionStatus === 'captured' ||
+          currentPayment.collectionStatus === 'cancelled') &&
+        cancelOp &&
+        cancelOp.status !== 'succeeded' &&
+        !(opFenceHeld && claimedOp?.operationType === 'cancel_intent')
+      ) {
+        await this.repository.updateOperationWithFence(
+          tx,
+          cancelOp.id,
+          cancelOp.fenceToken,
+          {
+            status: 'succeeded',
+            claimOwner: null,
+            claimUntil: null,
+            nextAttemptAt: null,
+            lastErrorCode: null,
+            updatedAt: dbNow,
+          },
+        );
       }
 
       if (
@@ -1260,6 +1319,7 @@ export class PaymentsService {
         return null;
       }
       const claimed = await this.operations.claimInTx(tx, op, workerId, {
+        preserveExistingReview: payment.reviewRequired,
         invalidReason:
           payment.provider !== this.gateway.provider ||
           payment.providerScope !== this.gateway.providerScope
