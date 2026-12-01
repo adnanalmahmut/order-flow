@@ -7,17 +7,20 @@ OrderFlow is a NestJS 12 modular monolith designed to keep multi-store commerce 
 ```text
 order-flow/
 ├── apps/
-│   └── api/                       # NestJS 12 HTTP API (@app/api)
+│   └── api/                       # NestJS 12 HTTP API & Worker runtime (@app/api)
 │       ├── drizzle/               # SQL migrations and snapshots
 │       ├── src/
 │       │   ├── common/            # Framework-level errors, filters, request-id, validation
 │       │   ├── config/            # Fail-fast Zod environment configurations
-│       │   ├── infrastructure/    # Database, Redis, Mail, Auth, Authz, Health, Logging
-│       │   ├── modules/           # Business & domain modules (onboarding, stores, catalog, inventory, cart, orders, checkout, payments, problems)
+│       │   ├── infrastructure/    # Database, Redis, Queue (BullMQ), Mail, Auth, Authz, Health, Logging
+│       │   ├── modules/           # Business & domain modules (onboarding, stores, catalog, inventory, cart, orders, checkout, payments, messaging, problems)
 │       │   ├── openapi/           # OpenAPI 3.0 builder, RFC 9457 helpers, static exporter
-│       │   ├── app.module.ts      # Composition root
+│       │   ├── app.module.ts      # HTTP API composition root
 │       │   ├── app.setup.ts       # Global middleware, pipes, versioning, Scalar/OpenAPI setup
-│       │   └── main.ts            # Runtime entrypoint
+│       │   ├── main.ts            # HTTP API runtime entrypoint
+│       │   ├── worker.module.ts   # Background worker composition root (no HTTP controllers)
+│       │   ├── worker.main.ts     # Background worker entrypoint
+│       │   └── messaging.cli.ts   # One-shot worker:status and outbox DLQ CLI
 │       └── test/                  # Integration tests, E2E tests, Testcontainers fixtures
 ├── packages/
 │   └── authz-policy/              # Shared RBAC permission statements and roles (@repo/authz-policy)
@@ -37,7 +40,7 @@ Dependencies flow strictly downward and inward through explicit boundaries:
 | `apps/api/src/config/` | Typed Zod env schemas (`AppConfig`, `AuthConfig`, `DatabaseConfig`, etc.) | `@nestjs/config`, `zod` | `modules/`, `infrastructure/` |
 | `apps/api/src/infrastructure/` | Postgres/Drizzle, Redis, Mail, Auth, Authorization Guard, Health, Pino logging | `common/`, `config/`, `packages/*`, `openapi/` (route decorators), `infrastructure/` | `modules/` |
 | `apps/api/src/modules/<name>/` | Vertical domain capabilities (HTTP controllers, services, repositories, tables, DTOs) | `common/`, `config/`, `infrastructure/`, `openapi/`, `packages/*`, public facades/contracts/events of other modules | Private internals (`*.repository.ts`, `*.service.ts`, `*.tables.ts`, `events/*.handler.ts`, internal helpers) of another module |
-| Composition Root (`app.module.ts`, `app.setup.ts`, `database.schema.ts`, `openapi/export-openapi.ts`) | Wiring modules, global filters/guards, Drizzle schemas/relations, OpenAPI document assembly | All application modules and infrastructure modules | Test files (`*.spec.ts`, `test/`) except `export-openapi.ts` testing stubs |
+| Composition Root (`app.module.ts`, `worker.module.ts`, `worker-consumers.service.ts`, `worker-runtime.service.ts`, `messaging.cli.ts`, `app.setup.ts`, `database.schema.ts`, `openapi/export-openapi.ts`) | Wiring modules, global filters/guards, worker queues/timers, Drizzle schemas/relations, OpenAPI document assembly | All application modules (`*CoreModule`) and infrastructure modules | Test files (`*.spec.ts`, `test/`) except `export-openapi.ts` testing stubs |
 
 ## 3. Database Ownership & Practical Modular Monolith Style
 
@@ -72,3 +75,8 @@ HTTP Request
 
 - Every controller route must carry exactly one compatible access classification (`@AllowAnonymous()`, `@AuthenticatedOnly()`, or `@Authorize(...)`), verified by `route-access.spec.ts` and enforced fail-closed at runtime.
 - Multi-tenant organization routes derive `organizationId` exclusively from verified route parameters and membership lookup in PostgreSQL—never from request bodies or headers.
+
+## 5. Distributed Processing Topology
+
+- **Separate processes, shared modules:** The HTTP API (`dist/main.js`) and background worker (`dist/worker.main.js`) run as separate processes against the same modular monolith codebase. Modules expose HTTP-free `*CoreModule` providers for the worker while controllers remain restricted to `AppModule`.
+- **PostgreSQL-authoritative messaging:** Outbox events/deliveries (`outbox_events`, `outbox_deliveries`, `outbox_dead_letter_audits`) and inbox deduplication (`inbox_messages`) guarantee at-least-once delivery and idempotent processing. API transactions never wait on Redis or external gateways; BullMQ/Redis (`commerce-events`, `checkout-processing`, `payment-processing`) acts strictly as the dispatch transport, and worker repair loops recover any missed relays, expired leases, past-due checkouts, or due payment work.
