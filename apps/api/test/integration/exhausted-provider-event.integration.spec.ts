@@ -42,6 +42,7 @@ it('escalates an exhausted, expired event claim to review once instead of re-occ
   const gateway = mod.get<PaymentGateway>(PAYMENT_GATEWAY);
   const repository = mod.get(PaymentsRepository);
   const eventId = randomUUID();
+  const providerObjectId = `pi_sim_${randomUUID()}`;
   const providerEventId = `evt_exhausted_${randomUUID()}`;
   // State left by a worker that crashed after recording the final permitted
   // attempt: still `failed`, due, and holding an expired claim.
@@ -52,7 +53,7 @@ it('escalates an exhausted, expired event claim to review once instead of re-occ
     providerEventId,
     eventType: 'payment_intent.succeeded',
     providerObjectType: 'payment_intent',
-    providerObjectId: `pi_sim_${randomUUID()}`,
+    providerObjectId,
     processingStatus: 'failed',
     attemptCount: MAX_ATTEMPTS,
     lastErrorCode: 'PROVIDER_TIMEOUT',
@@ -83,8 +84,13 @@ it('escalates an exhausted, expired event claim to review once instead of re-occ
     expect(await due()).not.toContain(eventId);
     await mod.get(PaymentReconciliationService).runSweep();
     expect(await due()).not.toContain(eventId);
-    // The provider was never called and no budget was reset.
-    expect(providerRead).not.toHaveBeenCalled();
+    // The provider was never called for this event and no budget was reset.
+    // (The sweep may legitimately read other suites' payments.)
+    expect(
+      providerRead.mock.calls.filter(
+        ([input]) => input.providerPaymentId === providerObjectId,
+      ),
+    ).toHaveLength(0);
   } finally {
     providerRead.mockRestore();
   }

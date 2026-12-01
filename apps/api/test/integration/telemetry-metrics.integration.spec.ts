@@ -12,6 +12,8 @@ import { CheckoutService } from '../../src/modules/checkout/checkout.service.js'
 import { InventoryService } from '../../src/modules/inventory/inventory.service.js';
 import { MessagingFacade } from '../../src/modules/messaging/messaging.facade.js';
 import { OrdersFacade } from '../../src/modules/orders/orders.facade.js';
+import { InventoryFacade } from '../../src/modules/inventory/inventory.facade.js';
+import { CheckoutExpirationService } from '../../src/modules/checkout/checkout-expiration.service.js';
 import { PaymentsFacade } from '../../src/modules/payments/payments.facade.js';
 import {
   outboxDeliveries,
@@ -187,13 +189,14 @@ describe('metrics semantics against PostgreSQL', () => {
       await db.execute(
         sql`TRUNCATE outbox_dead_letter_audits, inbox_messages, outbox_deliveries, outbox_events`,
       );
-      await db.execute(
-        sql`UPDATE checkouts SET status = 'cancelled', cancelled_at = clock_timestamp() WHERE status = 'pending_payment'`,
-      );
+      // Expire overdue checkouts left by earlier suites through the normal path.
+      await api.get(CheckoutExpirationService).runSweep(1000);
     });
 
     afterAll(async () => {
       for (const worker of workers.splice(0)) await worker.close();
+      // Leave no overdue pending checkout behind for other suites.
+      await api.get(CheckoutExpirationService).runSweep(100);
     });
 
     type DeliveryShape = {
@@ -337,9 +340,11 @@ describe('metrics semantics against PostgreSQL', () => {
 
     it('reports overdue expirations, exhausted provider events and unresolved failed refunds', async () => {
       const overdue = await seedCart(5, 1);
+      // A realistic overdue checkout: reserved inventory and a past deadline,
+      // so other suites' global expiration sweeps can expire it normally.
       await db.transaction(async (tx) => {
         const dbNow = await api.get(OrdersFacade).readDatabaseTime(tx);
-        await api.get(OrdersFacade).createPendingCheckout(tx, {
+        const created = await api.get(OrdersFacade).createPendingCheckout(tx, {
           customerUserId: overdue.customer,
           sourceCartId: randomUUID(),
           sourceCartRevision: 1,
@@ -368,6 +373,20 @@ describe('metrics semantics against PostgreSQL', () => {
               ],
             },
           ],
+        });
+        const items = await api
+          .get(OrdersFacade)
+          .readOrderItems(tx, created.id);
+        await api.get(InventoryFacade).reserveForCheckout(tx, {
+          checkoutId: created.id,
+          actorUserId: overdue.customer,
+          items: items.map((item) => ({
+            orderItemId: item.id,
+            productId: item.productId,
+            organizationId: item.organizationId,
+            storeId: item.storeId,
+            quantity: item.quantity,
+          })),
         });
       });
       // A future deadline is not overdue.
