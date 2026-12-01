@@ -1,0 +1,281 @@
+import { createHash } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
+import { PinoLogger } from 'nestjs-pino';
+import { paymentsConfig } from '../../config/index.js';
+import { OrdersFacade } from '../orders/orders.facade.js';
+import {
+  PAYMENT_GATEWAY,
+  type PaymentGateway,
+  PaymentGatewayError,
+} from './gateways/payment-gateway.contract.js';
+import type { PaymentGatewayOperationType } from './payments.contract.js';
+import {
+  type PaymentOperationRow,
+  PaymentsRepository,
+} from './payments.repository.js';
+
+export interface ClassifiedGatewayError {
+  code: string;
+  retryable: boolean;
+  uncertain: boolean;
+}
+
+export function buildOperationIdempotencyKey(
+  operationType: PaymentGatewayOperationType,
+  paymentId: string,
+): string {
+  return `orderflow:${operationType}:${paymentId}`;
+}
+
+export function buildOperationFingerprint(payload: unknown): string {
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+export function computeBackoffMs(attemptCount: number): number {
+  const exponent = Math.min(Math.max(attemptCount - 1, 0), 8);
+  return Math.min(1_000 * 2 ** exponent, 300_000);
+}
+
+export function isWithinReplayWindow(
+  firstAttemptAt: Date | null,
+  dbNow: Date,
+  replayWindowMs: number,
+): boolean {
+  if (!firstAttemptAt) {
+    return true;
+  }
+  return dbNow.getTime() - firstAttemptAt.getTime() <= replayWindowMs;
+}
+
+@Injectable()
+export class PaymentOperationsService {
+  constructor(
+    @Inject(paymentsConfig.KEY)
+    private readonly config: ConfigType<typeof paymentsConfig>,
+    @Inject(PAYMENT_GATEWAY)
+    private readonly gateway: PaymentGateway,
+    private readonly repository: PaymentsRepository,
+    private readonly orders: OrdersFacade,
+    private readonly logger: PinoLogger,
+  ) {}
+
+  async runWithTimeout<T>(work: () => Promise<T>): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        work(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new PaymentGatewayError('PROVIDER_TIMEOUT', true, true));
+          }, this.config.providerTimeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  classifyError(error: unknown): ClassifiedGatewayError {
+    if (error instanceof PaymentGatewayError) {
+      return {
+        code: error.code,
+        retryable: error.retryable,
+        uncertain: error.uncertain,
+      };
+    }
+    return {
+      code: 'PROVIDER_UNEXPECTED_ERROR',
+      retryable: true,
+      uncertain: true,
+    };
+  }
+
+  canReplayOperation(op: PaymentOperationRow, dbNow: Date): boolean {
+    if (op.attemptCount >= this.config.maxRetryAttempts) {
+      return false;
+    }
+    return isWithinReplayWindow(
+      op.firstAttemptAt,
+      dbNow,
+      this.config.idempotencyReplayWindowMs,
+    );
+  }
+
+  async claimForExecution(
+    operationId: string,
+    workerId: string,
+  ): Promise<PaymentOperationRow | null> {
+    return this.repository.transactionWithRetry((tx) =>
+      this.repository.claimOperationById(
+        tx,
+        operationId,
+        workerId,
+        this.config.claimLeaseMs,
+        this.config.maxRetryAttempts,
+      ),
+    );
+  }
+
+  async escalateOperationReview(
+    checkoutId: string,
+    paymentId: string,
+    operationId: string,
+    expectedFence: number,
+    reviewReasonCode: string,
+  ): Promise<boolean> {
+    const updated = await this.repository.transactionWithRetry(async (tx) => {
+      await this.orders.lockCheckout(tx, checkoutId);
+      const lockedPayment = await this.repository.lockPaymentByCheckoutId(
+        tx,
+        checkoutId,
+      );
+      if (!lockedPayment || lockedPayment.id !== paymentId) {
+        return false;
+      }
+
+      const dbNow = await this.repository.readDatabaseTime(tx);
+      const patchedOp = await this.repository.updateOperationWithFence(
+        tx,
+        operationId,
+        expectedFence,
+        {
+          status: 'review_required',
+          claimOwner: null,
+          claimUntil: null,
+          nextAttemptAt: null,
+          lastErrorCode: reviewReasonCode,
+          updatedAt: dbNow,
+        },
+      );
+      if (!patchedOp) {
+        return false;
+      }
+
+      await this.repository.updatePayment(tx, paymentId, {
+        reviewRequired: true,
+        reviewReasonCode,
+        nextReconcileAt: null,
+        updatedAt: dbNow,
+      });
+      return true;
+    });
+
+    if (updated) {
+      this.logger.warn({
+        event: 'payment_review_required',
+        paymentId,
+        checkoutId,
+        provider: this.gateway.provider,
+        outcome: reviewReasonCode,
+      });
+    }
+    return updated;
+  }
+
+  async recordOperationFailure(
+    checkoutId: string,
+    paymentId: string,
+    operationId: string,
+    expectedFence: number,
+    error: unknown,
+  ): Promise<ClassifiedGatewayError & { escalated: boolean }> {
+    const classified = this.classifyError(error);
+
+    const outcome = await this.repository.transactionWithRetry(async (tx) => {
+      await this.orders.lockCheckout(tx, checkoutId);
+      const lockedPayment = await this.repository.lockPaymentByCheckoutId(
+        tx,
+        checkoutId,
+      );
+      if (!lockedPayment || lockedPayment.id !== paymentId) {
+        return { stale: true, escalated: false };
+      }
+
+      const op = await this.repository.readOperationById(tx, operationId);
+      if (!op || op.fenceToken !== expectedFence) {
+        return { stale: true, escalated: false };
+      }
+
+      const dbNow = await this.repository.readDatabaseTime(tx);
+      const canRetry =
+        classified.retryable && this.canReplayOperation(op, dbNow);
+
+      if (!canRetry) {
+        const nextStatus = classified.uncertain
+          ? 'review_required'
+          : 'failed_terminal';
+        const patched = await this.repository.updateOperationWithFence(
+          tx,
+          operationId,
+          expectedFence,
+          {
+            status: nextStatus,
+            claimOwner: null,
+            claimUntil: null,
+            nextAttemptAt: null,
+            lastErrorCode: classified.code,
+            updatedAt: dbNow,
+          },
+        );
+        if (!patched) return { stale: true, escalated: false };
+
+        if (nextStatus === 'review_required') {
+          await this.repository.updatePayment(tx, paymentId, {
+            reviewRequired: true,
+            reviewReasonCode: classified.code,
+            nextReconcileAt: null,
+            updatedAt: dbNow,
+          });
+          return { stale: false, escalated: true };
+        }
+        return { stale: false, escalated: false };
+      }
+
+      const nextAttemptAt = new Date(
+        dbNow.getTime() + computeBackoffMs(op.attemptCount),
+      );
+      const patched = await this.repository.updateOperationWithFence(
+        tx,
+        operationId,
+        expectedFence,
+        {
+          status: classified.uncertain ? 'uncertain' : 'pending',
+          claimOwner: null,
+          claimUntil: null,
+          nextAttemptAt,
+          lastErrorCode: classified.code,
+          updatedAt: dbNow,
+        },
+      );
+      if (!patched) return { stale: true, escalated: false };
+
+      await this.repository.updatePayment(tx, paymentId, {
+        nextReconcileAt: nextAttemptAt,
+        updatedAt: dbNow,
+      });
+      return { stale: false, escalated: false };
+    });
+
+    if (outcome.escalated) {
+      this.logger.warn({
+        event: 'payment_review_required',
+        paymentId,
+        checkoutId,
+        provider: this.gateway.provider,
+        outcome: classified.code,
+      });
+    } else if (!outcome.stale) {
+      this.logger.warn({
+        event: 'payment_reconciliation_failed',
+        paymentId,
+        checkoutId,
+        provider: this.gateway.provider,
+        outcome: classified.code,
+      });
+    }
+
+    return { ...classified, escalated: outcome.escalated };
+  }
+}
