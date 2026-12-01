@@ -1,6 +1,15 @@
 import { getDrizzleToken } from '@nestjs/drizzle';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
 import { stores } from '../../src/modules/stores/stores.tables.js';
+import {
+  account,
+  user,
+  member,
+  organization,
+  session,
+} from '../../src/infrastructure/database/schema/auth.schema.js';
+import { seedMembership } from '../support/auth-fixtures.js';
+import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -82,6 +91,52 @@ describe('merchant application HTTP contract', () => {
       .select()
       .from(stores)
       .where(eq(stores.id, approved.body.approvedStoreId as string));
+    expect(approved.body).toMatchObject({
+      approvedStoreId: store!.id,
+      organizationId: store!.organizationId,
+      status: 'approved',
+      store: {
+        id: store!.id,
+        currency: 'USD',
+        status: 'draft',
+        slug: store!.slug,
+        name: body.proposedStoreName,
+        description: body.businessDescription,
+      },
+    });
+    const retry = await http
+      .post(review + '/' + id + '/approve')
+      .set('Origin', TRUSTED_ORIGIN)
+      .set('Cookie', reviewer)
+      .send({})
+      .expect(200);
+    expect(retry.body).toEqual(approved.body);
+    const ownHistory = await http
+      .get(base + '/me/history?limit=1')
+      .set('Cookie', owner.cookies)
+      .expect(200);
+    expect(ownHistory.body.items.map((row: { id: string }) => row.id)).toEqual([
+      id,
+    ]);
+    const otherHistory = await http
+      .get(base + '/me/history')
+      .set('Cookie', other.cookies)
+      .expect(200);
+    expect(otherHistory.body).toEqual({ items: [], nextCursor: null });
+    await http.get(base + '/me/history').expect(401);
+    await http
+      .get(review + '?status=invalid')
+      .set('Cookie', reviewer)
+      .expect(400);
+    const queue = await http
+      .get(review + '?status=pending')
+      .set('Cookie', reviewer)
+      .expect(200);
+    expect(
+      queue.body.items.every(
+        (row: { status: string }) => row.status === 'pending',
+      ),
+    ).toBe(true);
     const membership = await http
       .get('/api/auth/organization/get-full-organization')
       .query({ organizationId: store!.organizationId })
@@ -89,32 +144,103 @@ describe('merchant application HTTP contract', () => {
       .expect(200);
     const organizationId = store!.organizationId;
     const ownerMember = (membership.body.members as { id: string }[])[0]!;
-    const native = (path: string, body: Record<string, unknown>) =>
-      http
-        .post('/api/auth/organization/' + path)
+    const memberId = await seedMembership(db, {
+      id: randomUUID(),
+      organizationId,
+      userId: other.userId,
+      role: 'member',
+    });
+    for (const role of ['user', 'super_admin']) {
+      await setGlobalRole(db, owner.userId, role);
+      const cookies = await signIn(app, signup('merchant'));
+      const native = (path: string, body: Record<string, unknown>) =>
+        http
+          .post('/api/auth/organization/' + path)
+          .set('Origin', TRUSTED_ORIGIN)
+          .set('Cookie', cookies)
+          .send({ organizationId, ...body });
+      for (const requestedRole of [
+        'owner',
+        'member,owner',
+        ['member', 'owner'],
+      ]) {
+        const promotion = await native('update-member-role', {
+          memberId,
+          role: requestedRole,
+        });
+        expect([400, 403]).toContain(promotion.status);
+        const invite = await native('invite-member', {
+          email: 'invited@onboarding.test',
+          role: requestedRole,
+        });
+        expect([400, 403]).toContain(invite.status);
+      }
+      await native('leave', {}).expect(400);
+      const demotion = await native('update-member-role', {
+        memberId: ownerMember.id,
+        role: 'member',
+      });
+      expect([400, 403]).toContain(demotion.status);
+      const removal = await native('remove-member', {
+        memberIdOrEmail: ownerMember.id,
+      });
+      expect([400, 403]).toContain(removal.status);
+      await native('delete', {}).expect(404);
+      const members = await db
+        .select({ id: member.id, role: member.role })
+        .from(member)
+        .where(eq(member.organizationId, organizationId));
+      expect(members).toEqual(
+        expect.arrayContaining([
+          { id: ownerMember.id, role: 'owner' },
+          { id: memberId, role: 'member' },
+        ]),
+      );
+      await native('invite-member', {
+        email: role + '@invite.test',
+        role: 'member',
+      }).expect(200);
+    }
+    await setGlobalRole(db, owner.userId, 'user');
+    for (const role of ['admin', 'super_admin']) {
+      await setGlobalRole(db, admin.userId, role);
+      const cookies = await signIn(app, signup('reviewer'));
+      await http
+        .post('/api/auth/organization/create')
         .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', cookies)
+        .send({ name: 'Native store', slug: 'native-store' })
+        .expect(403);
+      const before = await db.$count(session, eq(session.userId, owner.userId));
+      await http
+        .post('/api/auth/admin/remove-user')
+        .set('Origin', TRUSTED_ORIGIN)
+        .set('Cookie', cookies)
+        .send({ userId: owner.userId })
+        .expect(403);
+      expect(await db.$count(session, eq(session.userId, owner.userId))).toBe(
+        before,
+      );
+      expect(await db.$count(user, eq(user.id, owner.userId))).toBe(1);
+      expect(await db.$count(account, eq(account.userId, owner.userId))).toBe(
+        1,
+      );
+      expect(
+        await db.$count(organization, eq(organization.id, organizationId)),
+      ).toBe(1);
+      expect(
+        await db.$count(stores, eq(stores.ownerUserId, owner.userId)),
+      ).toBe(1);
+      await http
+        .get(base + '/me')
         .set('Cookie', owner.cookies)
-        .send({ organizationId, ...body });
-    await native('invite-member', {
-      email: 'invited@onboarding.test',
-      role: 'owner',
-    }).expect(403);
-    await native('leave', {}).expect(400);
-    const demotion = await native('update-member-role', {
-      memberId: ownerMember.id,
-      role: 'member',
-    });
-    expect([400, 403]).toContain(demotion.status);
-    const removal = await native('remove-member', {
-      memberIdOrEmail: ownerMember.id,
-    });
-    expect([400, 403]).toContain(removal.status);
-    const deletion = await native('delete', {});
-    expect(deletion.status).toBe(404);
-    await native('invite-member', {
-      email: 'invited@onboarding.test',
-      role: 'member',
-    }).expect(200);
+        .expect(200);
+      await http
+        .get('/api/auth/organization/get-full-organization')
+        .query({ organizationId })
+        .set('Cookie', owner.cookies)
+        .expect(200);
+    }
     expect(membership.body.members).toEqual([
       expect.objectContaining({ role: 'owner', userId: owner.userId }),
     ]);

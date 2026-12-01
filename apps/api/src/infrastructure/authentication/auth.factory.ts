@@ -6,6 +6,7 @@ import {
   GLOBAL_ADMIN_ROLES,
 } from '@repo/authz-policy';
 import { APIError } from 'better-auth/api';
+import { eq } from 'drizzle-orm';
 import { betterAuth } from 'better-auth';
 import { admin, openAPI, organization } from 'better-auth/plugins';
 import type { PinoLogger } from 'nestjs-pino';
@@ -89,6 +90,21 @@ export const createAuth = (
     logger: {
       log: (level) =>
         logger[level]({ event: 'better_auth' }, 'Better Auth event'),
+    },
+
+    databaseHooks: {
+      user: {
+        delete: {
+          before: async (target) => {
+            const memberships = await db
+              .select({ role: schema.member.role })
+              .from(schema.member)
+              .where(eq(schema.member.userId, target.id));
+            for (const membership of memberships)
+              rejectOwnerChange(membership.role);
+          },
+        },
+      },
     },
 
     rateLimit: {

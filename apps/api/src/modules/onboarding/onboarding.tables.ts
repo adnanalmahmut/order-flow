@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 import {
   check,
   foreignKey,
+  index,
   pgTable,
   text,
   timestamp,
@@ -39,6 +40,17 @@ export const merchantApplications = pgTable(
       .defaultNow(),
   },
   (t) => [
+    index('application_created_page').on(t.createdAt.desc(), t.id.desc()),
+    index('application_status_page').on(
+      t.status,
+      t.createdAt.desc(),
+      t.id.desc(),
+    ),
+    index('application_applicant_page').on(
+      t.applicantUserId,
+      t.createdAt.desc(),
+      t.id.desc(),
+    ),
     uniqueIndex('application_open_applicant')
       .on(t.applicantUserId)
       .where(sql`${t.status} in ('pending','approved')`),

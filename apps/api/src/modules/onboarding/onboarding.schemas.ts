@@ -43,7 +43,27 @@ export const applicationPageSchema = z.object({
   nextCursor: z.uuid().nullable(),
 });
 
-export const applicationQuerySchema = z.strictObject({
+export const historyQuerySchema = z.strictObject({
   cursor: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export const applicationQuerySchema = historyQuerySchema.extend({
+  status: applicationSchema.shape.status.optional(),
+});
+
+export const approvalSchema = applicationSchema.extend({
+  status: z.literal('approved'),
+  approvedStoreId: z.uuid(),
+  reviewerUserId: z.string(),
+  reviewedAt: z.iso.datetime(),
+  organizationId: z.string(),
+  store: z.object({
+    id: z.uuid(),
+    slug: z.string(),
+    name: z.string(),
+    description: z.string(),
+    currency: z.literal('USD'),
+    status: z.literal('draft'),
+  }),
 });

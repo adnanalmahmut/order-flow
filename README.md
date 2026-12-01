@@ -101,4 +101,4 @@ pnpm dev:api
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — System boundaries, layer rules, database ownership, and runtime pipeline
 - [AGENTS.md](./AGENTS.md) — Repository engineering and security rules
 - [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
-- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0006`)
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0010`)
