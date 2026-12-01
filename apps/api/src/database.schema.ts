@@ -7,6 +7,10 @@ import {
   products,
   productImages,
 } from './modules/catalog/catalog.tables.js';
+import {
+  inventoryItems,
+  inventoryMovements,
+} from './modules/inventory/inventory.tables.js';
 import { stores } from './modules/stores/stores.tables.js';
 
 /**
@@ -21,10 +25,29 @@ export const databaseSchema = {
   categories,
   products,
   productImages,
+  inventoryItems,
+  inventoryMovements,
   stores,
 };
 
 export const appRelations = defineRelations(databaseSchema, (r) => ({
+  inventoryItems: {
+    product: r.one.products({
+      from: [
+        r.inventoryItems.productId,
+        r.inventoryItems.organizationId,
+        r.inventoryItems.storeId,
+      ],
+      to: [r.products.id, r.products.organizationId, r.products.storeId],
+    }),
+    movements: r.many.inventoryMovements(),
+  },
+  inventoryMovements: {
+    item: r.one.inventoryItems({
+      from: r.inventoryMovements.productId,
+      to: r.inventoryItems.productId,
+    }),
+  },
   stores: {
     products: r.many.products(),
     organization: r.one.organization({

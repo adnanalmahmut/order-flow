@@ -1,0 +1,667 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "0ccc382a-1538-484c-accd-d960f6c53d83",
+  "prevIds": [
+    "321e9e44-b784-4984-8408-5a3a3cc86823"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_items"
+      ],
+      "writes": [
+        "s|tbl|public.inventory_items",
+        "n|tbl|public.inventory_items",
+        "e|tbl|public.inventory_items",
+        "n|rel|public.inventory_items",
+        "n|type|public.inventory_items",
+        "n|rel|public.inventory_items_pkey",
+        "n|rel|public.inventory_tenant_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_movements"
+      ],
+      "writes": [
+        "s|tbl|public.inventory_movements",
+        "n|tbl|public.inventory_movements",
+        "e|tbl|public.inventory_movements",
+        "n|rel|public.inventory_movements",
+        "n|type|public.inventory_movements",
+        "n|rel|public.inventory_movements_pkey",
+        "n|rel|public.inventory_operation",
+        "n|rel|public.inventory_product_version"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "products"
+      ],
+      "writes": [
+        "s|uq|public.products.product_tenant_key",
+        "n|uq|public.products.product_tenant_key",
+        "e|uq|public.products.product_tenant_key",
+        "n|con|public.products.product_tenant_key",
+        "n|rel|public.product_tenant_key"
+      ],
+      "reads": [
+        "n|tbl|public.products",
+        "n|sch|public",
+        "n|col|public.products.id",
+        "n|col|public.products.organization_id",
+        "n|col|public.products.store_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_items"
+      ],
+      "writes": [
+        "s|fk|public.inventory_items.inventory_product_tenant_fk",
+        "n|fk|public.inventory_items.inventory_product_tenant_fk",
+        "e|fk|public.inventory_items.inventory_product_tenant_fk",
+        "n|con|public.inventory_items.inventory_product_tenant_fk"
+      ],
+      "reads": [
+        "n|tbl|public.inventory_items",
+        "n|sch|public",
+        "n|tbl|public.products",
+        "n|sch|public",
+        "n|col|public.inventory_items.product_id",
+        "n|col|public.inventory_items.organization_id",
+        "n|col|public.inventory_items.store_id",
+        "n|col|public.products.id",
+        "n|col|public.products.organization_id",
+        "n|col|public.products.store_id",
+        "e|uniqueness|public.products.id.organization_id.store_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_movements"
+      ],
+      "writes": [
+        "s|fk|public.inventory_movements.inventory_movements_actor_user_id_user_id_fkey",
+        "n|fk|public.inventory_movements.inventory_movements_actor_user_id_user_id_fkey",
+        "e|fk|public.inventory_movements.inventory_movements_actor_user_id_user_id_fkey",
+        "n|con|public.inventory_movements.inventory_movements_actor_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.inventory_movements",
+        "n|sch|public",
+        "n|tbl|auth.user",
+        "n|sch|auth",
+        "n|col|public.inventory_movements.actor_user_id",
+        "n|col|auth.user.id",
+        "e|uniqueness|auth.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_movements"
+      ],
+      "writes": [
+        "s|fk|public.inventory_movements.movement_inventory_tenant_fk",
+        "n|fk|public.inventory_movements.movement_inventory_tenant_fk",
+        "e|fk|public.inventory_movements.movement_inventory_tenant_fk",
+        "n|con|public.inventory_movements.movement_inventory_tenant_fk"
+      ],
+      "reads": [
+        "n|tbl|public.inventory_movements",
+        "n|sch|public",
+        "n|tbl|public.inventory_items",
+        "n|sch|public",
+        "n|col|public.inventory_movements.product_id",
+        "n|col|public.inventory_movements.organization_id",
+        "n|col|public.inventory_movements.store_id",
+        "n|col|public.inventory_items.product_id",
+        "n|col|public.inventory_items.organization_id",
+        "n|col|public.inventory_items.store_id",
+        "e|uniqueness|public.inventory_items.organization_id.product_id.store_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "inventory_items",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "inventory_movements",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "product_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "organization_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "store_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "on_hand",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "reserved",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "version",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "product_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "organization_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "store_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "operation_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "quantity_change",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "before_quantity",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "after_quantity",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "version",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "actor_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "inventory_product_tenant_fk",
+        "nameExplicit": true,
+        "columns": [
+          "product_id",
+          "organization_id",
+          "store_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "products",
+        "columnsTo": [
+          "id",
+          "organization_id",
+          "store_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "inventory_movements_actor_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "actor_user_id"
+        ],
+        "schemaTo": "auth",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "movement_inventory_tenant_fk",
+        "nameExplicit": true,
+        "columns": [
+          "product_id",
+          "organization_id",
+          "store_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "inventory_items",
+        "columnsTo": [
+          "product_id",
+          "organization_id",
+          "store_id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "inventory_items_pkey",
+        "columns": [
+          "product_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "inventory_movements_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "products",
+        "name": "product_tenant_key",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "organization_id",
+          "store_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "inventory_tenant_key",
+        "nameExplicit": true,
+        "columns": [
+          "product_id",
+          "organization_id",
+          "store_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "inventory_operation",
+        "nameExplicit": true,
+        "columns": [
+          "organization_id",
+          "operation_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "inventory_product_version",
+        "nameExplicit": true,
+        "columns": [
+          "product_id",
+          "version"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_items",
+        "name": "inventory_quantity_bounds",
+        "value": "\"on_hand\">=0 and \"reserved\">=0 and \"reserved\"<=\"on_hand\" and \"version\">=0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_movements",
+        "name": "movement_quantities",
+        "value": "\"version\">0 and \"before_quantity\">=0 and \"after_quantity\">=0 and \"after_quantity\"::bigint-\"before_quantity\"=\"quantity_change\" and ((\"type\"='increase' and \"quantity_change\">0) or (\"type\"='decrease' and \"quantity_change\"<0))",
+        "entityType": "checks"
+      }
+    }
+  ]
+}
