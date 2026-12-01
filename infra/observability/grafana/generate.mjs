@@ -1,0 +1,1136 @@
+// Generates the provisioned Grafana dashboards and alert rules.
+// Run: node infra/observability/grafana/generate.mjs
+// Metric names are the Prometheus translations verified against
+// grafana/otel-lgtm (see docs/observability/metrics-catalog.md).
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const API = 'job="orderflow/orderflow-api"';
+const WORKER = 'job="orderflow/orderflow-worker"';
+const PROM = { type: 'prometheus', uid: 'prometheus' };
+const RUNBOOKS =
+  'https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks';
+
+let panelId = 0;
+function panel(title, exprs, opts = {}) {
+  panelId += 1;
+  const targets = (Array.isArray(exprs) ? exprs : [exprs]).map((e, i) => ({
+    datasource: PROM,
+    refId: String.fromCharCode(65 + i),
+    expr: typeof e === 'string' ? e : e.expr,
+    legendFormat: typeof e === 'string' ? '' : (e.legend ?? ''),
+  }));
+  return {
+    id: panelId,
+    type: opts.type ?? 'timeseries',
+    title,
+    description: opts.description ?? '',
+    datasource: PROM,
+    gridPos: {
+      x: opts.x ?? 0,
+      y: opts.y ?? 0,
+      w: opts.w ?? 12,
+      h: opts.h ?? 8,
+    },
+    targets,
+    fieldConfig: {
+      defaults: {
+        unit: opts.unit ?? 'short',
+        ...(opts.thresholds
+          ? {
+              thresholds: {
+                mode: 'absolute',
+                steps: opts.thresholds.map(([value, color]) => ({
+                  value,
+                  color,
+                })),
+              },
+              color: { mode: 'thresholds' },
+            }
+          : {}),
+        ...(opts.min !== undefined ? { min: opts.min } : {}),
+        ...(opts.max !== undefined ? { max: opts.max } : {}),
+      },
+      overrides: [],
+    },
+    options:
+      (opts.type ?? 'timeseries') === 'timeseries'
+        ? {
+            legend: {
+              displayMode: 'table',
+              placement: 'bottom',
+              calcs: ['lastNotNull', 'max'],
+            },
+            tooltip: { mode: 'multi' },
+          }
+        : opts.type === 'stat'
+          ? {
+              reduceOptions: {
+                calcs: ['lastNotNull'],
+                fields: '',
+                values: false,
+              },
+              colorMode: 'background',
+              graphMode: 'none',
+            }
+          : {},
+  };
+}
+
+function layout(panels, columns = 2) {
+  const width = 24 / columns;
+  return panels.map((p, i) => {
+    const w = p.gridPos.w === 12 ? width : p.gridPos.w;
+    return {
+      ...p,
+      gridPos: {
+        ...p.gridPos,
+        w,
+        x: (i % columns) * width,
+        y: Math.floor(i / columns) * p.gridPos.h,
+      },
+    };
+  });
+}
+
+function dashboard(uid, title, description, panels, extra = {}) {
+  return {
+    uid,
+    title,
+    description,
+    tags: ['orderflow', 'observability'],
+    timezone: 'browser',
+    schemaVersion: 39,
+    version: 1,
+    editable: true,
+    refresh: '30s',
+    time: { from: 'now-1h', to: 'now' },
+    templating: { list: [] },
+    annotations: { list: [] },
+    links: [
+      {
+        title: 'OrderFlow dashboards',
+        type: 'dashboards',
+        tags: ['orderflow'],
+        asDropdown: true,
+        includeVars: false,
+        keepTime: true,
+      },
+    ],
+    panels,
+    ...extra,
+  };
+}
+
+const q = (expr, legend) => ({ expr, legend });
+const p95 = (metric, selector, by = '') =>
+  `histogram_quantile(0.95, sum by (le${by ? `, ${by}` : ''}) (rate(${metric}_bucket{${selector}}[$__rate_interval])))`;
+const availability = (window) =>
+  `1 - (sum(increase(http_server_request_duration_seconds_count{${API},http_response_status_code=~"5.."}[${window}])) / sum(increase(http_server_request_duration_seconds_count{${API}}[${window}])))`;
+const errorRatio = (window) =>
+  `sum(rate(http_server_request_duration_seconds_count{${API},http_response_status_code=~"5.."}[${window}])) / sum(rate(http_server_request_duration_seconds_count{${API}}[${window}]))`;
+const poolUtilization = `max by (instance, job) (sum by (instance, job) (db_client_connection_count{db_client_connection_state="used"}) / sum by (instance, job) (db_client_connection_max))`;
+const CHECKOUT = `${API},http_route="/api/v1/checkouts",http_request_method="POST",http_response_status_code=~"2.."`;
+
+// --- Dashboards --------------------------------------------------------------
+panelId = 0;
+const overview = dashboard(
+  'orderflow-01-overview',
+  '01 — System Overview',
+  'Availability, throughput, errors, latency, worker health and infrastructure status.',
+  layout([
+    panel('API availability (30d, 5xx)', availability('30d'), {
+      type: 'stat',
+      unit: 'percentunit',
+      thresholds: [
+        [null, 'red'],
+        [0.995, 'green'],
+      ],
+    }),
+    panel(
+      'Request rate',
+      q(
+        `sum by (job) (rate(http_server_request_duration_seconds_count{${API}}[$__rate_interval]))`,
+        '{{job}}',
+      ),
+      { unit: 'reqps' },
+    ),
+    panel('5xx error ratio', q(errorRatio('$__rate_interval'), 'error ratio'), {
+      unit: 'percentunit',
+    }),
+    panel(
+      'API latency p95 (all routes)',
+      q(p95('http_server_request_duration_seconds', API), 'p95'),
+      { unit: 's' },
+    ),
+    panel(
+      'Running instances',
+      q(
+        'count by (job) (target_info{service_namespace="orderflow"})',
+        '{{job}}',
+      ),
+      { type: 'stat' },
+    ),
+    panel(
+      'Worker heartbeat age',
+      q(
+        `time() - max by (instance) (orderflow_worker_heartbeat_seconds{${WORKER}})`,
+        '{{instance}}',
+      ),
+      {
+        unit: 's',
+        thresholds: [
+          [null, 'green'],
+          [120, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'PostgreSQL pool utilization',
+      q(poolUtilization, '{{job}} {{instance}}'),
+      { unit: 'percentunit', max: 1 },
+    ),
+    panel('Redis errors / connection errors', [
+      q(
+        'sum by (job) (rate(redis_client_errors_total[$__rate_interval]))',
+        'app redis {{job}}',
+      ),
+      q(
+        'sum by (job) (rate(orderflow_redis_connection_errors_total[$__rate_interval]))',
+        'queue redis {{job}}',
+      ),
+    ]),
+    panel(
+      'Oldest eligible outbox work',
+      q('max(orderflow_outbox_oldest_eligible_age_seconds)', 'oldest eligible'),
+      { unit: 's' },
+    ),
+    panel(
+      'Dead-lettered deliveries',
+      q('max(orderflow_outbox_dead_lettered)', 'dead letters'),
+      {
+        type: 'stat',
+        thresholds: [
+          [null, 'green'],
+          [1, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'Gateway circuit state',
+      q(
+        'max by (orderflow_circuit_state) (orderflow_gateway_circuit_state)',
+        '{{orderflow_circuit_state}}',
+      ),
+    ),
+    panel(
+      'Process CPU (cores)',
+      q(
+        'sum by (job, instance) (rate(process_cpu_time_seconds_total{service_namespace="orderflow"}[$__rate_interval]))',
+        '{{job}} {{instance}}',
+      ),
+    ),
+  ]),
+);
+
+panelId = 0;
+const http = dashboard(
+  'orderflow-02-http',
+  '02 — HTTP API',
+  'RED metrics, endpoint latency, status codes, slow requests and error distribution.',
+  layout([
+    panel(
+      'Requests by route',
+      q(
+        `sum by (http_route, http_request_method) (rate(http_server_request_duration_seconds_count{${API}}[$__rate_interval]))`,
+        '{{http_request_method}} {{http_route}}',
+      ),
+      { unit: 'reqps' },
+    ),
+    panel(
+      'Status codes',
+      q(
+        `sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count{${API}}[$__rate_interval]))`,
+        '{{http_response_status_code}}',
+      ),
+      { unit: 'reqps' },
+    ),
+    panel(
+      '5xx by route',
+      q(
+        `sum by (http_route) (rate(http_server_request_duration_seconds_count{${API},http_response_status_code=~"5.."}[$__rate_interval]))`,
+        '{{http_route}}',
+      ),
+      { unit: 'reqps' },
+    ),
+    panel(
+      '4xx by route (client and business rejections)',
+      q(
+        `sum by (http_route, http_response_status_code) (rate(http_server_request_duration_seconds_count{${API},http_response_status_code=~"4.."}[$__rate_interval]))`,
+        '{{http_route}} {{http_response_status_code}}',
+      ),
+      { unit: 'reqps' },
+    ),
+    panel(
+      'Latency p95 by route',
+      q(
+        p95('http_server_request_duration_seconds', API, 'http_route'),
+        '{{http_route}}',
+      ),
+      { unit: 's' },
+    ),
+    panel(
+      'Latency p50 / p95 / p99',
+      [
+        q(
+          `histogram_quantile(0.50, sum by (le) (rate(http_server_request_duration_seconds_bucket{${API}}[$__rate_interval])))`,
+          'p50',
+        ),
+        q(p95('http_server_request_duration_seconds', API), 'p95'),
+        q(
+          `histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{${API}}[$__rate_interval])))`,
+          'p99',
+        ),
+      ],
+      { unit: 's' },
+    ),
+    panel(
+      'Slowest routes (p95, top 10)',
+      q(
+        `topk(10, ${p95('http_server_request_duration_seconds', API, 'http_route')})`,
+        '{{http_route}}',
+      ),
+      { unit: 's', type: 'bargauge' },
+    ),
+    panel(
+      'Checkout creation p95 (objective 300 ms)',
+      q(
+        p95('http_server_request_duration_seconds', CHECKOUT),
+        'POST /api/v1/checkouts',
+      ),
+      {
+        unit: 's',
+        thresholds: [
+          [null, 'green'],
+          [0.3, 'orange'],
+          [0.5, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'Active requests',
+      q(
+        `sum by (instance) (http_server_active_requests{${API}})`,
+        '{{instance}}',
+      ),
+    ),
+    panel(
+      'Outbound provider calls p95',
+      q(
+        p95(
+          'http_client_request_duration_seconds',
+          'service_namespace="orderflow"',
+          'server_address',
+        ),
+        '{{server_address}}',
+      ),
+      { unit: 's' },
+    ),
+  ]),
+);
+
+panelId = 0;
+const dataStores = dashboard(
+  'orderflow-03-data',
+  '03 — Database & Redis',
+  'Pool saturation, waiting connections, database retries, Redis latency and failures.',
+  layout([
+    panel('Pool connections (used / idle / max)', [
+      q(
+        'sum by (job, instance, db_client_connection_state) (db_client_connection_count)',
+        '{{job}} {{db_client_connection_state}}',
+      ),
+      q('sum by (job, instance) (db_client_connection_max)', '{{job}} max'),
+    ]),
+    panel('Pool utilization', q(poolUtilization, '{{job}} {{instance}}'), {
+      unit: 'percentunit',
+      max: 1,
+      thresholds: [
+        [null, 'green'],
+        [0.85, 'red'],
+      ],
+    }),
+    panel(
+      'Waiting connection requests',
+      q(
+        'sum by (job, instance) (db_client_connection_pending_requests)',
+        '{{job}} {{instance}}',
+      ),
+    ),
+    panel(
+      'Connection acquisition p95',
+      q(
+        p95(
+          'orderflow_db_pool_acquire_duration_seconds',
+          'service_namespace="orderflow"',
+          'job',
+        ),
+        '{{job}}',
+      ),
+      { unit: 's' },
+    ),
+    panel(
+      'PostgreSQL operation p95 by operation',
+      q(
+        p95(
+          'db_client_operation_duration_seconds',
+          'db_system_name="postgresql"',
+          'db_operation_name',
+        ),
+        '{{db_operation_name}}',
+      ),
+      { unit: 's' },
+    ),
+    panel(
+      'Transaction retries / exhausted',
+      [
+        q(
+          'sum by (orderflow_db_scope, orderflow_db_retry_reason) (rate(orderflow_db_transaction_retries_total[$__rate_interval]))',
+          'retry {{orderflow_db_scope}} {{orderflow_db_retry_reason}}',
+        ),
+        q(
+          'sum by (orderflow_db_scope) (rate(orderflow_db_transaction_failures_total[$__rate_interval]))',
+          'exhausted {{orderflow_db_scope}}',
+        ),
+      ],
+      { unit: 'ops' },
+    ),
+    panel(
+      'Redis command p95 (application Redis)',
+      q(
+        p95(
+          'db_client_operation_duration_seconds',
+          'db_system_name="redis"',
+          'db_operation_name',
+        ),
+        '{{db_operation_name}}',
+      ),
+      { unit: 's' },
+    ),
+    panel(
+      'Queue enqueue p95 (BullMQ Redis)',
+      q(
+        p95(
+          'orderflow_queue_enqueue_duration_seconds',
+          'service_namespace="orderflow"',
+          'messaging_destination_name',
+        ),
+        '{{messaging_destination_name}}',
+      ),
+      { unit: 's' },
+    ),
+    panel('Redis errors', [
+      q(
+        'sum by (job, error_type) (rate(redis_client_errors_total[$__rate_interval]))',
+        'app {{job}} {{error_type}}',
+      ),
+      q(
+        'sum by (job) (rate(orderflow_redis_connection_errors_total[$__rate_interval]))',
+        'queue {{job}}',
+      ),
+    ]),
+    panel(
+      'Redis connections',
+      q('sum by (job) (redis_client_connection_count)', '{{job}}'),
+    ),
+  ]),
+);
+
+panelId = 0;
+const workers = dashboard(
+  'orderflow-04-workers',
+  '04 — Workers & Messaging',
+  'Queue backlog, eligible work age, scheduler health, retries, leases and dead letters. Global backlog gauges are aggregated with max().',
+  layout([
+    panel(
+      'Queue occupancy (snapshot)',
+      q(
+        'max by (messaging_destination_name, orderflow_queue_state) (orderflow_queue_jobs)',
+        '{{messaging_destination_name}} {{orderflow_queue_state}}',
+      ),
+    ),
+    panel(
+      'Job outcomes (cumulative rate)',
+      q(
+        'sum by (messaging_destination_name, orderflow_queue_job_outcome) (rate(orderflow_queue_job_outcomes_total[$__rate_interval]))',
+        '{{messaging_destination_name}} {{orderflow_queue_job_outcome}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Job duration p95',
+      q(
+        p95(
+          'orderflow_queue_job_duration_seconds',
+          WORKER,
+          'messaging_destination_name',
+        ),
+        '{{messaging_destination_name}}',
+      ),
+      { unit: 's' },
+    ),
+    panel(
+      'Worker concurrency utilization',
+      q(
+        'sum by (instance, messaging_destination_name) (orderflow_queue_worker_active_jobs) / sum by (instance, messaging_destination_name) (orderflow_queue_worker_concurrency)',
+        '{{instance}} {{messaging_destination_name}}',
+      ),
+      { unit: 'percentunit', max: 1 },
+    ),
+    panel(
+      'Stalled jobs',
+      q(
+        'sum by (messaging_destination_name) (increase(orderflow_queue_job_stalled_total[$__rate_interval]))',
+        '{{messaging_destination_name}}',
+      ),
+    ),
+    panel('Outbox eligible / dead-lettered', [
+      q('max(orderflow_outbox_eligible)', 'eligible'),
+      q('max(orderflow_outbox_dead_lettered)', 'dead lettered'),
+    ]),
+    panel(
+      'Oldest eligible outbox delivery',
+      q('max(orderflow_outbox_oldest_eligible_age_seconds)', 'age'),
+      {
+        unit: 's',
+        thresholds: [
+          [null, 'green'],
+          [30, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'Eligible dispatch latency p95 (objective 5 s)',
+      q(p95('orderflow_outbox_dispatch_latency_seconds', WORKER), 'p95'),
+      { unit: 's' },
+    ),
+    panel(
+      'Messaging events',
+      q(
+        'sum by (orderflow_messaging_event) (rate(orderflow_messaging_events_total[$__rate_interval]))',
+        '{{orderflow_messaging_event}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Worker loop duration p95',
+      q(
+        p95(
+          'orderflow_worker_loop_duration_seconds',
+          WORKER,
+          'orderflow_worker_loop',
+        ),
+        '{{orderflow_worker_loop}}',
+      ),
+      { unit: 's' },
+    ),
+    panel(
+      'Worker loop failures',
+      q(
+        'sum by (orderflow_worker_loop) (rate(orderflow_worker_loop_failures_total[$__rate_interval]))',
+        '{{orderflow_worker_loop}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Backlog observation freshness',
+      q(
+        'time() - max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds)',
+        '{{orderflow_backlog_source}}',
+      ),
+      {
+        unit: 's',
+        thresholds: [
+          [null, 'green'],
+          [120, 'red'],
+        ],
+      },
+    ),
+    panel('Payment operations pending / overdue', [
+      q('max(orderflow_payment_operations_pending)', 'pending'),
+      q('max(orderflow_payment_operations_overdue)', 'overdue'),
+    ]),
+    panel('Checkout expirations overdue', [
+      q('max(orderflow_checkout_expiration_overdue)', 'overdue'),
+      q(
+        'max(orderflow_checkout_expiration_oldest_overdue_age_seconds)',
+        'oldest lateness (s)',
+      ),
+    ]),
+  ]),
+);
+
+panelId = 0;
+const commerce = dashboard(
+  'orderflow-05-commerce',
+  '05 — Commerce & Payments',
+  'Checkout outcomes, captures, applied payments, pending refunds, reconciliation and review states. Committed transitions only; not a financial ledger.',
+  layout([
+    panel(
+      'Checkout transitions',
+      q(
+        'sum by (orderflow_transition) (rate(orderflow_checkout_transitions_total[$__rate_interval]))',
+        '{{orderflow_transition}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Inventory outcomes',
+      q(
+        'sum by (orderflow_outcome) (rate(orderflow_inventory_outcomes_total[$__rate_interval]))',
+        '{{orderflow_outcome}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Payment transitions',
+      q(
+        'sum by (orderflow_transition) (rate(orderflow_payment_transitions_total[$__rate_interval]))',
+        '{{orderflow_transition}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Refund transitions',
+      q(
+        'sum by (orderflow_transition) (rate(orderflow_refund_transitions_total[$__rate_interval]))',
+        '{{orderflow_transition}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel('Pending refunds / oldest age', [
+      q('max(orderflow_refund_pending)', 'pending'),
+      q('max(orderflow_refund_oldest_pending_age_seconds)', 'oldest (s)'),
+    ]),
+    panel(
+      'Payments requiring review',
+      q('max(orderflow_payment_review_required)', 'review required'),
+      {
+        type: 'stat',
+        thresholds: [
+          [null, 'green'],
+          [1, 'orange'],
+        ],
+      },
+    ),
+    panel(
+      'Reconciliation outcomes',
+      q(
+        'sum by (orderflow_outcome) (rate(orderflow_payment_reconciliations_total[$__rate_interval]))',
+        '{{orderflow_outcome}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Gateway calls by outcome',
+      q(
+        'sum by (orderflow_payment_provider, orderflow_gateway_outcome) (rate(orderflow_gateway_calls_total[$__rate_interval]))',
+        '{{orderflow_payment_provider}} {{orderflow_gateway_outcome}}',
+      ),
+      { unit: 'ops' },
+    ),
+    panel(
+      'Gateway latency p95',
+      q(
+        p95(
+          'orderflow_gateway_call_duration_seconds',
+          'service_namespace="orderflow"',
+          'orderflow_payment_provider',
+        ),
+        '{{orderflow_payment_provider}}',
+      ),
+      { unit: 's' },
+    ),
+    panel('Circuit breaker', [
+      q(
+        'max by (orderflow_circuit_state) (orderflow_gateway_circuit_state)',
+        'state {{orderflow_circuit_state}}',
+      ),
+      q(
+        'sum(rate(orderflow_gateway_circuit_rejections_total[$__rate_interval]))',
+        'rejections/s',
+      ),
+    ]),
+    panel(
+      'Checkout expiration lateness p95 (objective 30 s)',
+      q(
+        p95(
+          'orderflow_checkout_expiration_lateness_seconds',
+          'service_namespace="orderflow"',
+        ),
+        'p95',
+      ),
+      { unit: 's' },
+    ),
+    panel(
+      'Checkout creation p95',
+      q(p95('http_server_request_duration_seconds', CHECKOUT), 'p95'),
+      { unit: 's' },
+    ),
+  ]),
+);
+
+panelId = 0;
+const slo = dashboard(
+  'orderflow-06-slo',
+  '06 — SLO & Reliability',
+  'Service indicators, error budgets, SLO compliance, overdue work and active alerts. Latency targets are hypotheses until validated.',
+  layout([
+    panel('Availability 30d (target 99.5 %)', availability('30d'), {
+      type: 'stat',
+      unit: 'percentunit',
+      thresholds: [
+        [null, 'red'],
+        [0.995, 'green'],
+      ],
+    }),
+    panel(
+      'Error budget remaining (30d)',
+      `1 - ((${availability('30d').replace(/^1 - /, '')}) / 0.005)`,
+      {
+        type: 'stat',
+        unit: 'percentunit',
+        thresholds: [
+          [null, 'red'],
+          [0.25, 'orange'],
+          [0.5, 'green'],
+        ],
+      },
+    ),
+    panel(
+      'Burn rate (1h / 6h) vs 0.5 % budget',
+      [
+        q(`(${errorRatio('1h')}) / 0.005`, '1h burn'),
+        q(`(${errorRatio('6h')}) / 0.005`, '6h burn'),
+      ],
+      {
+        thresholds: [
+          [null, 'green'],
+          [6, 'orange'],
+          [14.4, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'Checkout creation p95 vs 300 ms',
+      q(p95('http_server_request_duration_seconds', CHECKOUT), 'p95'),
+      {
+        unit: 's',
+        thresholds: [
+          [null, 'green'],
+          [0.3, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'Eligible dispatch p95 vs 5 s',
+      q(p95('orderflow_outbox_dispatch_latency_seconds', WORKER), 'p95'),
+      {
+        unit: 's',
+        thresholds: [
+          [null, 'green'],
+          [5, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'Expiration lateness p95 vs 30 s',
+      q(
+        p95(
+          'orderflow_checkout_expiration_lateness_seconds',
+          'service_namespace="orderflow"',
+        ),
+        'p95',
+      ),
+      {
+        unit: 's',
+        thresholds: [
+          [null, 'green'],
+          [30, 'red'],
+        ],
+      },
+    ),
+    panel(
+      'Financial invariant guards (must be 0)',
+      q(
+        'max by (orderflow_invariant) (orderflow_invariant_unguarded)',
+        '{{orderflow_invariant}}',
+      ),
+      {
+        type: 'stat',
+        thresholds: [
+          [null, 'green'],
+          [1, 'red'],
+        ],
+      },
+    ),
+    panel('Overdue durable work', [
+      q(
+        'max(orderflow_outbox_oldest_eligible_age_seconds)',
+        'oldest eligible outbox (s)',
+      ),
+      q(
+        'max(orderflow_checkout_expiration_oldest_overdue_age_seconds)',
+        'oldest overdue expiration (s)',
+      ),
+      q('max(orderflow_payment_operations_overdue)', 'overdue payment ops'),
+      q(
+        'max(orderflow_refund_oldest_pending_age_seconds)',
+        'oldest pending refund (s)',
+      ),
+    ]),
+    {
+      ...panel('Active alerts', [], { type: 'alertlist' }),
+      targets: [],
+      options: {
+        showOptions: 'current',
+        maxItems: 20,
+        sortOrder: 1,
+        dashboardAlerts: false,
+        alertName: '',
+        dashboardTitle: '',
+        tags: [],
+        stateFilter: { firing: true, pending: true, noData: true, error: true },
+      },
+    },
+  ]),
+);
+
+// --- Alert rules (Grafana unified alerting provisioning) -------------------------
+function rule(
+  uid,
+  title,
+  expr,
+  {
+    threshold,
+    op = 'gt',
+    forDuration,
+    severity,
+    noData = 'OK',
+    summary,
+    description,
+    runbook,
+  },
+) {
+  return {
+    uid,
+    title,
+    condition: 'C',
+    data: [
+      {
+        refId: 'A',
+        relativeTimeRange: { from: 600, to: 0 },
+        datasourceUid: 'prometheus',
+        model: {
+          refId: 'A',
+          expr,
+          instant: true,
+          intervalMs: 1000,
+          maxDataPoints: 43200,
+        },
+      },
+      {
+        refId: 'B',
+        datasourceUid: '__expr__',
+        model: {
+          refId: 'B',
+          type: 'reduce',
+          expression: 'A',
+          reducer: 'last',
+          settings: { mode: 'dropNN' },
+        },
+      },
+      {
+        refId: 'C',
+        datasourceUid: '__expr__',
+        model: {
+          refId: 'C',
+          type: 'threshold',
+          expression: 'B',
+          conditions: [{ evaluator: { type: op, params: [threshold] } }],
+        },
+      },
+    ],
+    noDataState: noData,
+    execErrState: 'Error',
+    for: forDuration,
+    labels: { severity, service: 'orderflow' },
+    annotations: {
+      summary,
+      description,
+      runbook_url: `${RUNBOOKS}/${runbook}.md`,
+    },
+    isPaused: false,
+  };
+}
+
+const alertRules = {
+  apiVersion: 1,
+  groups: [
+    {
+      orgId: 1,
+      name: 'orderflow-api',
+      folder: 'OrderFlow',
+      interval: '1m',
+      rules: [
+        rule(
+          'of-api-error-rate',
+          'API error rate high',
+          `(${errorRatio('5m')}) and on() (sum(rate(http_server_request_duration_seconds_count{${API}}[5m])) > 0.1)`,
+          {
+            threshold: 0.01,
+            forDuration: '5m',
+            severity: 'critical',
+            summary: 'API 5xx ratio above 1 % for 5 minutes',
+            description:
+              'Server errors exceed 1 % of requests with at least 0.1 req/s. Business rejections (4xx) are excluded. No traffic evaluates as OK; missing telemetry is covered by the telemetry-missing alert.',
+            runbook: 'api-errors',
+          },
+        ),
+        rule(
+          'of-checkout-latency',
+          'Checkout latency high',
+          `${p95('http_server_request_duration_seconds', CHECKOUT).replaceAll('$__rate_interval', '5m')} and on() (sum(rate(http_server_request_duration_seconds_count{${CHECKOUT}}[10m])) > 0.02)`,
+          {
+            threshold: 0.5,
+            forDuration: '10m',
+            severity: 'warning',
+            summary: 'Checkout creation p95 above 500 ms for 10 minutes',
+            description:
+              'Successful checkout creation p95 exceeds 500 ms (objective 300 ms). Requires sufficient traffic.',
+            runbook: 'database-saturation',
+          },
+        ),
+        rule(
+          'of-db-pool-saturation',
+          'Database pool saturation',
+          poolUtilization,
+          {
+            threshold: 0.85,
+            forDuration: '5m',
+            severity: 'warning',
+            summary: 'PostgreSQL pool above 85 % utilization for 5 minutes',
+            description: 'Used connections / pool max per instance.',
+            runbook: 'database-saturation',
+          },
+        ),
+      ],
+    },
+    {
+      orgId: 1,
+      name: 'orderflow-durable-work',
+      folder: 'OrderFlow',
+      interval: '1m',
+      rules: [
+        rule(
+          'of-outbox-overdue',
+          'Outbox backlog overdue',
+          'max(orderflow_outbox_oldest_eligible_age_seconds)',
+          {
+            threshold: 30,
+            forDuration: '2m',
+            severity: 'warning',
+            summary:
+              'Oldest eligible outbox delivery older than 30 s for 2 minutes',
+            description:
+              'Eligible deliveries (available and not backing off) are not being dispatched. Future-scheduled deliveries are excluded.',
+            runbook: 'outbox-backlog',
+          },
+        ),
+        rule(
+          'of-expiration-overdue',
+          'Checkout expiration overdue',
+          'max(orderflow_checkout_expiration_oldest_overdue_age_seconds)',
+          {
+            threshold: 60,
+            forDuration: '1m',
+            severity: 'warning',
+            summary: 'Pending checkout past its deadline by more than 60 s',
+            description:
+              'Reservations are held beyond their expiration; inventory stays reserved.',
+            runbook: 'worker-stalled',
+          },
+        ),
+        rule(
+          'of-dead-letters',
+          'Dead-letter backlog',
+          'max(orderflow_outbox_dead_lettered)',
+          {
+            threshold: 0,
+            forDuration: '1m',
+            severity: 'warning',
+            summary: 'Unresolved dead-lettered outbox deliveries',
+            description:
+              'At least one delivery exhausted its processing attempts. Investigate before replaying with the CLI.',
+            runbook: 'outbox-backlog',
+          },
+        ),
+        rule(
+          'of-payment-reconciliation-overdue',
+          'Payment reconciliation overdue',
+          'max(orderflow_payment_operations_overdue)',
+          {
+            threshold: 0,
+            forDuration: '5m',
+            severity: 'critical',
+            summary:
+              'Gateway operations past their scheduled execution for over 5 minutes',
+            description:
+              'Recovery deadline: work due longer than two scheduler intervals plus 5 minutes. Retry backoff is not overdue.',
+            runbook: 'payment-reconciliation',
+          },
+        ),
+        rule(
+          'of-refund-overdue',
+          'Refund overdue',
+          'max(orderflow_refund_oldest_pending_age_seconds)',
+          {
+            threshold: 900,
+            forDuration: '5m',
+            severity: 'critical',
+            summary: 'Compensating refund outstanding for more than 15 minutes',
+            description:
+              'Compensation deadline: a requested/processing refund older than 15 minutes.',
+            runbook: 'refund-overdue',
+          },
+        ),
+        rule(
+          'of-circuit-open',
+          'Gateway circuit open',
+          'max(orderflow_gateway_circuit_state{orderflow_circuit_state="open"})',
+          {
+            threshold: 0,
+            forDuration: '2m',
+            severity: 'warning',
+            summary: 'Payment gateway circuit open for 2 minutes',
+            description:
+              'Provider calls are rejected locally; durable work is deferred, not lost.',
+            runbook: 'payment-reconciliation',
+          },
+        ),
+      ],
+    },
+    {
+      orgId: 1,
+      name: 'orderflow-telemetry-and-invariants',
+      folder: 'OrderFlow',
+      interval: '1m',
+      rules: [
+        rule(
+          'of-worker-telemetry-missing',
+          'Worker telemetry missing',
+          `time() - max(orderflow_worker_heartbeat_seconds{${WORKER}})`,
+          {
+            threshold: 120,
+            forDuration: '2m',
+            severity: 'critical',
+            noData: 'Alerting',
+            summary: 'No worker heartbeat for 2 minutes',
+            description:
+              'Either every worker is down or telemetry export is failing. Absent data alerts.',
+            runbook: 'telemetry-unavailable',
+          },
+        ),
+        rule(
+          'of-backlog-observation-stale',
+          'Backlog observation stale',
+          'time() - min(max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds))',
+          {
+            threshold: 120,
+            forDuration: '2m',
+            severity: 'warning',
+            noData: 'Alerting',
+            summary: 'No successful backlog observation within 2 minutes',
+            description:
+              'Backlog gauges are missing or stale; durable backlog alerts cannot be trusted.',
+            runbook: 'telemetry-unavailable',
+          },
+        ),
+        rule(
+          'of-financial-invariant',
+          'Financial invariant violation',
+          'max(orderflow_invariant_unguarded)',
+          {
+            threshold: 0,
+            forDuration: '0s',
+            severity: 'critical',
+            summary: 'A financial uniqueness guard is missing or invalid',
+            description:
+              'Duplicate payments, refunds or inventory consumption are no longer prevented by PostgreSQL. Run the audit queries in docs/observability/slo.md. No automatic action is taken.',
+            runbook: 'payment-reconciliation',
+          },
+        ),
+      ],
+    },
+  ],
+};
+
+// Local placeholder receiver: notifications only, never automated actions.
+// Replace the webhook URL with the team's paging integration per environment.
+const policies = {
+  apiVersion: 1,
+  contactPoints: [
+    {
+      orgId: 1,
+      name: 'orderflow-operators',
+      receivers: [
+        {
+          uid: 'orderflow-operators-webhook',
+          type: 'webhook',
+          disableResolveMessage: false,
+          settings: {
+            url: 'http://127.0.0.1:9/orderflow-alerts',
+            httpMethod: 'POST',
+          },
+        },
+      ],
+    },
+  ],
+  policies: [
+    {
+      orgId: 1,
+      receiver: 'orderflow-operators',
+      group_by: ['grafana_folder', 'alertname', 'severity'],
+      group_wait: '30s',
+      group_interval: '5m',
+      repeat_interval: '4h',
+      routes: [
+        {
+          receiver: 'orderflow-operators',
+          object_matchers: [['severity', '=', 'critical']],
+          group_wait: '10s',
+          repeat_interval: '1h',
+        },
+      ],
+    },
+  ],
+};
+
+const outputs = {
+  'dashboards/01-system-overview.json': overview,
+  'dashboards/02-http-api.json': http,
+  'dashboards/03-database-redis.json': dataStores,
+  'dashboards/04-workers-messaging.json': workers,
+  'dashboards/05-commerce-payments.json': commerce,
+  'dashboards/06-slo-reliability.json': slo,
+  'alerting/orderflow-alert-rules.json': alertRules,
+  'alerting/orderflow-notification-policies.json': policies,
+};
+for (const [file, content] of Object.entries(outputs)) {
+  const target = join(root, file);
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, `${JSON.stringify(content, null, 2)}\n`);
+}
+console.log(`Wrote ${Object.keys(outputs).length} files`);

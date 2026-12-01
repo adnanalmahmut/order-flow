@@ -69,3 +69,32 @@ stdout, so each record is ingested exactly once.
   installed.
 - Startup and readiness never wait for the Collector. Export failures are
   reported as rate-limited `telemetry_diagnostic` lines on stderr.
+
+## Verification
+
+Required CI (deterministic, no external backend):
+
+| Scenario | Test |
+| --- | --- |
+| Successful checkout (orchestration span, DB work, committed metric) | `telemetry-verification.integration.spec.ts` |
+| Insufficient inventory (classified business rejection) | `telemetry-verification` |
+| Serializable retry (retry metric, no duplicate effects) | `telemetry-verification` |
+| Delayed expiration (separate short spans, causal context) | `telemetry-verification` |
+| Redis outage (dispatch failure telemetry, durable pending work) | `telemetry-verification` |
+| Worker restart (recovery with preserved durable context) | `telemetry-verification` |
+| Payment provider timeout (gateway failure, reconciliation) | `telemetry-verification` |
+| Late payment capture (compensation and refund trace) | `telemetry-verification` |
+| Duplicate provider event (no duplicate transition count) | `telemetry-verification` |
+| Dead-letter replay | `telemetry-verification` |
+| Two API and two worker instances | `telemetry-runtime.integration.spec.ts` |
+| Collector outage | `telemetry-runtime` |
+| Sensitive payload | `telemetry-runtime`, `telemetry.sanitizer.spec.ts` |
+| Compiled HTTP/pg spans and log correlation | `telemetry-runtime` |
+| Backlog semantics, idempotent replay, rollback | `telemetry-metrics.integration.spec.ts`, `transaction-retry.spec.ts` |
+| Legacy outbox rows, malformed job metadata, migration | `durable-trace-context`, `outbox-trace-context-migration` |
+| Dashboards/alerts reference catalogued metrics, never `sum` global gauges | `observability-provisioning.spec.ts` |
+
+Real stack (not in required CI): `pnpm observability:smoke` — see
+[local-setup.md](./local-setup.md#smoke-test). Signed Stripe webhooks are
+exercised by the existing Stripe e2e tests; duplicate-event telemetry is
+verified on the provider-event path they share.

@@ -1,0 +1,48 @@
+# Local observability stack for development and testing only (the LGTM image
+# is not a production deployment). Independent of compose.yaml: application
+# infrastructure works without it.
+name: orderflow-observability
+
+services:
+  lgtm:
+    image: grafana/otel-lgtm:0.41.0
+    container_name: orderflow-lgtm
+    restart: unless-stopped
+    ports:
+      # Loopback only.
+      - '127.0.0.1:3000:3000' # Grafana
+      - '127.0.0.1:4317:4317' # OTLP gRPC
+      - '127.0.0.1:4318:4318' # OTLP HTTP
+      - '127.0.0.1:9090:9090' # Prometheus API (smoke test queries)
+      - '127.0.0.1:3200:3200' # Tempo API (smoke test queries)
+      - '127.0.0.1:3100:3100' # Loki API (smoke test queries)
+    environment:
+      # Anonymous admin is acceptable only because every port is loopback-bound.
+      GF_AUTH_ANONYMOUS_ENABLED: 'true'
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+    volumes:
+      - lgtm-data:/data
+      - ../observability/grafana/dashboards:/otel-lgtm/orderflow/dashboards:ro
+      - ../observability/grafana/provisioning/dashboards/orderflow.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/orderflow.yaml:ro
+      - ../observability/grafana/provisioning/datasources/datasources.yaml:/otel-lgtm/grafana/conf/provisioning/datasources/grafana-datasources.yaml:ro
+      - ../observability/grafana/alerting/orderflow-alert-rules.json:/otel-lgtm/grafana/conf/provisioning/alerting/orderflow-alert-rules.json:ro
+      - ../observability/grafana/alerting/orderflow-notification-policies.json:/otel-lgtm/grafana/conf/provisioning/alerting/orderflow-notification-policies.json:ro
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          'curl -fsS http://127.0.0.1:3000/api/health >/dev/null || exit 1',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+volumes:
+  lgtm-data:

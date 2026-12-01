@@ -150,8 +150,9 @@ export class PaymentOperationsService {
           return result;
         } catch (error) {
           const classified = this.classifyError(error);
-          const outcome =
-            classified.code === 'PROVIDER_TIMEOUT' ? 'timeout' : 'failure';
+          const outcome = classified.code.startsWith('PROVIDER_TIMEOUT')
+            ? 'timeout'
+            : 'failure';
           span.setAttribute('orderflow.gateway.outcome', outcome);
           Metrics.gatewayCall(
             this.gateway.provider,

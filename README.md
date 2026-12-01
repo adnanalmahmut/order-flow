@@ -2,7 +2,7 @@
 
 Multi-store e-commerce backend platform built as a NestJS 12 modular monolith with PostgreSQL 17, Drizzle ORM, Redis 8, Better Auth, Zod, and OpenAPI/Scalar.
 
-The API and companion background worker support merchant onboarding, store publishing, shared categories, merchant products, stock adjustments, persistent multi-store customer carts, inventory reservations, multi-store order snapshots, atomic multi-store checkout, distributed outbox/inbox workflow processing on BullMQ/Redis, and card payments (`disabled`, `simulated` in dev/test, or `stripe_test` with verified webhooks).
+The API and companion background worker support merchant onboarding, store publishing, shared categories, merchant products, stock adjustments, persistent multi-store customer carts, inventory reservations, multi-store order snapshots, atomic multi-store checkout, distributed outbox/inbox workflow processing on BullMQ/Redis, and card payments (`disabled`, `simulated` in dev/test, or `stripe_test` with verified webhooks). Both processes emit OpenTelemetry traces, metrics and trace-correlated logs (disabled by default).
 
 ## Repository Structure
 
@@ -14,7 +14,8 @@ The API and companion background worker support merchant onboarding, store publi
 │   └── authz-policy/          # Shared RBAC permission statements and roles (@repo/authz-policy)
 ├── docs/                      # Development guide, roadmap, and ADRs
 ├── infra/
-│   └── compose/               # Local PostgreSQL 17 and Redis 8 Docker Compose stack
+│   ├── compose/               # Local PostgreSQL 17 / Redis 8 stack and optional observability stack
+│   └── observability/         # Grafana dashboards, alert rules, provisioning, LGTM smoke test
 ├── ARCHITECTURE.md            # Layer boundaries, database ownership, and request lifecycle
 ├── AGENTS.md                  # AI coding assistant constraints and checklist
 └── .dependency-cruiser.cjs    # Automated module boundary enforcement
@@ -99,6 +100,14 @@ pnpm dev
 - `pnpm test:integration` — PostgreSQL and Redis integration tests (Testcontainers)
 - `pnpm test:e2e` — End-to-end HTTP, auth, tenant isolation, rate-limit, health, and docs tests (Testcontainers)
 
+### Observability
+
+- `pnpm observability:up` / `pnpm observability:down` / `pnpm observability:logs` — Start, stop, or follow the local Grafana LGTM stack (Grafana `http://localhost:3000`, OTLP `4317`/`4318`)
+- `pnpm observability:smoke` — Verify ingestion and backend queries against the real stack (requires `pnpm build`, migrated database, and the stack)
+- `pnpm observability:generate` / `pnpm observability:config` — Regenerate dashboards/alerts or validate the Compose file
+
+Telemetry is off by default; set `OTEL_SDK_DISABLED=false` (see `apps/api/.env.example` and [docs/observability/local-setup.md](./docs/observability/local-setup.md)).
+
 ### Infrastructure & Database
 
 - `pnpm infra:dev:up` / `pnpm infra:dev:down` / `pnpm infra:dev:reset` — Start, stop, or reset local Compose services
@@ -110,4 +119,5 @@ pnpm dev
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — System boundaries, layer rules, database ownership, and runtime pipeline
 - [AGENTS.md](./AGENTS.md) — Repository engineering and security rules
 - [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
-- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0020`)
+- [docs/observability/](./docs/observability/overview.md) — Telemetry, metrics catalog, tracing, SLOs, and runbooks
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0021`)
