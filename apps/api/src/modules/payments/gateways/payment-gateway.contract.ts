@@ -2,6 +2,7 @@ import type {
   PaymentCollectionStatus,
   PaymentCompensationReason,
   PaymentProvider,
+  PaymentProviderEventObjectType,
   PaymentRefundStatus,
 } from '../payments.contract.js';
 import { PaymentsException } from '../payments.exception.js';
@@ -89,6 +90,19 @@ export interface GatewayRefundObservation {
   failureCode: string | null;
 }
 
+export interface VerifiedWebhookEvent {
+  provider: PaymentProvider;
+  providerScope: string;
+  providerEventId: string;
+  eventType: string;
+  providerObjectType: PaymentProviderEventObjectType;
+  providerObjectId: string;
+  correlationPaymentId: string | null;
+  correlationCheckoutId: string | null;
+  requiresReview: boolean;
+  reviewReasonCode: string | null;
+}
+
 /**
  * Provider-neutral gateway port implemented by payment adapters.
  */
@@ -114,6 +128,11 @@ export interface PaymentGateway {
   ): Promise<GatewayRefundObservation>;
 
   retrieveRefund(input: RetrieveRefundInput): Promise<GatewayRefundObservation>;
+
+  verifyWebhook?(
+    rawBody: Buffer,
+    signatureHeader: string,
+  ): VerifiedWebhookEvent;
 }
 
 /**

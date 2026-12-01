@@ -13,7 +13,7 @@ order-flow/
 │       │   ├── common/            # Framework-level errors, filters, request-id, validation
 │       │   ├── config/            # Fail-fast Zod environment configurations
 │       │   ├── infrastructure/    # Database, Redis, Mail, Auth, Authz, Health, Logging
-│       │   ├── modules/           # Business & domain modules (onboarding, stores, catalog, inventory, cart, orders, checkout, problems)
+│       │   ├── modules/           # Business & domain modules (onboarding, stores, catalog, inventory, cart, orders, checkout, payments, problems)
 │       │   ├── openapi/           # OpenAPI 3.0 builder, RFC 9457 helpers, static exporter
 │       │   ├── app.module.ts      # Composition root
 │       │   ├── app.setup.ts       # Global middleware, pipes, versioning, Scalar/OpenAPI setup
@@ -61,8 +61,8 @@ All boundaries are verified statically by `.dependency-cruiser.cjs` via `pnpm ar
 HTTP Request
   -> Request ID (x-request-id)
   -> Helmet Security Headers & CORS
-  -> CSRF Protection (excluded only on Better Auth /api/auth/*)
-  -> ThrottlerGuard (Global rate limiting; @SkipThrottle() on health probes)
+  -> CSRF Protection (excluded only on Better Auth /api/auth/* and signed POST /api/webhooks/stripe)
+  -> ThrottlerGuard (Global rate limiting; @SkipThrottle() on health probes and Stripe webhook)
   -> Better Auth Guard & AuthorizationGuard (Fail-closed RBAC + tenant scope)
   -> StandardSchemaValidationPipe (Strict Zod input validation)
   -> Controller -> Service / Facade -> Repository (Drizzle / Postgres)

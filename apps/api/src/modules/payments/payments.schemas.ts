@@ -177,3 +177,9 @@ export const adminReconcileResponseSchema = z
     requestedAt: z.iso.datetime(),
   })
   .meta({ id: 'AdminReconcileResponseDto' });
+
+export const stripeWebhookAckSchema = z
+  .object({
+    received: z.literal(true),
+  })
+  .meta({ id: 'StripeWebhookAckDto' });
