@@ -6,7 +6,7 @@ import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { eq, sql } from 'drizzle-orm';
 import { Redis } from 'ioredis';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
 import { user } from '../../src/infrastructure/database/schema/auth.schema.js';
@@ -33,7 +33,10 @@ import {
   PaymentGatewayError,
   type PaymentGateway,
 } from '../../src/modules/payments/gateways/payment-gateway.contract.js';
-import { PaymentOperationsService } from '../../src/modules/payments/payment-operations.service.js';
+import {
+  OperationLeaseLostError,
+  PaymentOperationsService,
+} from '../../src/modules/payments/payment-operations.service.js';
 import { PaymentReconciliationService } from '../../src/modules/payments/payment-reconciliation.service.js';
 import { PaymentsRepository } from '../../src/modules/payments/payments.repository.js';
 import { PaymentsService } from '../../src/modules/payments/payments.service.js';
@@ -802,5 +805,307 @@ describe('Distributed processing final hardening (PostgreSQL + Redis integration
         .delete(outboxDeadLetterAudits)
         .where(eq(outboxDeadLetterAudits.id, auditRow!.id)),
     ).rejects.toThrow();
+  });
+
+  it('13. stale reconciliation failure does not override newer verified capture or review decision even when fence matches', async () => {
+    const { apiMod, workerMod, db, gatewayServer } =
+      await bootDistributedPair();
+    const { customerId, checkoutId } = await seedCheckoutForPayment(apiMod, db);
+
+    const initRes = await apiMod
+      .get(PaymentsService)
+      .initiatePayment(customerId, checkoutId, 'req-stale-reconcile-fail');
+    const paymentId = initRes.body.payment.id;
+    const [paymentRow] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    const providerPaymentId = paymentRow!.providerPaymentId!;
+
+    await db
+      .update(payments)
+      .set({ nextReconcileAt: new Date(Date.now() - 1_000) })
+      .where(eq(payments.id, paymentId));
+
+    const gateway = workerMod.get<PaymentGateway>(PAYMENT_GATEWAY);
+    let resolveInFlight!: () => void;
+    const inFlight = new Promise<void>((r) => {
+      resolveInFlight = r;
+    });
+    let releaseFailure!: () => void;
+    const waitFailure = new Promise<void>((r) => {
+      releaseFailure = r;
+    });
+
+    const spy = vi
+      .spyOn(gateway, 'retrievePaymentIntent')
+      .mockImplementationOnce(async () => {
+        resolveInFlight();
+        await waitFailure;
+        throw new PaymentGatewayError(
+          'PROVIDER_IDENTITY_MISMATCH',
+          false,
+          false,
+        );
+      });
+
+    const reconcilePromise = workerMod
+      .get(PaymentReconciliationService)
+      .reconcilePaymentById(paymentId);
+
+    try {
+      await inFlight;
+
+      // While reconcileSinglePayment is in-flight, a verified capture arrives via webhook observation.
+      const capturedObs =
+        gatewayServer.store.simulateCapture(providerPaymentId);
+      const applied = await workerMod
+        .get(PaymentsService)
+        .applyVerifiedPaymentObservation(capturedObs, {
+          expectedPaymentId: paymentId,
+        });
+      expect(applied.matched).toBe(true);
+
+      releaseFailure();
+      expect(await reconcilePromise).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const [after] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    expect(after!.collectionStatus).toBe('captured');
+    expect(after!.applicationStatus).toBe('applied');
+    expect(after!.reviewRequired).toBe(false);
+    expect(after!.reviewReasonCode).toBeNull();
+    expect(after!.reconcileClaimOwner).toBeNull();
+    expect(after!.reconcileClaimUntil).toBeNull();
+  });
+
+  it('14. operation admission revalidates lease expiration, retry budget, and replay window using PostgreSQL time', async () => {
+    const { apiMod, workerMod, db, gatewayServer } = await bootDistributedPair({
+      PAYMENTS_MAX_RETRY_ATTEMPTS: '3',
+      PAYMENTS_IDEMPOTENCY_REPLAY_WINDOW_MS: '60000',
+    });
+    const { customerId, checkoutId } = await seedCheckoutForPayment(apiMod, db);
+
+    const initRes = await apiMod
+      .get(PaymentsService)
+      .initiatePayment(customerId, checkoutId, 'req-admission-reval');
+    const paymentId = initRes.body.payment.id;
+
+    const ops = workerMod.get(PaymentOperationsService);
+    const opId = randomUUID();
+    const firstAttempt = new Date(Date.now() - 10_000);
+    await db.insert(paymentGatewayOperations).values({
+      id: opId,
+      paymentId,
+      operationType: 'cancel_intent',
+      refundId: null,
+      idempotencyKey: `orderflow:cancel_intent:${paymentId}`,
+      requestFingerprint: 'fp-admit-reval',
+      status: 'in_progress',
+      attemptCount: 1,
+      firstAttemptAt: firstAttempt,
+      claimOwner: 'worker-1',
+      claimUntil: new Date(Date.now() - 1_000), // Expired lease!
+      fenceToken: 1,
+    });
+
+    const callsBefore = gatewayServer.store.cancelIntentCalls;
+
+    // 1. Expired lease must reject admission.
+    await expect(
+      ops.executeOperationWithAdmission(opId, 1, (gw) =>
+        gw.cancelPaymentIntent({
+          provider: 'simulated',
+          providerScope: 'sim_hardening',
+          paymentId,
+          checkoutId,
+          providerPaymentId: 'pi_unused',
+          idempotencyKey: `orderflow:cancel_intent:${paymentId}`,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(OperationLeaseLostError);
+
+    // 2. Exhausted retry budget must reject admission even with active lease.
+    await db
+      .update(paymentGatewayOperations)
+      .set({
+        claimUntil: new Date(Date.now() + 30_000),
+        attemptCount: 3,
+      })
+      .where(eq(paymentGatewayOperations.id, opId));
+
+    await expect(
+      ops.executeOperationWithAdmission(opId, 1, (gw) =>
+        gw.cancelPaymentIntent({
+          provider: 'simulated',
+          providerScope: 'sim_hardening',
+          paymentId,
+          checkoutId,
+          providerPaymentId: 'pi_unused',
+          idempotencyKey: `orderflow:cancel_intent:${paymentId}`,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(OperationLeaseLostError);
+
+    // 3. Expired replay window must reject admission even with active lease & remaining attempts.
+    const { customerId: customerId2, checkoutId: checkoutId2 } =
+      await seedCheckoutForPayment(apiMod, db);
+    const initRes2 = await apiMod
+      .get(PaymentsService)
+      .initiatePayment(customerId2, checkoutId2, 'req-admission-reval-2');
+    const paymentId2 = initRes2.body.payment.id;
+    const expiredOpId = randomUUID();
+    const expiredFirstAttempt = new Date(Date.now() - 120_000);
+    await db.insert(paymentGatewayOperations).values({
+      id: expiredOpId,
+      paymentId: paymentId2,
+      operationType: 'cancel_intent',
+      refundId: null,
+      idempotencyKey: `orderflow:cancel_intent:${paymentId2}`,
+      requestFingerprint: 'fp-admit-reval-2',
+      status: 'in_progress',
+      attemptCount: 1,
+      firstAttemptAt: expiredFirstAttempt,
+      claimOwner: 'worker-1',
+      claimUntil: new Date(Date.now() + 30_000),
+      fenceToken: 1,
+    });
+
+    await expect(
+      ops.executeOperationWithAdmission(expiredOpId, 1, (gw) =>
+        gw.cancelPaymentIntent({
+          provider: 'simulated',
+          providerScope: 'sim_hardening',
+          paymentId: paymentId2,
+          checkoutId: checkoutId2,
+          providerPaymentId: 'pi_unused',
+          idempotencyKey: `orderflow:cancel_intent:${paymentId2}`,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(OperationLeaseLostError);
+
+    const [opRow] = await db
+      .select()
+      .from(paymentGatewayOperations)
+      .where(eq(paymentGatewayOperations.id, opId));
+    expect(opRow!.attemptCount).toBe(3);
+    expect(opRow!.firstAttemptAt!.getTime()).toBe(firstAttempt.getTime());
+
+    const [expiredOpRow] = await db
+      .select()
+      .from(paymentGatewayOperations)
+      .where(eq(paymentGatewayOperations.id, expiredOpId));
+    expect(expiredOpRow!.attemptCount).toBe(1);
+    expect(expiredOpRow!.firstAttemptAt!.getTime()).toBe(
+      expiredFirstAttempt.getTime(),
+    );
+    expect(gatewayServer.store.cancelIntentCalls).toBe(callsBefore);
+  });
+
+  it('15. circuit-opening race after event claim does not consume webhook retry budget', async () => {
+    const { apiMod, workerMod, db, gatewayServer } =
+      await bootDistributedPair();
+    const { customerId, checkoutId } = await seedCheckoutForPayment(apiMod, db);
+
+    const initRes = await apiMod
+      .get(PaymentsService)
+      .initiatePayment(customerId, checkoutId, 'req-evt-race');
+    const paymentId = initRes.body.payment.id;
+    const [paymentRow] = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.id, paymentId));
+    const providerPaymentId = paymentRow!.providerPaymentId!;
+
+    const eventId = randomUUID();
+    await db.insert(paymentProviderEvents).values({
+      id: eventId,
+      provider: 'simulated',
+      providerScope: 'sim_hardening',
+      providerEventId: `evt_race_${randomUUID().slice(0, 8)}`,
+      eventType: 'payment_intent.succeeded',
+      providerObjectType: 'payment_intent',
+      providerObjectId: providerPaymentId,
+      processingStatus: 'received',
+    });
+
+    const repo = workerMod.get(PaymentsRepository);
+    const ops = workerMod.get(PaymentOperationsService);
+    const breaker = workerMod.get<PaymentCircuitBreaker>(
+      PAYMENT_CIRCUIT_BREAKER,
+    );
+
+    let resolveClaimed!: () => void;
+    const claimedReached = new Promise<void>((r) => {
+      resolveClaimed = r;
+    });
+    let releaseBarrier!: () => void;
+    const waitBarrier = new Promise<void>((r) => {
+      releaseBarrier = r;
+    });
+
+    const origClaim = repo.claimProviderEvent.bind(repo);
+    const claimSpy = vi
+      .spyOn(repo, 'claimProviderEvent')
+      .mockImplementationOnce(async (id, leaseMs) => {
+        const res = await origClaim(id, leaseMs);
+        resolveClaimed();
+        await waitBarrier;
+        return res;
+      });
+
+    const callsBefore = gatewayServer.store.retrieveIntentCalls;
+    const processPromise = workerMod
+      .get(PaymentsService)
+      .processRecordedEvent(eventId);
+
+    try {
+      await claimedReached;
+
+      // Trip the circuit breaker OPEN while the webhook worker holds the event claim.
+      gatewayServer.store.nextRetrieveIntentFailures.push(
+        'unavailable',
+        'unavailable',
+      );
+      await expect(
+        ops.runReadWithTimeout((gw) =>
+          gw.retrievePaymentIntent({
+            provider: 'simulated',
+            providerScope: 'sim_hardening',
+            providerPaymentId,
+          }),
+        ),
+      ).rejects.toThrow();
+      await expect(
+        ops.runReadWithTimeout((gw) =>
+          gw.retrievePaymentIntent({
+            provider: 'simulated',
+            providerScope: 'sim_hardening',
+            providerPaymentId,
+          }),
+        ),
+      ).rejects.toThrow();
+      expect(breaker.getState()).toBe('open');
+
+      releaseBarrier();
+      expect(await processPromise).toBe(false);
+    } finally {
+      claimSpy.mockRestore();
+    }
+
+    const [after] = await db
+      .select()
+      .from(paymentProviderEvents)
+      .where(eq(paymentProviderEvents.id, eventId));
+    expect(after!.attemptCount).toBe(0);
+    expect(after!.processingStatus).toBe('failed');
+    expect(after!.lastErrorCode).toBe('PROVIDER_CIRCUIT_OPEN');
+    // Only the 2 failure calls that tripped the breaker executed against the provider.
+    expect(gatewayServer.store.retrieveIntentCalls).toBe(callsBefore + 2);
   });
 });
