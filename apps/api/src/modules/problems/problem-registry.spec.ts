@@ -5,6 +5,7 @@ import { AuthorizationFailedException } from '../../infrastructure/authorization
 import { GlobalForbiddenException } from '../../infrastructure/authorization/exceptions/global-forbidden.exception.js';
 import { OrganizationForbiddenException } from '../../infrastructure/authorization/exceptions/organization-forbidden.exception.js';
 import { OrganizationScopeInvalidException } from '../../infrastructure/authorization/exceptions/organization-scope-invalid.exception.js';
+import { InventoryException } from '../inventory/inventory.exception.js';
 import { OrdersException } from '../orders/orders.exception.js';
 import { KNOWN_PROBLEMS } from './problem-registry.js';
 
@@ -24,6 +25,14 @@ describe('KNOWN_PROBLEMS registry alignment', () => {
     [
       'order-invalid-transition',
       new OrdersException('ORDER_INVALID_TRANSITION'),
+    ],
+    [
+      'inventory-insufficient-stock',
+      new InventoryException('INVENTORY_INSUFFICIENT_STOCK'),
+    ],
+    [
+      'inventory-reservation-conflict',
+      new InventoryException('INVENTORY_RESERVATION_CONFLICT'),
     ],
   ])(
     'matches status and code for public 4xx problem "%s"',
