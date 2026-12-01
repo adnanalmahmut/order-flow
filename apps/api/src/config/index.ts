@@ -6,6 +6,7 @@ import httpConfig from './http.config.js';
 import loggingConfig from './logging.config.js';
 import mailConfig from './mail.config.js';
 import paymentsConfig from './payments.config.js';
+import queueConfig from './queue.config.js';
 import redisConfig from './redis.config.js';
 import securityConfig from './security.config.js';
 import throttlingConfig from './throttling.config.js';
@@ -19,6 +20,7 @@ export const configs = {
   loggingConfig,
   mailConfig,
   paymentsConfig,
+  queueConfig,
   redisConfig,
   securityConfig,
   throttlingConfig,
@@ -35,6 +37,7 @@ export {
   loggingConfig,
   mailConfig,
   paymentsConfig,
+  queueConfig,
   redisConfig,
   securityConfig,
   throttlingConfig,
