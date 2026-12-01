@@ -12,6 +12,11 @@ import {
   inventoryItems,
   inventoryMovements,
 } from './modules/inventory/inventory.tables.js';
+import {
+  checkouts,
+  orderItems,
+  storeOrders,
+} from './modules/orders/orders.tables.js';
 import { stores } from './modules/stores/stores.tables.js';
 
 /**
@@ -30,6 +35,9 @@ export const databaseSchema = {
   productImages,
   inventoryItems,
   inventoryMovements,
+  checkouts,
+  storeOrders,
+  orderItems,
   stores,
 };
 
@@ -57,6 +65,48 @@ export const appRelations = defineRelations(databaseSchema, (r) => ({
     item: r.one.inventoryItems({
       from: r.inventoryMovements.productId,
       to: r.inventoryItems.productId,
+    }),
+  },
+  checkouts: {
+    customer: r.one.user({
+      from: r.checkouts.customerUserId,
+      to: r.user.id,
+    }),
+    storeOrders: r.many.storeOrders(),
+  },
+  storeOrders: {
+    checkout: r.one.checkouts({
+      from: r.storeOrders.checkoutId,
+      to: r.checkouts.id,
+    }),
+    store: r.one.stores({
+      from: [r.storeOrders.storeId, r.storeOrders.organizationId],
+      to: [r.stores.id, r.stores.organizationId],
+    }),
+    items: r.many.orderItems(),
+  },
+  orderItems: {
+    storeOrder: r.one.storeOrders({
+      from: [
+        r.orderItems.storeOrderId,
+        r.orderItems.checkoutId,
+        r.orderItems.organizationId,
+        r.orderItems.storeId,
+      ],
+      to: [
+        r.storeOrders.id,
+        r.storeOrders.checkoutId,
+        r.storeOrders.organizationId,
+        r.storeOrders.storeId,
+      ],
+    }),
+    product: r.one.products({
+      from: [
+        r.orderItems.productId,
+        r.orderItems.organizationId,
+        r.orderItems.storeId,
+      ],
+      to: [r.products.id, r.products.organizationId, r.products.storeId],
     }),
   },
   stores: {

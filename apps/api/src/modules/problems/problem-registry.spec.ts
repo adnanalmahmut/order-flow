@@ -5,6 +5,7 @@ import { AuthorizationFailedException } from '../../infrastructure/authorization
 import { GlobalForbiddenException } from '../../infrastructure/authorization/exceptions/global-forbidden.exception.js';
 import { OrganizationForbiddenException } from '../../infrastructure/authorization/exceptions/organization-forbidden.exception.js';
 import { OrganizationScopeInvalidException } from '../../infrastructure/authorization/exceptions/organization-scope-invalid.exception.js';
+import { OrdersException } from '../orders/orders.exception.js';
 import { KNOWN_PROBLEMS } from './problem-registry.js';
 
 function getCode(exception: ApiException): string {
@@ -18,6 +19,12 @@ describe('KNOWN_PROBLEMS registry alignment', () => {
     ['global-forbidden', new GlobalForbiddenException()],
     ['organization-forbidden', new OrganizationForbiddenException()],
     ['organization-scope-invalid', new OrganizationScopeInvalidException()],
+    ['checkout-not-found', new OrdersException('CHECKOUT_NOT_FOUND')],
+    ['order-not-found', new OrdersException('ORDER_NOT_FOUND')],
+    [
+      'order-invalid-transition',
+      new OrdersException('ORDER_INVALID_TRANSITION'),
+    ],
   ])(
     'matches status and code for public 4xx problem "%s"',
     (slug, exception) => {
