@@ -103,6 +103,19 @@ export class StoresRepository {
     await this.find(scope);
     throw new StoreTransitionException();
   }
+  async provisionedIdentity(tx: DatabaseTransaction, id: string) {
+    const [row] = await tx
+      .select({
+        id: stores.id,
+        organizationId: stores.organizationId,
+        slug: stores.slug,
+      })
+      .from(stores)
+      .where(eq(stores.id, id));
+    if (!row) throw new StoreNotFoundException();
+    return row;
+  }
+
   async hasStore(tx: DatabaseTransaction, ownerUserId: string) {
     const rows = await tx
       .select({ id: stores.id })

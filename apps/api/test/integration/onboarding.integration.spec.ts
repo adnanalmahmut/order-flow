@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDrizzleToken } from '@nestjs/drizzle';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
@@ -10,6 +10,7 @@ import {
   organization,
   user,
 } from '../../src/infrastructure/database/schema/auth.schema.js';
+import { merchantApplications as applications } from '../../src/modules/onboarding/onboarding.tables.js';
 import { OnboardingService } from '../../src/modules/onboarding/onboarding.service.js';
 import { OnboardingRepository } from '../../src/modules/onboarding/onboarding.repository.js';
 import { stores } from '../../src/modules/stores/stores.tables.js';
@@ -166,5 +167,83 @@ describe('merchant application transactions', () => {
       service.review(owner, pending.id, 'Self review'),
     ).rejects.toMatchObject({ status: 403 });
     expect((await service.read(pending.id)).status).toBe('pending');
+  });
+  it('paginates by exact database creation time and UUID within the requested scope', async () => {
+    const applicant = await account(),
+      outsider = await account();
+    const ids = Array.from({ length: 4 }, () => randomUUID()).sort();
+    const created = [
+      '2026-01-01 00:00:00.000002+00',
+      '2026-01-01 00:00:00.000001+00',
+      '2026-01-01 00:00:00.000001+00',
+      '2026-01-01 00:00:00.000000+00',
+    ];
+    for (const [i, id] of ids.entries()) {
+      await db.insert(applications).values({
+        ...values,
+        id,
+        applicantUserId: applicant,
+        createdAt: sql`${created[i]}::timestamptz`,
+        status: 'rejected',
+        reviewerUserId: admin,
+        reviewedAt: new Date(),
+        rejectionReason: 'Rejected request',
+      });
+    }
+    const foreign = await service.submit(outsider, values);
+    const first = await service.list({ limit: 2 }, applicant);
+    expect(first.items.map((r) => r.id)).toEqual([ids[0], ids[2]]);
+    const second = await service.list(
+      { limit: 2, cursor: first.nextCursor! },
+      applicant,
+    );
+    expect(second.items.map((r) => r.id)).toEqual([ids[1], ids[3]]);
+    expect(second.nextCursor).toBeNull();
+    expect(
+      (await service.list({ limit: 2, cursor: foreign.id }, applicant)).items,
+    ).toEqual([]);
+    expect(
+      (await service.list({ limit: 100, status: 'pending' })).items.map(
+        (r) => r.status,
+      ),
+    ).toEqual(expect.arrayContaining(['pending']));
+    expect(
+      (await service.list({ limit: 100, status: 'pending' })).items.every(
+        (r) => r.status === 'pending',
+      ),
+    ).toBe(true);
+  });
+  it('distinguishes eligibility, duplicate submissions, self-review and conflicting decisions', async () => {
+    const id = await account();
+    const code = (value: string) => ({ response: { code: value } });
+    await db.update(user).set({ emailVerified: false }).where(eq(user.id, id));
+    await expect(service.submit(id, values)).rejects.toMatchObject(
+      code('EMAIL_VERIFICATION_REQUIRED'),
+    );
+    await db.update(user).set({ emailVerified: true }).where(eq(user.id, id));
+    const pending = await service.submit(id, values);
+    await expect(service.submit(id, values)).rejects.toMatchObject(
+      code('MERCHANT_APPLICATION_ALREADY_PENDING'),
+    );
+    await expect(service.review(id, pending.id)).rejects.toMatchObject(
+      code('MERCHANT_SELF_REVIEW_FORBIDDEN'),
+    );
+    await db.update(user).set({ banned: true }).where(eq(user.id, id));
+    await expect(service.review(admin, pending.id)).rejects.toMatchObject(
+      code('MERCHANT_APPLICANT_NO_LONGER_ELIGIBLE'),
+    );
+    await db.update(user).set({ banned: false }).where(eq(user.id, id));
+    const approved = await service.review(admin, pending.id);
+    await db
+      .update(stores)
+      .set({ name: 'Changed', status: 'active' })
+      .where(eq(stores.id, approved.approvedStoreId!));
+    expect(await service.review(admin, pending.id)).toEqual(approved);
+    await expect(service.submit(id, values)).rejects.toMatchObject(
+      code('MERCHANT_ALREADY_EXISTS'),
+    );
+    await expect(
+      service.review(admin, pending.id, 'Rejected later'),
+    ).rejects.toMatchObject(code('MERCHANT_APPLICATION_INVALID_STATE'));
   });
 });
