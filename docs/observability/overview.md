@@ -58,16 +58,18 @@ provisioned automatically from `infra/observability/grafana/`.
 | Alert | Trigger | Severity | Runbook |
 | --- | --- | --- | --- |
 | API error rate high | 5xx ratio > 1 % for 5 m with ≥ 0.1 req/s | critical | [api-errors](./runbooks/api-errors.md) |
+| API error budget fast burn | burn > 14.4 over 1 h and 5 m (traffic-guarded) | critical | [api-errors](./runbooks/api-errors.md) |
+| API telemetry missing | no API instance reporting for 2 m (absent data alerts) | critical | [telemetry-unavailable](./runbooks/telemetry-unavailable.md) |
 | Checkout latency high | p95 > 500 ms for 10 m (with traffic) | warning | [database-saturation](./runbooks/database-saturation.md) |
 | Database pool saturation | used/max > 85 % for 5 m | warning | [database-saturation](./runbooks/database-saturation.md) |
 | Outbox backlog overdue | oldest eligible > 30 s for 2 m | warning | [outbox-backlog](./runbooks/outbox-backlog.md) |
 | Checkout expiration overdue | lateness > 60 s for 1 m | warning | [worker-stalled](./runbooks/worker-stalled.md) |
 | Dead-letter backlog | > 0 for 1 m | warning | [outbox-backlog](./runbooks/outbox-backlog.md) |
 | Payment reconciliation overdue | overdue operations > 0 for 5 m | critical | [payment-reconciliation](./runbooks/payment-reconciliation.md) |
-| Refund overdue | oldest pending refund > 15 m for 5 m | critical | [refund-overdue](./runbooks/refund-overdue.md) |
+| Refund overdue | oldest unresolved (requested, processing or failed) refund > 15 m for 5 m | critical | [refund-overdue](./runbooks/refund-overdue.md) |
 | Gateway circuit open | open for 2 m | warning | [payment-reconciliation](./runbooks/payment-reconciliation.md) |
 | Worker telemetry missing | heartbeat older than 2 m or absent | critical | [telemetry-unavailable](./runbooks/telemetry-unavailable.md) |
-| Backlog observation stale | no successful observation within 2 m or absent | warning | [telemetry-unavailable](./runbooks/telemetry-unavailable.md) |
+| Backlog observation stale | any expected source without a successful observation within 2 m, never successful, or absent | warning | [telemetry-unavailable](./runbooks/telemetry-unavailable.md) |
 | Financial invariant violation | any unique guard missing/invalid | critical | [payment-reconciliation](./runbooks/payment-reconciliation.md) |
 
 Thresholds are initial values, not measured production baselines. Alerts only
@@ -87,5 +89,5 @@ severity.
 - Payment work originated by the scheduler is correlated through
   `orderflow.payment.id`/`orderflow.checkout.id` rather than a persisted trace
   context; Stripe webhooks are never linked to the original operation span.
-- Counts of backlog rows are capped at 10 000 per observation.
+- Backlog counts are capped (`ORDERFLOW_BACKLOG_COUNT_CAP`, default 10 000) and flagged by `orderflow_backlog_capped`; oldest ages are exact.
 - Latency objectives are hypotheses until validated in the performance phase.

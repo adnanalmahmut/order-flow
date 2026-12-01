@@ -139,6 +139,7 @@ const PROMQL_WORDS = new Set([
   'vector',
   'absent',
   'absent_over_time',
+  'last_over_time',
   'le',
   'bool',
   'offset',
@@ -257,6 +258,41 @@ try {
     queryErrors.join('; '),
   );
 
+  // Healthy traffic without any 5xx series evaluates to 0, not "no data".
+  const overview = JSON.parse(
+    readFileSync(
+      join(here, 'grafana/dashboards/01-system-overview.json'),
+      'utf8',
+    ),
+  );
+  const ratioExpr = overview.panels
+    .find((p) => p.title === '5xx error ratio')
+    .targets[0].expr.replaceAll('$__rate_interval', '5m');
+  // Keep traffic flowing: with no recent requests the guard correctly
+  // reports insufficient traffic (no result) instead of a ratio.
+  let ratio = { data: { result: [] } };
+  try {
+    ratio = await waitFor(
+      'healthy error ratio',
+      async () => {
+        await fetch(`http://127.0.0.1:${PORT}/api/v1/stores`);
+        const r = await json(
+          `${PROMETHEUS}/api/v1/query?query=${encodeURIComponent(ratioExpr)}`,
+        );
+        return r.data.result.length ? r : null;
+      },
+      60_000,
+    );
+  } catch {
+    // Reported by the check below.
+  }
+  check(
+    'healthy 5xx error ratio evaluates to 0',
+    ratio.data.result.length === 1 &&
+      Number(ratio.data.result[0].value[1]) === 0,
+    JSON.stringify(ratio.data.result),
+  );
+
   // Tempo: traces from this run, with the normalized route span.
   const traceql = `{ resource.service.instance.id = "${apiInstance}" && name = "GET /api/v1/stores/:slug" }`;
   const search = await waitFor('route traces in Tempo', async () => {
@@ -291,6 +327,10 @@ try {
     return r.data.result.length ? r : null;
   });
   const stream = logs.data.result[0];
+  check(
+    'raw request paths absent from exported logs',
+    !JSON.stringify(logs.data.result).includes(`missing-${runId}`),
+  );
   const traceId = stream.stream.trace_id ?? stream.values[0]?.[2]?.trace_id;
   check(
     'logs ingested in Loki with trace_id',
@@ -320,7 +360,7 @@ try {
   const rules = await json(`${GRAFANA}/api/v1/provisioning/alert-rules`);
   check(
     'alert rules provisioned',
-    rules.length === 12,
+    rules.length === 14,
     `${rules.length} rules`,
   );
   const ruleState = await waitFor(

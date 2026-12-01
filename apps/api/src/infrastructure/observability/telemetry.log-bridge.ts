@@ -4,9 +4,16 @@ import {
   type Logger,
   SeverityNumber,
 } from '@opentelemetry/api';
-import { isSensitiveKey, redactSensitiveText } from './telemetry.sanitizer.js';
+import { getRPCMetadata, RPCType } from '@opentelemetry/core';
+import {
+  conformValue,
+  OTHER,
+  redactSensitiveText,
+  UNROUTED,
+} from './telemetry.sanitizer.js';
 
 type AnyValueMap = Record<string, AnyValue>;
+type FieldKind = 'token' | 'identifier' | 'number';
 
 const SEVERITY_BY_PINO_LEVEL: Record<number, [SeverityNumber, string]> = {
   10: [SeverityNumber.TRACE, 'TRACE'],
@@ -17,44 +24,102 @@ const SEVERITY_BY_PINO_LEVEL: Record<number, [SeverityNumber, string]> = {
   60: [SeverityNumber.FATAL, 'FATAL'],
 };
 
-// Carried natively by the log record (body, timestamp, trace context) or noise.
-const RESERVED_KEYS = new Set([
-  'level',
-  'time',
-  'msg',
-  'pid',
-  'hostname',
-  'trace_id',
-  'span_id',
-  'trace_flags',
-  'req',
-  'res',
-  'err',
-  // Duplicated by resource attributes (service.name, deployment.environment.name).
-  'service',
-  'environment',
+/**
+ * Explicit allowlist of exported log fields and the shape each value must
+ * have. Everything else in the Pino line (request/response objects, error
+ * messages, stack traces, free-text reasons, user identifiers) stays on stdout
+ * only. A string that does not fit its shape is dropped, so e.g. a `reason`
+ * holding an exception message is never exported while `reason: "timeout"` is.
+ */
+const EXPORTED_FIELDS: ReadonlyMap<string, FieldKind> = new Map<
+  string,
+  FieldKind
+>([
+  ['event', 'token'],
+  ['context', 'token'],
+  ['outcome', 'token'],
+  ['code', 'token'],
+  ['errorCode', 'token'],
+  ['reason', 'token'],
+  ['consumer', 'token'],
+  ['queue', 'token'],
+  ['loop', 'token'],
+  ['source', 'token'],
+  ['signal', 'token'],
+  ['provider', 'token'],
+  ['from', 'token'],
+  ['to', 'token'],
+  ['role', 'token'],
+  ['status', 'token'],
+  ['jobName', 'token'],
+  ['eventType', 'token'],
+  // Correlation identifiers (opaque UUIDs / bounded request IDs).
+  ['requestId', 'identifier'],
+  ['deliveryId', 'identifier'],
+  ['eventId', 'identifier'],
+  ['checkoutId', 'identifier'],
+  ['paymentId', 'identifier'],
+  ['operationId', 'identifier'],
+  ['refundId', 'identifier'],
+  ['jobId', 'identifier'],
+  ['providerEventRecordId', 'identifier'],
+  // Measurements.
+  ['responseTime', 'number'],
+  ['durationMs', 'number'],
+  ['count', 'number'],
+  ['attempts', 'number'],
+  ['attemptCount', 'number'],
+  ['generation', 'number'],
+  ['previousGeneration', 'number'],
+  ['newGeneration', 'number'],
+  ['storeCount', 'number'],
 ]);
 
-const MAX_ATTRIBUTES = 32;
-const MAX_BODY_LENGTH = 2_048;
+/**
+ * Bodies of structured application logs (those with an `event`) and of
+ * framework/pino-http lines are code-defined constants. Other bodies, notably
+ * framework error lines that embed exception messages, are not exported.
+ */
+const CONSTANT_BODY_CONTEXTS = new Set([
+  'NestFactory',
+  'NestApplication',
+  'InstanceLoader',
+  'RoutesResolver',
+  'RouterExplorer',
+]);
+const PINO_HTTP_BODIES = new Set([
+  'request completed',
+  'request errored',
+  'request aborted',
+]);
+const MAX_BODY_LENGTH = 512;
 
-function scalar(value: unknown): string | number | boolean | undefined {
-  if (typeof value === 'string') return redactSensitiveText(value);
-  if (typeof value === 'number' || typeof value === 'boolean') return value;
-  return undefined;
+function exportedBody(entry: Record<string, unknown>): string {
+  const msg = typeof entry.msg === 'string' ? entry.msg : '';
+  const constant =
+    typeof entry.event === 'string' ||
+    (typeof entry.context === 'string' &&
+      CONSTANT_BODY_CONTEXTS.has(entry.context)) ||
+    (entry.req !== undefined && PINO_HTTP_BODIES.has(msg));
+  return constant ? redactSensitiveText(msg, MAX_BODY_LENGTH) : '';
 }
 
-function pick(
+function field(
   target: AnyValueMap,
-  prefix: string,
-  source: unknown,
-  keys: readonly string[],
-): void {
-  if (!source || typeof source !== 'object') return;
-  for (const key of keys) {
-    const value = scalar((source as Record<string, unknown>)[key]);
-    if (value !== undefined) target[`${prefix}.${key}`] = value;
-  }
+  key: string,
+  kind: FieldKind,
+  raw: unknown,
+) {
+  const value = conformValue(kind, raw);
+  if (value !== undefined) target[key] = value;
+}
+
+/** Route template from the active request context, or the unrouted class. */
+function activeRoute(): string | undefined {
+  const metadata = getRPCMetadata(context.active());
+  if (metadata?.type !== RPCType.HTTP) return undefined;
+  return conformValue('route', metadata.route ?? UNROUTED) as
+    string | undefined;
 }
 
 /**
@@ -76,27 +141,36 @@ export function createPinoLogBridge(logger: Logger): (line: string) => void {
     ] ?? [SeverityNumber.UNSPECIFIED, 'UNSPECIFIED'];
 
     const attributes: AnyValueMap = {};
-    let count = 0;
-    for (const [key, raw] of Object.entries(entry)) {
-      if (count >= MAX_ATTRIBUTES) break;
-      if (RESERVED_KEYS.has(key) || isSensitiveKey(key)) continue;
-      const value = scalar(raw);
-      if (value === undefined) continue;
-      attributes[key] = value;
-      count += 1;
+    for (const [key, kind] of EXPORTED_FIELDS) {
+      if (key in entry) field(attributes, key, kind, entry[key]);
     }
-    pick(attributes, 'req', entry.req, ['method', 'url']);
-    pick(attributes, 'res', entry.res, ['statusCode']);
-    pick(attributes, 'err', entry.err, ['type', 'message', 'code']);
+
+    const req = entry.req as Record<string, unknown> | undefined;
+    const res = entry.res as Record<string, unknown> | undefined;
+    const err = entry.err as Record<string, unknown> | undefined;
+    if (req && typeof req === 'object') {
+      // The raw URL is never exported: only the matched route template.
+      const method = conformValue('classification', req.method);
+      if (method !== undefined) attributes['http.request.method'] = method;
+      const route = activeRoute();
+      if (route !== undefined) attributes['http.route'] = route;
+    }
+    if (res && typeof res === 'object') {
+      field(attributes, 'http.response.status_code', 'number', res.statusCode);
+    }
+    if (err && typeof err === 'object') {
+      // Error class and code only; messages and stacks stay on stdout.
+      attributes['error.type'] =
+        (conformValue('token', err.code) as string | undefined) ??
+        (conformValue('token', err.type) as string | undefined) ??
+        OTHER;
+    }
 
     logger.emit({
       timestamp: typeof entry.time === 'number' ? entry.time : Date.now(),
       severityNumber,
       severityText,
-      body:
-        typeof entry.msg === 'string'
-          ? redactSensitiveText(entry.msg, MAX_BODY_LENGTH)
-          : '',
+      body: exportedBody(entry),
       attributes,
       context: context.active(),
     });

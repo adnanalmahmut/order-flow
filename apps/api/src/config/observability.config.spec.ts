@@ -25,7 +25,7 @@ describe('observability configuration', () => {
       },
       metrics: { exportIntervalMs: 15_000 },
       logs: { exporter: 'otlp' },
-      backlog: { observerEnabled: true, intervalMs: 20_000 },
+      backlog: { observerEnabled: true, intervalMs: 20_000, countCap: 10_000 },
       cliEnabled: false,
     });
   });

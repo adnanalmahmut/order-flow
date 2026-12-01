@@ -101,8 +101,8 @@ export class CheckoutService {
   ) {}
 
   /** Read-only expiration backlog snapshot for telemetry. */
-  observeExpirationBacklog() {
-    return this.orders.observeExpirationBacklog(this.repository.executor);
+  observeExpirationBacklog(cap: number) {
+    return this.orders.observeExpirationBacklog(this.repository.executor, cap);
   }
 
   async quote(customerUserId: string) {

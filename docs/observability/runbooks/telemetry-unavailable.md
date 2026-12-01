@@ -1,6 +1,6 @@
 # Runbook: Telemetry unavailable or stale
 
-**Alerts:** `Worker telemetry missing` (no heartbeat for 2 m, including absent data), `Backlog observation stale` (no successful observation within 2 m).
+**Alerts:** `Worker telemetry missing` (no heartbeat for 2 m, including absent data), `API telemetry missing` (no API instance reporting for 2 m), `Backlog observation stale` (an expected source — `outbox`, `checkout`, `payments`, `invariants` — without a successful observation within 2 m, never successful, or absent).
 
 Commerce processing never depends on telemetry. First establish whether the
 application or only its telemetry is affected.
@@ -19,7 +19,8 @@ application or only its telemetry is affected.
 
 ```promql
 time() - max by (instance) (orderflow_worker_heartbeat_seconds)
-time() - max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds)
+time() - max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds)  # 0 = never succeeded
+count(last_over_time(process_memory_usage_bytes{job="orderflow/orderflow-api"}[2m]))
 sum by (orderflow_backlog_source) (rate(orderflow_backlog_observation_errors_total[5m]))
 ```
 

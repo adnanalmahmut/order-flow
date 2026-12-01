@@ -21,7 +21,7 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "(sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[5m])) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m])) > 0.1)",
+                "expr": "((sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[5m])) or (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m])) * 0)) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m])) > 0.1)",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200
@@ -71,6 +71,140 @@
             "summary": "API 5xx ratio above 1 % for 5 minutes",
             "description": "Server errors exceed 1 % of requests with at least 0.1 req/s. Business rejections (4xx) are excluded. No traffic evaluates as OK; missing telemetry is covered by the telemetry-missing alert.",
             "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/api-errors.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-api-burn-fast",
+          "title": "API error budget fast burn",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "((((sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[1h])) or (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[1h])) * 0)) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[1h]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[1h])) > 0.1)) / 0.005) and on() (((((sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[5m])) or (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m])) * 0)) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m])) > 0.1)) / 0.005) > 14.4)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        14.4
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "2m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Error budget burning 14.4x faster than sustainable (1 h and 5 m)",
+            "description": "Multi-window burn rate against the 99.5 % availability SLO, with the traffic guard applied to both windows. At this rate 2 % of the 30-day budget is spent per hour.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/api-errors.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-api-telemetry-missing",
+          "title": "API telemetry missing",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "count(last_over_time(process_memory_usage_bytes{job=\"orderflow/orderflow-api\"}[2m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "2m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "No telemetry from any API instance for 2 minutes",
+            "description": "Independent of the worker heartbeat. Either every API instance is down or its telemetry export is failing; availability panels show no data instead of 100 %.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/telemetry-unavailable.md"
           },
           "isPaused": false
         },
@@ -498,7 +632,7 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "max(orderflow_refund_oldest_pending_age_seconds)",
+                "expr": "max(orderflow_refund_oldest_unresolved_age_seconds)",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200
@@ -707,7 +841,7 @@
               "datasourceUid": "prometheus",
               "model": {
                 "refId": "A",
-                "expr": "time() - min(max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds))",
+                "expr": "max(time() - max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds) or (absent(orderflow_backlog_observation_last_success_seconds{orderflow_backlog_source=\"outbox\"}) * 1e9) or (absent(orderflow_backlog_observation_last_success_seconds{orderflow_backlog_source=\"checkout\"}) * 1e9) or (absent(orderflow_backlog_observation_last_success_seconds{orderflow_backlog_source=\"payments\"}) * 1e9) or (absent(orderflow_backlog_observation_last_success_seconds{orderflow_backlog_source=\"invariants\"}) * 1e9))",
                 "instant": true,
                 "intervalMs": 1000,
                 "maxDataPoints": 43200

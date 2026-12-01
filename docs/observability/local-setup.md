@@ -61,7 +61,7 @@ pnpm observability:smoke
 It starts the compiled API and worker with telemetry on, generates traffic and
 verifies — by querying the backends, not exporter responses — that metrics are
 in Prometheus, traces in Tempo (TraceQL by instance and route span), logs in
-Loki with `trace_id` that resolves in Tempo, that six dashboards and twelve
+Loki with `trace_id` that resolves in Tempo, that six dashboards and fourteen
 alert rules are provisioned and evaluate without errors, and that every metric
 referenced by dashboards and alerts exists. Override connection settings with
 `DATABASE_URL`, `REDIS_URL` and `SMOKE_*` variables.

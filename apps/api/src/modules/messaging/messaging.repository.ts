@@ -20,8 +20,13 @@ export type InboxMessageRow = typeof inboxMessages.$inferSelect;
 export type OutboxDeadLetterAuditRow =
   typeof outboxDeadLetterAudits.$inferSelect;
 
-/** Upper bound for backlog counts reported by observations. */
-export const BACKLOG_COUNT_LIMIT = 10000;
+export type OutboxBacklogState =
+  | 'due'
+  | 'backoff'
+  | 'scheduled'
+  | 'in_flight'
+  | 'lease_expired'
+  | 'dead_lettered';
 
 export interface ClaimedOutboxDelivery {
   delivery: OutboxDeliveryRow;
@@ -570,42 +575,54 @@ export class MessagingRepository {
   }
 
   /**
-   * Read-only backlog snapshot evaluated with PostgreSQL time. Counts are
-   * capped by a LIMIT so a large backlog cannot turn observation into an
-   * unbounded scan; the partial due/DLQ indexes serve every predicate.
-   * Future-scheduled (available_at) and backing-off (next_attempt_at)
-   * deliveries are not eligible.
+   * Read-only outbox backlog snapshot, classified exactly like the relay and
+   * repair loops select work (PostgreSQL time):
+   * - due: `pending` with `next_attempt_at` reached (claimable by the relay;
+   *   future `available_at` work is dispatched early as a delayed job)
+   * - backoff: `pending` waiting for `next_attempt_at`
+   * - scheduled: `dispatched` delayed job whose `available_at` is in the future
+   * - in_flight: dispatching/dispatched/processing with a live lease
+   * - lease_expired: active state whose lease expired (repair-eligible)
+   * - dead_lettered
+   * Each count is capped at `cap + 1` rows (caller reports truncation); the
+   * oldest ages come from separate index-ordered lookups, so the cap never
+   * hides the oldest item.
    */
-  async observeBacklog(executor: DatabaseExecutor): Promise<{
-    eligible: number;
-    oldestEligibleAgeSeconds: number;
-    deadLettered: number;
+  async observeBacklog(
+    executor: DatabaseExecutor,
+    cap: number,
+  ): Promise<{
+    counts: Record<OutboxBacklogState, number>;
+    oldestDueAgeSeconds: number | null;
+    oldestExpiredLeaseAgeSeconds: number | null;
   }> {
-    const result = await executor.execute<{
-      eligible: string;
-      oldest_age_s: string | null;
-      dead_lettered: string;
-    }>(sql`
-      with eligible as (
-        select greatest(available_at, next_attempt_at) as eligible_since
-        from outbox_deliveries
-        where state = 'pending'
-          and available_at <= clock_timestamp()
-          and next_attempt_at <= clock_timestamp()
-        limit ${BACKLOG_COUNT_LIMIT}
-      )
+    const limit = cap + 1;
+    const result = await executor.execute<Record<string, string | null>>(sql`
+      with t as (select clock_timestamp() as now)
       select
-        (select count(*) from eligible)::text as eligible,
-        (select extract(epoch from clock_timestamp() - min(eligible_since)) from eligible)::text as oldest_age_s,
-        (select count(*) from (
-          select 1 from outbox_deliveries where state = 'dead_lettered' limit ${BACKLOG_COUNT_LIMIT}
-        ) d)::text as dead_lettered
+        (select count(*) from (select 1 from outbox_deliveries, t where state = 'pending' and next_attempt_at <= t.now limit ${limit}) x)::text as due,
+        (select count(*) from (select 1 from outbox_deliveries, t where state = 'pending' and next_attempt_at > t.now limit ${limit}) x)::text as backoff,
+        (select count(*) from (select 1 from outbox_deliveries, t where state = 'dispatched' and available_at > t.now and (lease_until is null or lease_until > t.now) limit ${limit}) x)::text as scheduled,
+        (select count(*) from (select 1 from outbox_deliveries, t where state in ('dispatching', 'dispatched', 'processing') and (lease_until is null or lease_until > t.now) and not (state = 'dispatched' and available_at > t.now) limit ${limit}) x)::text as in_flight,
+        (select count(*) from (select 1 from outbox_deliveries, t where state in ('dispatching', 'dispatched', 'processing') and lease_until <= t.now limit ${limit}) x)::text as lease_expired,
+        (select count(*) from (select 1 from outbox_deliveries where state = 'dead_lettered' limit ${limit}) x)::text as dead_lettered,
+        (select extract(epoch from t.now - d.next_attempt_at) from outbox_deliveries d, t where d.state = 'pending' and d.next_attempt_at <= t.now order by d.next_attempt_at asc limit 1)::text as oldest_due_s,
+        (select extract(epoch from t.now - d.lease_until) from outbox_deliveries d, t where d.state in ('dispatching', 'dispatched', 'processing') and d.lease_until <= t.now order by d.lease_until asc limit 1)::text as oldest_expired_s
     `);
-    const row = result.rows[0];
+    const row = result.rows[0] ?? {};
+    const age = (value: string | null | undefined) =>
+      value === null || value === undefined ? null : Math.max(0, Number(value));
     return {
-      eligible: Number(row?.eligible ?? 0),
-      oldestEligibleAgeSeconds: Math.max(0, Number(row?.oldest_age_s ?? 0)),
-      deadLettered: Number(row?.dead_lettered ?? 0),
+      counts: {
+        due: Number(row.due ?? 0),
+        backoff: Number(row.backoff ?? 0),
+        scheduled: Number(row.scheduled ?? 0),
+        in_flight: Number(row.in_flight ?? 0),
+        lease_expired: Number(row.lease_expired ?? 0),
+        dead_lettered: Number(row.dead_lettered ?? 0),
+      },
+      oldestDueAgeSeconds: age(row.oldest_due_s),
+      oldestExpiredLeaseAgeSeconds: age(row.oldest_expired_s),
     };
   }
 }

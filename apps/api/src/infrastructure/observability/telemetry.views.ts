@@ -1,13 +1,35 @@
+import type { Attributes } from '@opentelemetry/api';
 import type { ExportResult } from '@opentelemetry/core';
 import {
   AggregationTemporality,
   AggregationType,
-  createAllowListAttributesProcessor,
+  type IAttributesProcessor,
   InstrumentType,
   type PushMetricExporter,
   type ResourceMetrics,
   type ViewOptions,
 } from '@opentelemetry/sdk-metrics';
+import { attributeKind, conformValue } from './telemetry.sanitizer.js';
+
+/**
+ * Keeps only allowlisted keys AND only values that fit the key's declared
+ * shape (telemetry.sanitizer). Library-produced values (routes, operation
+ * names, error types) are validated, not just their keys.
+ */
+export function boundedAttributes(allowedKeys: string[]): IAttributesProcessor {
+  const allowed = new Set(allowedKeys);
+  return {
+    process(incoming: Attributes): Attributes {
+      const result: Attributes = {};
+      for (const [key, value] of Object.entries(incoming)) {
+        if (!allowed.has(key)) continue;
+        const conformed = conformValue(attributeKind(key) ?? 'token', value);
+        if (conformed !== undefined) result[key] = conformed;
+      }
+      return result;
+    },
+  };
+}
 
 /** Seconds; dense below 1 s where API latency objectives live. */
 export const HTTP_DURATION_BUCKETS_SECONDS = [
@@ -52,9 +74,7 @@ export function createMetricViews(): ViewOptions[] {
   return [
     {
       instrumentName: 'db.client.operation.duration',
-      attributesProcessors: [
-        createAllowListAttributesProcessor(DB_OPERATION_ATTRIBUTES),
-      ],
+      attributesProcessors: [boundedAttributes(DB_OPERATION_ATTRIBUTES)],
       aggregation: {
         type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
         options: { boundaries: DB_OPERATION_BUCKETS_SECONDS },
@@ -63,7 +83,7 @@ export function createMetricViews(): ViewOptions[] {
     {
       instrumentName: 'redis.client.*',
       attributesProcessors: [
-        createAllowListAttributesProcessor([
+        boundedAttributes([
           'db.system.name',
           'error.type',
           'orderflow.redis.role',
@@ -74,7 +94,7 @@ export function createMetricViews(): ViewOptions[] {
     {
       instrumentName: 'db.client.connection.*',
       attributesProcessors: [
-        createAllowListAttributesProcessor([
+        boundedAttributes([
           'db.system.name',
           'db.client.connection.state',
           'orderflow.redis.role',
@@ -83,9 +103,7 @@ export function createMetricViews(): ViewOptions[] {
     },
     {
       instrumentName: 'http.server.request.duration',
-      attributesProcessors: [
-        createAllowListAttributesProcessor(HTTP_SERVER_ATTRIBUTES),
-      ],
+      attributesProcessors: [boundedAttributes(HTTP_SERVER_ATTRIBUTES)],
       aggregation: {
         type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
         options: { boundaries: HTTP_DURATION_BUCKETS_SECONDS },
@@ -93,9 +111,7 @@ export function createMetricViews(): ViewOptions[] {
     },
     {
       instrumentName: 'http.client.request.duration',
-      attributesProcessors: [
-        createAllowListAttributesProcessor(HTTP_CLIENT_ATTRIBUTES),
-      ],
+      attributesProcessors: [boundedAttributes(HTTP_CLIENT_ATTRIBUTES)],
       aggregation: {
         type: AggregationType.EXPLICIT_BUCKET_HISTOGRAM,
         options: { boundaries: HTTP_DURATION_BUCKETS_SECONDS },

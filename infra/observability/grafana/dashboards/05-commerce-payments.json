@@ -221,7 +221,7 @@
     {
       "id": 5,
       "type": "timeseries",
-      "title": "Pending refunds / oldest age",
+      "title": "Unresolved refunds by state / oldest age",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -240,8 +240,8 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "max(orderflow_refund_pending)",
-          "legendFormat": "pending"
+          "expr": "max by (orderflow_refund_state) (orderflow_refunds)",
+          "legendFormat": "{{orderflow_refund_state}}"
         },
         {
           "datasource": {
@@ -249,7 +249,7 @@
             "uid": "prometheus"
           },
           "refId": "B",
-          "expr": "max(orderflow_refund_oldest_pending_age_seconds)",
+          "expr": "max(orderflow_refund_oldest_unresolved_age_seconds)",
           "legendFormat": "oldest (s)"
         }
       ],

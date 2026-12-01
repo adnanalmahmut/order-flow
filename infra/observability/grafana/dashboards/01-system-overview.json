@@ -56,7 +56,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "1 - (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[30d])) / sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])))",
+          "expr": "(1 - ((sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[30d])) or (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])) * 0)) / sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])))) and on() (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])) >= 1000)",
           "legendFormat": ""
         }
       ],
@@ -162,7 +162,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[$__rate_interval])) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[$__rate_interval]))",
+          "expr": "((sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[$__rate_interval])) or (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[$__rate_interval])) * 0)) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[$__rate_interval]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[$__rate_interval])) > 0)",
           "legendFormat": "error ratio"
         }
       ],
@@ -235,7 +235,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Running instances",
+      "title": "Reporting instances (API and worker telemetry)",
       "description": "",
       "datasource": {
         "type": "prometheus",

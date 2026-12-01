@@ -16,33 +16,46 @@ layer, never the only one.
 - Redis command arguments.
 - Customer email addresses and other PII that is not required for diagnosis.
 
-## Enforcement points
+## Enforcement model
+
+Privacy is enforced structurally, not by detecting secrets with patterns:
+
+1. **Key allowlists.** Spans, metric views and the log bridge export only
+   listed keys.
+2. **Value shapes.** Each allowed key declares a shape — bounded token,
+   opaque identifier, route template, host, SQL summary, number or boolean.
+   A string that does not fit is dropped (classification keys such as
+   `error.type` collapse to `_OTHER`). Free text therefore cannot leave the
+   process even under an allowlisted key.
+3. **No free-text fields.** Exception messages, stack traces, span status
+   messages, BullMQ failure reasons, provider responses and SQL text/parameters
+   are never exported. Errors are exported as a code-defined classification.
+4. **Routes, not paths.** HTTP spans, metrics and logs carry the matched route
+   template; requests that never match a route (404, or rejected before
+   routing) carry `http.route="(unrouted)"`. Raw and encoded paths, query
+   strings, headers, client addresses and user agents are not exported.
+5. **Defence in depth.** Regex redaction (credentials in URLs, bearer tokens,
+   Stripe keys and signatures, emails, card-like numbers) still runs on the few
+   exported log bodies and on stderr diagnostics, but nothing relies on it.
 
 | Signal | Control | Location |
 | --- | --- | --- |
-| Spans | `SanitizingSpanExporter` wraps the OTLP exporter. Only allowlisted attribute keys survive; `db.statement`/`db.query.text` become `db.query.summary` (`SELECT payments`); string values are length-bounded and scrubbed for URLs with credentials, bearer tokens, Stripe keys/secrets/signatures, emails, card-like numbers and token query parameters. Exception stack traces are dropped; messages are scrubbed. | `apps/api/src/infrastructure/observability/telemetry.sanitizer.ts` |
+| Spans | `SanitizingSpanExporter`: key/value policy, SQL → `db.query.summary`, status message dropped, exception events reduced to `exception.type`, span names must be route-template shaped. | `telemetry.sanitizer.ts` |
+| Logs | Pino bridge exports an explicit field list (event, codes, correlation IDs, measurements) with shape checks, `http.request.method`/`http.route`/`http.response.status_code` from the request context, and `error.type` from `err.code`/`err.type`. Bodies are exported only for code-defined messages (structured `event` logs, framework startup lines, pino-http request lines). Stdout output is unchanged. | `telemetry.log-bridge.ts` |
+| Metrics | Library views keep allowlisted keys and validate their values (`boundedAttributes`). Application metrics use bounded registry values. | `telemetry.views.ts`, `telemetry.metrics.ts` |
 | Span limits | Attribute value length 256, 64 attributes, 32 events, 16 links per span. | `telemetry.constants.ts` |
-| Logs | The OTLP log bridge receives the line **after** Pino serialization, so all existing `redact` rules apply first. It then drops sensitive keys, flattens only `req.method`, `req.url` (path, query stripped), `res.statusCode` and `err.type/message/code`, and scrubs string values. | `telemetry.log-bridge.ts`, `infrastructure/logging/logger-options.factory.ts` |
-| Metrics | Instrument attributes come from a bounded registry. Library metrics are pinned to attribute allowlists through SDK views, so upgrades cannot add raw URLs or IDs as labels. | `telemetry.views.ts` |
-| HTTP | No request/response headers are captured. Query strings never reach attributes; spans and metrics use the normalized route template only. Health probes are not traced. | `telemetry.instrumentations.ts` |
-| Propagation | Only W3C `traceparent`/`tracestate` are propagated. Baggage is not propagated. Inbound trace context is never used for authentication or business identity. | `telemetry.bootstrap.ts` |
-| Exporter headers | Exporters are constructed with explicit empty headers so undeclared ambient credentials are never attached. | `telemetry.bootstrap.ts` |
-| Diagnostics | SDK/exporter errors are written to stderr, scrubbed and rate-limited (one line per category per minute with a suppressed count). | `telemetry.diagnostics.ts` |
+| Propagation | Only W3C `traceparent`/`tracestate`; no baggage. Signed third-party callbacks start new traces; remote parents cannot force sampling. | `telemetry.propagation.ts`, `telemetry.bootstrap.ts` |
+| Exporter headers | Explicit empty headers; no ambient credentials attached. | `telemetry.bootstrap.ts` |
+| Diagnostics | SDK/exporter errors on stderr, redacted and rate-limited. | `telemetry.diagnostics.ts` |
 
-## Allowed attribute families
+Request IDs (`x-request-id`, restricted to `[A-Za-z0-9._:-]{1,128}`) and
+internal UUIDs are exported for correlation. User IDs are not exported in logs.
 
-Stable HTTP semantics (`http.request.method`, `http.route`,
-`http.response.status_code`, `url.scheme`, `server.address`, `server.port`),
-database summaries (`db.system.name`, `db.namespace`, `db.operation.name`,
-`db.collection.name`, `db.query.summary`), messaging (`messaging.*`,
-selected `bullmq.*` keys), error classification (`error.type`,
-`exception.type`, scrubbed `exception.message`) and application-owned
-`orderflow.*` keys. `orderflow.*` keys whose suffix resembles a credential or
-payload carrier (`token`, `secret`, `email`, `body`, `payload`, ...) are
-rejected even when emitted by application code.
-
-Entity identifiers (UUIDs) may appear as span attributes for correlation but
-never in span names or metric labels.
+Tests use opaque markers that match no secret pattern, so only the structural
+policy can stop them: `telemetry.sanitizer.spec.ts`, `telemetry.context.spec.ts`,
+`telemetry-privacy.integration.spec.ts` (provider and database errors) and
+`telemetry-runtime.integration.spec.ts` (compiled API: encoded paths, a real
+PostgreSQL error, unrouted requests; asserts on the exported OTLP payloads).
 
 ## Adding a new attribute
 
