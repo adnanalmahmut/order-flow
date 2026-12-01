@@ -43,6 +43,33 @@ describe('paymentsConfig', () => {
     }
   });
 
+  it('requires PAYMENTS_SIMULATED_URL for simulated provider in development and rejects mismatched URL', () => {
+    process.env.NODE_ENV = 'development';
+    process.env.PAYMENTS_PROVIDER = 'simulated';
+    delete process.env.PAYMENTS_SIMULATED_URL;
+    expect(() => paymentsConfig()).toThrow();
+
+    process.env.PAYMENTS_SIMULATED_URL = 'http://127.0.0.1:4010';
+    expect(paymentsConfig()).toMatchObject({
+      provider: 'simulated',
+      simulatedUrl: 'http://127.0.0.1:4010',
+    });
+
+    process.env.PAYMENTS_PROVIDER = 'disabled';
+    expect(() => paymentsConfig()).toThrow();
+  });
+
+  it('allows in-memory simulated provider in isolated test mode without PAYMENTS_SIMULATED_URL', () => {
+    process.env.NODE_ENV = 'test';
+    process.env.PAYMENTS_PROVIDER = 'simulated';
+    delete process.env.PAYMENTS_SIMULATED_URL;
+
+    expect(paymentsConfig()).toMatchObject({
+      provider: 'simulated',
+      simulatedUrl: undefined,
+    });
+  });
+
   it('rejects replay windows longer than 23 hours', () => {
     process.env.PAYMENTS_IDEMPOTENCY_REPLAY_WINDOW_MS = String(24 * 3_600_000);
     expect(() => paymentsConfig()).toThrow();

@@ -1,5 +1,7 @@
+import type { ConfigType } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
+import { queueConfig } from './config/index.js';
 import { WorkerModule } from './worker.module.js';
 
 async function bootstrapWorker(): Promise<void> {
@@ -13,6 +15,8 @@ async function bootstrapWorker(): Promise<void> {
 
   await app.init();
 
+  const queueCfg = app.get<ConfigType<typeof queueConfig>>(queueConfig.KEY);
+
   await new Promise<void>((resolve) => {
     let shuttingDown = false;
     const keepalive = setInterval(() => undefined, 60_000);
@@ -22,6 +26,18 @@ async function bootstrapWorker(): Promise<void> {
       shuttingDown = true;
       clearInterval(keepalive);
       logger.log({ event: 'worker_signal_received', signal });
+      const forceTimer = setTimeout(() => {
+        logger.error(
+          {
+            event: 'worker_shutdown_timeout',
+            timeoutMs: queueCfg.workerShutdownTimeoutMs,
+          },
+          'Worker shutdown timed out; forcing exit',
+        );
+        process.exit(1);
+      }, queueCfg.workerShutdownTimeoutMs);
+      forceTimer.unref?.();
+
       void app
         .close()
         .catch((error: unknown) => {
@@ -34,7 +50,10 @@ async function bootstrapWorker(): Promise<void> {
           );
           process.exitCode = 1;
         })
-        .finally(resolve);
+        .finally(() => {
+          clearTimeout(forceTimer);
+          resolve();
+        });
     };
 
     process.once('SIGINT', () => handleSignal('SIGINT'));

@@ -243,6 +243,12 @@ export const paymentRefunds = pgTable(
       .notNull()
       .default('requested'),
     failureCode: text('failure_code'),
+    nextReconcileAt: timestamp('next_reconcile_at', { withTimezone: true }),
+    reconcileClaimOwner: text('reconcile_claim_owner'),
+    reconcileClaimUntil: timestamp('reconcile_claim_until', {
+      withTimezone: true,
+    }),
+    reconcileAttempts: integer('reconcile_attempts').notNull().default(0),
     succeededAt: timestamp('succeeded_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .notNull()
@@ -312,6 +318,13 @@ export const paymentRefunds = pgTable(
         and ${t.failureCode} is null
       )`,
     ),
+    check(
+      'payment_refund_reconcile_attempts_non_negative',
+      sql`${t.reconcileAttempts} >= 0`,
+    ),
+    index('payment_refund_reconcile_due_idx')
+      .on(t.nextReconcileAt, t.id)
+      .where(sql`${t.nextReconcileAt} is not null`),
   ],
 );
 

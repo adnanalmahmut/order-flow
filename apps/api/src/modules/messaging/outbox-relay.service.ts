@@ -14,9 +14,19 @@ import {
   MessagingRepository,
 } from './messaging.repository.js';
 
-export function computeDispatchBackoffMs(dispatchAttempts: number): number {
+/**
+ * Transport dispatch retries are durable and unbounded in count with bounded
+ * exponential backoff + jitter so transient Redis outages never silently
+ * abandon outbox deliveries.
+ */
+export function computeDispatchBackoffMs(
+  dispatchAttempts: number,
+  random = Math.random,
+): number {
   const exponent = Math.min(Math.max(dispatchAttempts - 1, 0), 7);
-  return Math.min(500 * 2 ** exponent, 60_000);
+  const base = Math.min(500 * 2 ** exponent, 60_000);
+  const factor = 0.75 + random() * 0.25;
+  return Math.max(1, Math.round(base * factor));
 }
 
 @Injectable()

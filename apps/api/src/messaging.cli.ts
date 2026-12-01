@@ -1,8 +1,42 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
+import { DrizzleModule } from '@nestjs/drizzle';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool } from 'pg';
+import { configurations } from './config/index.js';
+import { appRelations } from './database.schema.js';
 import { POSTGRES_POOL } from './infrastructure/database/database.constants.js';
+import { DatabaseModule } from './infrastructure/database/database.module.js';
+import { LoggingModule } from './infrastructure/logging/logging.module.js';
 import { MessagingFacade } from './modules/messaging/messaging.facade.js';
-import { WorkerModule } from './worker.module.js';
+import { MessagingModule } from './modules/messaging/messaging.module.js';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      cache: true,
+      load: configurations,
+      envFilePath: ['.env', 'apps/api/.env'],
+    }),
+    LoggingModule,
+    DatabaseModule.forRole('worker'),
+    DrizzleModule.forRootAsync({
+      imports: [DatabaseModule.forRole('worker')],
+      inject: [POSTGRES_POOL],
+      useFactory: (pool: Pool) => ({
+        db: drizzle({
+          client: pool,
+          relations: appRelations,
+        }),
+        autoCloseConnection: false,
+      }),
+    }),
+    MessagingModule,
+  ],
+})
+class MessagingCliModule {}
 
 function getFlagValue(
   args: readonly string[],
@@ -39,7 +73,7 @@ async function runCli(): Promise<void> {
   process.env.LOG_LEVEL = 'silent';
   process.env.LOG_PRETTY = 'false';
 
-  const app = await NestFactory.createApplicationContext(WorkerModule, {
+  const app = await NestFactory.createApplicationContext(MessagingCliModule, {
     logger: false,
   });
 
@@ -64,23 +98,23 @@ async function runCli(): Promise<void> {
         ),
         readCount(
           pool,
-          `SELECT count(*)::int AS count FROM payment_provider_events WHERE processing_status IN ('received', 'failed') AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())`,
+          `SELECT count(*)::int AS count FROM payment_provider_events WHERE processing_status IN ('received', 'failed') AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp()) AND (event_claim_until IS NULL OR event_claim_until <= clock_timestamp())`,
         ),
         readCount(
           pool,
-          `SELECT count(*)::int AS count FROM payment_gateway_operations WHERE (status IN ('pending', 'uncertain') AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())) OR (status = 'in_progress' AND claim_until <= clock_timestamp())`,
+          `SELECT count(*)::int AS count FROM payment_gateway_operations WHERE (status IN ('pending', 'uncertain') AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())) OR (status = 'in_progress' AND claim_until IS NOT NULL AND claim_until <= clock_timestamp())`,
         ),
         readCount(
           pool,
-          `SELECT count(*)::int AS count FROM payments WHERE review_required = false AND collection_status IN ('provisioning', 'awaiting_payment', 'requires_action', 'processing') AND (next_reconcile_at IS NULL OR next_reconcile_at <= clock_timestamp())`,
+          `SELECT count(*)::int AS count FROM payments WHERE review_required = false AND (next_reconcile_at IS NULL OR next_reconcile_at <= clock_timestamp()) AND (reconcile_claim_until IS NULL OR reconcile_claim_until <= clock_timestamp()) AND (collection_status IN ('provisioning', 'awaiting_payment', 'requires_action', 'processing') OR (collection_status = 'captured' AND application_status = 'pending'))`,
         ),
         readCount(
           pool,
-          `SELECT count(*)::int AS count FROM payment_refunds pr JOIN payments p ON p.id = pr.payment_id WHERE pr.status IN ('requested', 'processing', 'failed') AND pr.provider_refund_id IS NOT NULL AND p.review_required = false AND (p.next_reconcile_at IS NULL OR p.next_reconcile_at <= clock_timestamp())`,
+          `SELECT count(*)::int AS count FROM payment_refunds pr JOIN payments p ON p.id = pr.payment_id WHERE pr.status IN ('requested', 'processing', 'failed') AND pr.provider_refund_id IS NOT NULL AND p.review_required = false AND (pr.next_reconcile_at IS NULL OR pr.next_reconcile_at <= clock_timestamp()) AND (pr.reconcile_claim_until IS NULL OR pr.reconcile_claim_until <= clock_timestamp())`,
         ),
         readCount(
           pool,
-          `SELECT count(*)::int AS count FROM payments WHERE verification_status = 'queued' AND (verification_due_at IS NULL OR verification_due_at <= clock_timestamp())`,
+          `SELECT count(*)::int AS count FROM payments WHERE verification_status IN ('queued', 'running') AND verification_due_at IS NOT NULL AND verification_due_at <= clock_timestamp()`,
         ),
       ]);
 

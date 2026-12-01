@@ -130,6 +130,28 @@ const schema = z
       });
     }
 
+    if (
+      env.NODE_ENV === 'development' &&
+      env.PAYMENTS_PROVIDER === 'simulated' &&
+      !env.PAYMENTS_SIMULATED_URL
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYMENTS_SIMULATED_URL'],
+        message:
+          'PAYMENTS_SIMULATED_URL is required when PAYMENTS_PROVIDER=simulated in development so API and worker processes share gateway state.',
+      });
+    }
+
+    if (env.PAYMENTS_SIMULATED_URL && env.PAYMENTS_PROVIDER !== 'simulated') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYMENTS_SIMULATED_URL'],
+        message:
+          'PAYMENTS_SIMULATED_URL may only be set when PAYMENTS_PROVIDER=simulated.',
+      });
+    }
+
     if (env.STRIPE_SECRET_KEY && /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY)) {
       ctx.addIssue({
         code: 'custom',
