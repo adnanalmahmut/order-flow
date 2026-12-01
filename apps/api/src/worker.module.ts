@@ -12,6 +12,7 @@ import { appRelations } from './database.schema.js';
 import { POSTGRES_POOL } from './infrastructure/database/database.constants.js';
 import { DatabaseModule } from './infrastructure/database/database.module.js';
 import { LoggingModule } from './infrastructure/logging/logging.module.js';
+import { TelemetryModule } from './infrastructure/observability/telemetry.module.js';
 import { QueueModule } from './infrastructure/queue/queue.module.js';
 import { CheckoutCoreModule } from './modules/checkout/checkout.module.js';
 import { InventoryCoreModule } from './modules/inventory/inventory.module.js';
@@ -30,6 +31,7 @@ import { WorkerRuntimeService } from './worker-runtime.service.js';
       envFilePath: ['.env', 'apps/api/.env'],
     }),
     LoggingModule,
+    TelemetryModule,
     DatabaseModule.forRole('worker'),
     DrizzleModule.forRootAsync({
       imports: [DatabaseModule.forRole('worker')],
