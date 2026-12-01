@@ -6,6 +6,8 @@
     "dev": "pnpm --filter \"@app/*\" --parallel dev",
     "build": "pnpm -r build",
     "dev:api": "pnpm --filter @app/api start:dev",
+    "dev:worker": "pnpm --filter @app/api dev:worker",
+    "start:worker": "pnpm --filter @app/api start:worker",
     "build:api": "pnpm --filter @app/api build",
     "export:openapi": "pnpm --filter @app/api export:openapi",
     "check:openapi-sync": "pnpm export:openapi && git diff --exit-code -- apps/api/openapi.json",

@@ -16,6 +16,19 @@ const schema = z.object({
     .min(1_000)
     .max(300_000)
     .default(30_000),
+  WORKER_DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(5),
+  WORKER_DATABASE_POOL_CONNECTION_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(60_000)
+    .optional(),
+  WORKER_DATABASE_POOL_IDLE_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1_000)
+    .max(300_000)
+    .optional(),
 });
 
 export default registerAs('database', () => {
@@ -26,6 +39,15 @@ export default registerAs('database', () => {
       max: env.DATABASE_POOL_MAX,
       connectionTimeoutMillis: env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
       idleTimeoutMillis: env.DATABASE_POOL_IDLE_TIMEOUT_MS,
+    },
+    workerPool: {
+      max: env.WORKER_DATABASE_POOL_MAX,
+      connectionTimeoutMillis:
+        env.WORKER_DATABASE_POOL_CONNECTION_TIMEOUT_MS ??
+        env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
+      idleTimeoutMillis:
+        env.WORKER_DATABASE_POOL_IDLE_TIMEOUT_MS ??
+        env.DATABASE_POOL_IDLE_TIMEOUT_MS,
     },
   };
 });
