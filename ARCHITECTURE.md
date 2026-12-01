@@ -13,7 +13,7 @@ order-flow/
 │       │   ├── common/            # Framework-level errors, filters, request-id, validation
 │       │   ├── config/            # Fail-fast Zod environment configurations
 │       │   ├── infrastructure/    # Database, Redis, Mail, Auth, Authz, Health, Logging
-│       │   ├── modules/           # Business & domain modules (onboarding, stores, catalog, inventory, cart, problems)
+│       │   ├── modules/           # Business & domain modules (onboarding, stores, catalog, inventory, cart, orders, problems)
 │       │   ├── openapi/           # OpenAPI 3.0 builder, RFC 9457 helpers, static exporter
 │       │   ├── app.module.ts      # Composition root
 │       │   ├── app.setup.ts       # Global middleware, pipes, versioning, Scalar/OpenAPI setup

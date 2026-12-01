@@ -10,6 +10,7 @@ import type {
  */
 export const globalStatements = {
   category: ['manage'],
+  checkout: ['list', 'read'],
   store: ['inspect', 'suspend', 'reactivate'],
   merchantApplication: ['list', 'read', 'approve', 'reject'],
   user: [
@@ -64,6 +65,7 @@ export const globalRoleDefinitions: Record<
       ],
       session: ['list', 'revoke'],
       category: ['manage'],
+      checkout: ['list', 'read'],
       store: ['inspect', 'suspend', 'reactivate'],
       merchantApplication: ['list', 'read', 'approve', 'reject'],
       organization: ['create', 'list', 'read', 'update'],
@@ -76,6 +78,7 @@ export const globalRoleDefinitions: Record<
       user: ['create', 'list', 'get', 'update', 'ban'],
       session: ['list', 'revoke'],
       category: ['manage'],
+      checkout: ['list', 'read'],
       store: ['inspect', 'suspend', 'reactivate'],
       merchantApplication: ['list', 'read', 'approve', 'reject'],
       organization: ['create', 'list', 'read', 'update'],

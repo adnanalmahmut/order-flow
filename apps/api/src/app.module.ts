@@ -25,6 +25,7 @@ import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { CartModule } from './modules/cart/cart.module.js';
 import { CatalogModule } from './modules/catalog/catalog.module.js';
 import { OnboardingModule } from './modules/onboarding/onboarding.module.js';
+import { OrdersModule } from './modules/orders/orders.module.js';
 import { ProblemsModule } from './modules/problems/problems.module.js';
 
 @Module({
@@ -73,6 +74,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
     CatalogModule,
     CartModule,
     InventoryModule,
+    OrdersModule,
   ],
   controllers: [AppController],
   providers: [
