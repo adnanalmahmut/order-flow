@@ -23,6 +23,7 @@ import { POSTGRES_POOL } from './infrastructure/database/database.constants.js';
 import { DatabaseModule } from './infrastructure/database/database.module.js';
 import { HealthModule } from './infrastructure/health/health.module.js';
 import { LoggingModule } from './infrastructure/logging/logging.module.js';
+import { TelemetryModule } from './infrastructure/observability/telemetry.module.js';
 import { QueueModule } from './infrastructure/queue/queue.module.js';
 import { RedisInfrastructureModule } from './infrastructure/redis/redis.module.js';
 import { RedisThrottlerStorage } from './infrastructure/throttling/redis-throttler.storage.js';
@@ -45,6 +46,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
       envFilePath: ['.env', 'apps/api/.env'],
     }),
     LoggingModule,
+    TelemetryModule,
     RedisInfrastructureModule,
     QueueModule,
     DatabaseModule,
