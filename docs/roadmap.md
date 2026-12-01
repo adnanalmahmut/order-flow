@@ -19,7 +19,7 @@
 
 ## Phase 2 — Core Commerce Domain (Post-Foundation)
 
-- **Merchant Onboarding:** Controlled merchant application & admin approval workflow creating approved organizations without opening self-service Better Auth organization creation.
+- **Merchant Onboarding:** Application submission and administrative review provision a draft store, organization, and owner membership in one transaction.
 - **Catalog & Stores:** Multi-store storefront isolation, product catalog, inventory reservations.
 - **Multi-Store Cart & Checkout:** Single checkout splitting sub-orders per store atomically inside serializable/transactional boundaries.
 - **Payments, Fulfillment & Client Apps:** Payment gateway integration, `packages/api-client` (Orval), storefront, merchant dashboard, and admin portal.
