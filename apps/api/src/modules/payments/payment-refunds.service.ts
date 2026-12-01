@@ -12,6 +12,7 @@ import {
   buildOperationFingerprint,
   buildOperationIdempotencyKey,
   computeBackoffMs,
+  isRecoverableOperationReviewReason,
   PaymentOperationsService,
 } from './payment-operations.service.js';
 import type {
@@ -188,6 +189,7 @@ export class PaymentRefundsService {
               ? 'payment_review_required'
               : undefined;
       const claimed = await this.operations.claimInTx(tx, op, workerId, {
+        preserveExistingReview: payment.reviewRequired,
         invalidReason,
       });
       return claimed
@@ -327,15 +329,14 @@ export class PaymentRefundsService {
         'create_compensating_refund',
       );
 
-      if (
-        expectedOpFenceToken !== undefined &&
-        (!op ||
-          op.status !== 'in_progress' ||
-          op.fenceToken !== expectedOpFenceToken)
-      )
-        return { outcome: 'unchanged' as const };
+      const opFenceHeld =
+        expectedOpFenceToken === undefined ||
+        (op !== null &&
+          op.status === 'in_progress' &&
+          op.fenceToken === expectedOpFenceToken);
 
       if (!refund) {
+        if (!opFenceHeld) return { outcome: 'unchanged' as const };
         if (
           eventClaim &&
           !(await this.repository.finishEventClaim(tx, eventClaim, {
@@ -365,6 +366,7 @@ export class PaymentRefundsService {
           ? 'unexpected_external_refund'
           : this.detectRefundMismatch(payment, refund, obs);
       if (mismatchReason) {
+        if (!opFenceHeld) return { outcome: 'unchanged' as const };
         if (
           eventClaim &&
           !(await this.repository.finishEventClaim(tx, eventClaim, {
@@ -404,13 +406,16 @@ export class PaymentRefundsService {
         return { outcome: 'review_required' as const, reason: mismatchReason };
       }
 
+      const clearRecoverableReview =
+        payment.reviewRequired &&
+        isRecoverableOperationReviewReason(
+          payment.reviewReasonCode,
+          'create_compensating_refund',
+          op,
+        );
+
       if (refund.status === 'succeeded') {
-        if (
-          op &&
-          op.status !== 'succeeded' &&
-          (expectedOpFenceToken === undefined ||
-            op.fenceToken === expectedOpFenceToken)
-        ) {
+        if (op && op.status !== 'succeeded') {
           await this.repository.updateOperationWithFence(
             tx,
             op.id,
@@ -424,6 +429,14 @@ export class PaymentRefundsService {
               updatedAt: dbNow,
             },
           );
+        }
+        if (clearRecoverableReview) {
+          await this.repository.updatePayment(tx, payment.id, {
+            reviewRequired: false,
+            reviewReasonCode: null,
+            nextReconcileAt: null,
+            updatedAt: dbNow,
+          });
         }
         return { outcome: 'unchanged' as const };
       }
@@ -444,11 +457,7 @@ export class PaymentRefundsService {
         updatedAt: dbNow,
       });
 
-      if (
-        op &&
-        (expectedOpFenceToken === undefined ||
-          op.fenceToken === expectedOpFenceToken)
-      ) {
+      if (op && op.status !== 'succeeded') {
         await this.repository.updateOperationWithFence(
           tx,
           op.id,
@@ -465,6 +474,9 @@ export class PaymentRefundsService {
       }
 
       await this.repository.updatePayment(tx, payment.id, {
+        ...(clearRecoverableReview
+          ? { reviewRequired: false, reviewReasonCode: null }
+          : {}),
         nextReconcileAt: succeeded
           ? null
           : new Date(dbNow.getTime() + computeBackoffMs(1)),
