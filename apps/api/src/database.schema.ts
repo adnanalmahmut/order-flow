@@ -11,6 +11,8 @@ import {
 import {
   inventoryItems,
   inventoryMovements,
+  inventoryReservationEvents,
+  inventoryReservations,
 } from './modules/inventory/inventory.tables.js';
 import {
   checkouts,
@@ -35,6 +37,8 @@ export const databaseSchema = {
   productImages,
   inventoryItems,
   inventoryMovements,
+  inventoryReservations,
+  inventoryReservationEvents,
   checkouts,
   storeOrders,
   orderItems,
@@ -60,11 +64,54 @@ export const appRelations = defineRelations(databaseSchema, (r) => ({
       to: [r.products.id, r.products.organizationId, r.products.storeId],
     }),
     movements: r.many.inventoryMovements(),
+    reservations: r.many.inventoryReservations(),
+    reservationEvents: r.many.inventoryReservationEvents(),
   },
   inventoryMovements: {
     item: r.one.inventoryItems({
       from: r.inventoryMovements.productId,
       to: r.inventoryItems.productId,
+    }),
+  },
+  inventoryReservations: {
+    item: r.one.inventoryItems({
+      from: [
+        r.inventoryReservations.productId,
+        r.inventoryReservations.organizationId,
+        r.inventoryReservations.storeId,
+      ],
+      to: [
+        r.inventoryItems.productId,
+        r.inventoryItems.organizationId,
+        r.inventoryItems.storeId,
+      ],
+    }),
+    checkout: r.one.checkouts({
+      from: r.inventoryReservations.checkoutId,
+      to: r.checkouts.id,
+    }),
+    orderItem: r.one.orderItems({
+      from: r.inventoryReservations.orderItemId,
+      to: r.orderItems.id,
+    }),
+    events: r.many.inventoryReservationEvents(),
+  },
+  inventoryReservationEvents: {
+    reservation: r.one.inventoryReservations({
+      from: r.inventoryReservationEvents.reservationId,
+      to: r.inventoryReservations.id,
+    }),
+    item: r.one.inventoryItems({
+      from: [
+        r.inventoryReservationEvents.productId,
+        r.inventoryReservationEvents.organizationId,
+        r.inventoryReservationEvents.storeId,
+      ],
+      to: [
+        r.inventoryItems.productId,
+        r.inventoryItems.organizationId,
+        r.inventoryItems.storeId,
+      ],
     }),
   },
   checkouts: {

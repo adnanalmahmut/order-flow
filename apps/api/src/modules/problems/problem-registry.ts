@@ -166,6 +166,44 @@ export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
       requestId: 'example-request',
     },
   },
+  'inventory-insufficient-stock': {
+    slug: 'inventory-insufficient-stock',
+    title: 'Inventory Insufficient Stock',
+    status: 409,
+    description:
+      'Insufficient available inventory for one or more requested items.',
+    possibleCauses: ['Available stock is less than the requested quantity.'],
+    howToFix: ['Reduce the requested quantity or remove unavailable items.'],
+    exampleResponse: {
+      type: '/api/v1/problems/inventory-insufficient-stock',
+      title: 'Inventory Insufficient Stock',
+      status: 409,
+      detail:
+        'Insufficient available inventory for one or more requested items.',
+      code: 'INVENTORY_INSUFFICIENT_STOCK',
+      requestId: 'example-request',
+    },
+  },
+  'inventory-reservation-conflict': {
+    slug: 'inventory-reservation-conflict',
+    title: 'Inventory Reservation Conflict',
+    status: 409,
+    description:
+      'Inventory reservation conflicts with current reservation or tenant state.',
+    possibleCauses: [
+      'The reservation already exists, transitioned to a conflicting terminal state, or mismatched tenant scope.',
+    ],
+    howToFix: ['Verify the current checkout and reservation state.'],
+    exampleResponse: {
+      type: '/api/v1/problems/inventory-reservation-conflict',
+      title: 'Inventory Reservation Conflict',
+      status: 409,
+      detail:
+        'Inventory reservation conflicts with current reservation or tenant state.',
+      code: 'INVENTORY_RESERVATION_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
   'catalog-conflict': {
     slug: 'catalog-conflict',
     title: 'Catalog Conflict',
