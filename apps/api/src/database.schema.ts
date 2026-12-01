@@ -25,6 +25,12 @@ import {
   paymentRefunds,
   payments,
 } from './modules/payments/payments.tables.js';
+import {
+  inboxMessages,
+  outboxDeadLetterAudits,
+  outboxDeliveries,
+  outboxEvents,
+} from './modules/messaging/messaging.tables.js';
 import { stores } from './modules/stores/stores.tables.js';
 
 /**
@@ -52,6 +58,10 @@ export const databaseSchema = {
   paymentRefunds,
   paymentGatewayOperations,
   paymentProviderEvents,
+  outboxEvents,
+  outboxDeliveries,
+  inboxMessages,
+  outboxDeadLetterAudits,
   stores,
 };
 
@@ -181,6 +191,32 @@ export const appRelations = defineRelations(databaseSchema, (r) => ({
     payment: r.one.payments({
       from: r.paymentProviderEvents.paymentId,
       to: r.payments.id,
+    }),
+  },
+  outboxEvents: {
+    deliveries: r.many.outboxDeliveries(),
+  },
+  outboxDeliveries: {
+    event: r.one.outboxEvents({
+      from: r.outboxDeliveries.eventId,
+      to: r.outboxEvents.id,
+    }),
+    audits: r.many.outboxDeadLetterAudits(),
+  },
+  inboxMessages: {
+    event: r.one.outboxEvents({
+      from: r.inboxMessages.eventId,
+      to: r.outboxEvents.id,
+    }),
+    delivery: r.one.outboxDeliveries({
+      from: r.inboxMessages.deliveryId,
+      to: r.outboxDeliveries.id,
+    }),
+  },
+  outboxDeadLetterAudits: {
+    delivery: r.one.outboxDeliveries({
+      from: r.outboxDeadLetterAudits.deliveryId,
+      to: r.outboxDeliveries.id,
     }),
   },
   storeOrders: {

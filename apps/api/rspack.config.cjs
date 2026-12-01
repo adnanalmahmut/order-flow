@@ -12,6 +12,7 @@ module.exports = function configureRspack(options) {
     entry: {
       main: path.resolve(__dirname, 'src/main.ts'),
       'worker.main': path.resolve(__dirname, 'src/worker.main.ts'),
+      'messaging.cli': path.resolve(__dirname, 'src/messaging.cli.ts'),
     },
     output: {
       ...options.output,

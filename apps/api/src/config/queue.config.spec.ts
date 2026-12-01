@@ -21,6 +21,15 @@ describe('queueConfig', () => {
       connectTimeoutMs: 5_000,
       workerShutdownTimeoutMs: 15_000,
       consumersEnabled: false,
+      outbox: {
+        relayIntervalMs: 1_000,
+        relayBatchSize: 50,
+        leaseMs: 30_000,
+        dispatchedTimeoutMs: 60_000,
+        repairIntervalMs: 15_000,
+        maxProcessAttempts: 5,
+        maxDispatchAttempts: 20,
+      },
     });
   });
 
