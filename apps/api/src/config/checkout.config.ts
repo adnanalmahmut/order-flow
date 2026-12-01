@@ -11,7 +11,7 @@ const schema = z.object({
   CHECKOUT_EXPIRATION_SWEEP_INTERVAL_MS: z.coerce
     .number()
     .int()
-    .min(1_000)
+    .min(100)
     .max(3_600_000)
     .default(30_000),
 

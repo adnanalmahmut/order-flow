@@ -18,6 +18,7 @@ import { InventoryCoreModule } from './modules/inventory/inventory.module.js';
 import { MessagingModule } from './modules/messaging/messaging.module.js';
 import { OrdersCoreModule } from './modules/orders/orders.module.js';
 import { PaymentsCoreModule } from './modules/payments/payments.module.js';
+import { WorkerConsumersService } from './worker-consumers.service.js';
 import { WorkerRuntimeService } from './worker-runtime.service.js';
 
 @Module({
@@ -54,6 +55,7 @@ import { WorkerRuntimeService } from './worker-runtime.service.js';
       useValue: 'worker' satisfies RuntimeProcessRole,
     },
     WorkerRuntimeService,
+    WorkerConsumersService,
   ],
 })
 export class WorkerModule {}

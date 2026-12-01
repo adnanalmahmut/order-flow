@@ -8,7 +8,12 @@ import type { DatabaseTransaction } from '../../infrastructure/database/database
 import { CartFacade } from '../cart/cart.facade.js';
 import { CatalogFacade } from '../catalog/catalog.facade.js';
 import { InventoryFacade } from '../inventory/inventory.facade.js';
-import type { CheckoutDetail } from '../orders/orders.contract.js';
+import { MessagingFacade } from '../messaging/messaging.facade.js';
+import type {
+  CheckoutDetail,
+  CheckoutStatus,
+  LockedCheckout,
+} from '../orders/orders.contract.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import { StoresFacade } from '../stores/stores.facade.js';
 import type {
@@ -84,6 +89,7 @@ export class CheckoutService {
     private readonly catalog: CatalogFacade,
     private readonly inventory: InventoryFacade,
     private readonly orders: OrdersFacade,
+    private readonly messaging: MessagingFacade,
     private readonly logger: PinoLogger,
   ) {}
 
@@ -505,8 +511,30 @@ export class CheckoutService {
           throw error;
         }
 
-        // 18. Clear the cart and advance its revision in the same transaction.
+        // 18. Clear the cart, advance its revision, and enqueue delayed expiration in the same transaction.
         await this.cart.clearInTransaction(tx, lockedCart.id);
+        await this.messaging.publishInTx(
+          tx,
+          {
+            eventType: 'checkout.created.v1',
+            aggregateType: 'checkout',
+            aggregateId: createdCheckout.id,
+            payload: {
+              checkoutId: createdCheckout.id,
+              customerUserId: createdCheckout.customerUserId,
+              totalAmountMinor: createdCheckout.totalAmountMinor,
+              currency: 'USD',
+              reservationExpiresAt: createdCheckout.reservationExpiresAt,
+            },
+            correlationId: requestId ?? null,
+          },
+          {
+            occurredAt: dbNow,
+            availableAtByConsumer: {
+              'checkout.expiration': reservationExpiresAt,
+            },
+          },
+        );
 
         return { checkout: createdCheckout, created: true };
       },
@@ -556,12 +584,10 @@ export class CheckoutService {
         }
 
         if (locked.reservationExpiresAt <= locked.dbNow) {
-          await this.inventory.releaseForCheckout(tx, locked.id, null);
-          const expired = await this.orders.transitionStatus(
+          const expired = await this.expireLockedPendingCheckoutInTx(
             tx,
-            locked.id,
-            'expired',
-            locked.dbNow,
+            locked,
+            requestId ?? null,
           );
           return { checkout: expired, outcome: 'expired' as const };
         }
@@ -572,6 +598,21 @@ export class CheckoutService {
           locked.id,
           'cancelled',
           locked.dbNow,
+        );
+        await this.messaging.publishInTx(
+          tx,
+          {
+            eventType: 'checkout.cancelled.v1',
+            aggregateType: 'checkout',
+            aggregateId: locked.id,
+            payload: {
+              checkoutId: locked.id,
+              customerUserId: locked.customerUserId,
+              cancelledAt: cancelled.cancelledAt ?? locked.dbNow.toISOString(),
+            },
+            correlationId: requestId ?? null,
+          },
+          { occurredAt: locked.dbNow },
         );
         return { checkout: cancelled, outcome: 'cancelled' as const };
       },
@@ -685,36 +726,94 @@ export class CheckoutService {
     };
   }
 
+  async expireLockedPendingCheckoutInTx(
+    tx: DatabaseTransaction,
+    locked: LockedCheckout,
+    correlationId: string | null = null,
+  ): Promise<CheckoutDetail> {
+    await this.inventory.releaseForCheckout(tx, locked.id, null);
+    const expired = await this.orders.transitionStatus(
+      tx,
+      locked.id,
+      'expired',
+      locked.dbNow,
+    );
+    await this.messaging.publishInTx(
+      tx,
+      {
+        eventType: 'checkout.expired.v1',
+        aggregateType: 'checkout',
+        aggregateId: locked.id,
+        payload: {
+          checkoutId: locked.id,
+          customerUserId: locked.customerUserId,
+          expiredAt: expired.expiredAt ?? locked.dbNow.toISOString(),
+        },
+        correlationId,
+      },
+      { occurredAt: locked.dbNow },
+    );
+    return expired;
+  }
+
+  async expireCheckoutInTx(
+    tx: DatabaseTransaction,
+    checkoutId: string,
+    correlationId: string | null = null,
+  ): Promise<
+    | { outcome: 'not_found' }
+    | { outcome: 'noop'; status: CheckoutStatus }
+    | { outcome: 'reschedule'; availableAt: Date }
+    | { outcome: 'expired'; checkout: CheckoutDetail }
+  > {
+    const locked = await this.orders.lockCheckout(tx, checkoutId);
+    if (!locked) {
+      return { outcome: 'not_found' };
+    }
+    if (locked.status !== 'pending_payment') {
+      return { outcome: 'noop', status: locked.status };
+    }
+    if (locked.reservationExpiresAt > locked.dbNow) {
+      return {
+        outcome: 'reschedule',
+        availableAt: locked.reservationExpiresAt,
+      };
+    }
+
+    const expired = await this.expireLockedPendingCheckoutInTx(
+      tx,
+      locked,
+      correlationId,
+    );
+    return { outcome: 'expired', checkout: expired };
+  }
+
   async expireCheckoutIfPastDeadline(
     tx: DatabaseTransaction,
     checkoutId: string,
   ) {
-    const locked = await this.orders.lockCheckout(tx, checkoutId);
-    if (!locked) {
+    const result = await this.expireCheckoutInTx(tx, checkoutId);
+    if (result.outcome === 'not_found') {
       throw new CheckoutException('CHECKOUT_NOT_FOUND');
     }
-
-    if (
-      locked.status === 'pending_payment' &&
-      locked.reservationExpiresAt <= locked.dbNow
-    ) {
-      await this.inventory.releaseForCheckout(tx, locked.id, null);
-      await this.orders.transitionStatus(
-        tx,
-        locked.id,
-        'expired',
-        locked.dbNow,
-      );
+    if (result.outcome === 'expired') {
       return {
-        checkoutId: locked.id,
+        checkoutId: result.checkout.id,
         status: 'expired' as const,
         expiredNow: true,
       };
     }
+    if (result.outcome === 'reschedule') {
+      return {
+        checkoutId,
+        status: 'pending_payment' as const,
+        expiredNow: false,
+      };
+    }
 
     return {
-      checkoutId: locked.id,
-      status: locked.status,
+      checkoutId,
+      status: result.status,
       expiredNow: false,
     };
   }
