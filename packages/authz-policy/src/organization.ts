@@ -10,6 +10,7 @@ import type {
  */
 export const organizationStatements = {
   inventory: ['read', 'adjust'],
+  order: ['read'],
   product: ['read', 'manage'],
   store: ['read', 'update', 'publish'],
   organization: ['update'],
@@ -46,6 +47,7 @@ export const organizationRoleDefinitions: Record<
       'Full authority over organization configuration and lifecycle.',
     permissions: {
       inventory: ['read', 'adjust'],
+      order: ['read'],
       product: ['read', 'manage'],
       store: ['read', 'update', 'publish'],
       organization: ['update'],
@@ -59,6 +61,7 @@ export const organizationRoleDefinitions: Record<
       'Manages members and organization settings without destructive lifecycle control.',
     permissions: {
       inventory: ['read', 'adjust'],
+      order: ['read'],
       product: ['read', 'manage'],
       store: ['read', 'update'],
       organization: ['update'],
@@ -72,6 +75,7 @@ export const organizationRoleDefinitions: Record<
       'Standard tenant collaborator with read-only directory access.',
     permissions: {
       inventory: ['read'],
+      order: ['read'],
       product: ['read'],
       store: ['read'],
       member: ['read'],

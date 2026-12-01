@@ -26,6 +26,58 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'checkout-not-found': {
+    slug: 'checkout-not-found',
+    title: 'Checkout Not Found',
+    status: 404,
+    description: 'Checkout not found.',
+    possibleCauses: [
+      'The checkout identifier does not exist or is outside the caller scope.',
+    ],
+    howToFix: ['Verify the checkout identifier and caller permissions.'],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-not-found',
+      title: 'Checkout Not Found',
+      status: 404,
+      detail: 'Checkout not found.',
+      code: 'CHECKOUT_NOT_FOUND',
+      requestId: 'example-request',
+    },
+  },
+  'order-not-found': {
+    slug: 'order-not-found',
+    title: 'Order Not Found',
+    status: 404,
+    description: 'Order not found.',
+    possibleCauses: [
+      'The store order identifier does not exist or belongs to another organization.',
+    ],
+    howToFix: ['Verify the order identifier and organization scope.'],
+    exampleResponse: {
+      type: '/api/v1/problems/order-not-found',
+      title: 'Order Not Found',
+      status: 404,
+      detail: 'Order not found.',
+      code: 'ORDER_NOT_FOUND',
+      requestId: 'example-request',
+    },
+  },
+  'order-invalid-transition': {
+    slug: 'order-invalid-transition',
+    title: 'Order Invalid Transition',
+    status: 409,
+    description: 'The checkout status transition is not permitted.',
+    possibleCauses: ['The checkout is already in a terminal state.'],
+    howToFix: ['Read the current checkout state before retrying.'],
+    exampleResponse: {
+      type: '/api/v1/problems/order-invalid-transition',
+      title: 'Order Invalid Transition',
+      status: 409,
+      detail: 'The checkout status transition is not permitted.',
+      code: 'ORDER_INVALID_TRANSITION',
+      requestId: 'example-request',
+    },
+  },
   'cart-product-not-found': {
     slug: 'cart-product-not-found',
     title: 'Cart Product Not Found',
