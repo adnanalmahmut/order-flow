@@ -47,6 +47,12 @@ describe('queueConfig', () => {
     expect(cfg.consumersEnabled).toBe(true);
   });
 
+  it('enables worker consumers outside test when WORKER_CONSUMERS_ENABLED is unset', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('REDIS_URL', 'redis://localhost:6379');
+    expect(queueConfig().consumersEnabled).toBe(true);
+  });
+
   it('rejects QUEUE_PREFIX containing colons or spaces', () => {
     vi.stubEnv('REDIS_URL', 'redis://localhost:6379');
     vi.stubEnv('QUEUE_PREFIX', 'orderflow:bad');

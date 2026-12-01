@@ -527,3 +527,143 @@ export class SimulatedPaymentGateway implements PaymentGateway {
     return mode;
   }
 }
+
+function reviveObservationDates<T extends { observedAt: Date | string }>(
+  raw: T,
+): T & { observedAt: Date } {
+  return {
+    ...raw,
+    observedAt:
+      raw.observedAt instanceof Date
+        ? raw.observedAt
+        : new Date(raw.observedAt),
+  };
+}
+
+export class RemoteSimulatedPaymentGateway implements PaymentGateway {
+  readonly provider: PaymentProvider = 'simulated';
+  private readonly baseUrl: string;
+
+  constructor(
+    baseUrl: string,
+    readonly providerScope: string,
+  ) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  createPaymentIntent(
+    input: CreatePaymentIntentInput,
+  ): Promise<GatewayPaymentObservation> {
+    assertGatewayIdentity(input, this);
+    return this.postJson<GatewayPaymentObservation>(
+      '/v1/payment-intents',
+      input,
+      true,
+    ).then(reviveObservationDates);
+  }
+
+  retrievePaymentIntent(
+    input: RetrievePaymentIntentInput,
+  ): Promise<GatewayPaymentObservation> {
+    assertGatewayIdentity(input, this);
+    return this.postJson<GatewayPaymentObservation>(
+      '/v1/payment-intents/retrieve',
+      input,
+      false,
+    ).then(reviveObservationDates);
+  }
+
+  cancelPaymentIntent(
+    input: CancelPaymentIntentInput,
+  ): Promise<GatewayPaymentObservation> {
+    assertGatewayIdentity(input, this);
+    return this.postJson<GatewayPaymentObservation>(
+      '/v1/payment-intents/cancel',
+      input,
+      true,
+    ).then(reviveObservationDates);
+  }
+
+  createCompensatingRefund(
+    input: CreateCompensatingRefundInput,
+  ): Promise<GatewayRefundObservation> {
+    assertGatewayIdentity(input, this);
+    return this.postJson<GatewayRefundObservation>(
+      '/v1/refunds',
+      input,
+      true,
+    ).then(reviveObservationDates);
+  }
+
+  retrieveRefund(
+    input: RetrieveRefundInput,
+  ): Promise<GatewayRefundObservation> {
+    assertGatewayIdentity(input, this);
+    return this.postJson<GatewayRefundObservation>(
+      '/v1/refunds/retrieve',
+      input,
+      false,
+    ).then(reviveObservationDates);
+  }
+
+  private async postJson<T>(
+    path: string,
+    body: unknown,
+    uncertainOnNetworkError: boolean,
+  ): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new PaymentGatewayError(
+        'PROVIDER_UNAVAILABLE',
+        true,
+        uncertainOnNetworkError,
+      );
+    }
+
+    const rawText = await response.text();
+    let parsed: unknown = null;
+    if (rawText.length > 0) {
+      try {
+        parsed = JSON.parse(rawText) as unknown;
+      } catch {
+        throw new PaymentGatewayError(
+          'PROVIDER_UNAVAILABLE',
+          response.status >= 500,
+          uncertainOnNetworkError,
+        );
+      }
+    }
+
+    if (!response.ok) {
+      const errObj =
+        parsed && typeof parsed === 'object'
+          ? (parsed as {
+              code?: unknown;
+              retryable?: unknown;
+              uncertain?: unknown;
+              message?: unknown;
+            })
+          : {};
+      throw new PaymentGatewayError(
+        typeof errObj.code === 'string' ? errObj.code : 'PROVIDER_UNAVAILABLE',
+        typeof errObj.retryable === 'boolean'
+          ? errObj.retryable
+          : response.status >= 500,
+        typeof errObj.uncertain === 'boolean'
+          ? errObj.uncertain
+          : response.status >= 500 && uncertainOnNetworkError,
+        typeof errObj.message === 'string'
+          ? errObj.message
+          : response.statusText,
+      );
+    }
+
+    return parsed as T;
+  }
+}

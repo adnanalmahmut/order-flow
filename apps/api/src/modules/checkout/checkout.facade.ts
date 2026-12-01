@@ -1,11 +1,15 @@
 import { Injectable } from '@nestjs/common';
 import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
 import type { ConfirmPaidCheckoutInput } from './checkout.contract.js';
+import { CheckoutExpirationService } from './checkout-expiration.service.js';
 import { CheckoutService } from './checkout.service.js';
 
 @Injectable()
 export class CheckoutFacade {
-  constructor(private readonly service: CheckoutService) {}
+  constructor(
+    private readonly service: CheckoutService,
+    private readonly expiration: CheckoutExpirationService,
+  ) {}
 
   /**
    * Internal boundary for future verified payment confirmation.
@@ -31,5 +35,16 @@ export class CheckoutFacade {
     durationMs?: number;
   }) {
     this.service.logCheckoutConfirmed(context);
+  }
+
+  processExpirationDelivery(deliveryId: string, expectedGeneration: number) {
+    return this.expiration.processExpirationDelivery(
+      deliveryId,
+      expectedGeneration,
+    );
+  }
+
+  runExpirationRepairSweep(maxBatch?: number) {
+    return this.expiration.runSweep(maxBatch);
   }
 }

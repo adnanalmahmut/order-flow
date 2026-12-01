@@ -1,14 +1,24 @@
 import { Module } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
+import { PinoLogger } from 'nestjs-pino';
 import Stripe from 'stripe';
 import { paymentsConfig } from '../../config/index.js';
+import { QueueModule } from '../../infrastructure/queue/queue.module.js';
 import { CheckoutCoreModule } from '../checkout/checkout.module.js';
+import { MessagingModule } from '../messaging/messaging.module.js';
 import { OrdersCoreModule } from '../orders/orders.module.js';
+import {
+  CircuitBreakerPaymentGateway,
+  PAYMENT_CIRCUIT_BREAKER,
+  PaymentCircuitBreaker,
+} from './gateways/payment-circuit-breaker.js';
 import {
   DisabledPaymentGateway,
   PAYMENT_GATEWAY,
+  type PaymentGateway,
 } from './gateways/payment-gateway.contract.js';
 import {
+  RemoteSimulatedPaymentGateway,
   SIMULATED_GATEWAY_STORE,
   SimulatedGatewayStore,
   SimulatedPaymentGateway,
@@ -25,12 +35,13 @@ import {
   AdminPaymentsController,
   CustomerPaymentsController,
 } from './payments.controller.js';
+import { PaymentsFacade } from './payments.facade.js';
 import { PaymentsRepository } from './payments.repository.js';
 import { PaymentsService } from './payments.service.js';
 import { StripeWebhookController } from './stripe-webhook.controller.js';
 
 @Module({
-  imports: [OrdersCoreModule, CheckoutCoreModule],
+  imports: [OrdersCoreModule, CheckoutCoreModule, MessagingModule, QueueModule],
   providers: [
     {
       provide: SIMULATED_GATEWAY_STORE,
@@ -51,29 +62,68 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
           : null,
     },
     {
+      provide: PAYMENT_CIRCUIT_BREAKER,
+      inject: [paymentsConfig.KEY, PinoLogger],
+      useFactory: (
+        config: ConfigType<typeof paymentsConfig>,
+        logger: PinoLogger,
+      ) =>
+        new PaymentCircuitBreaker({
+          failureThreshold: config.breakerFailureThreshold,
+          openMs: config.breakerOpenMs,
+          halfOpenMaxProbes: config.breakerHalfOpenMaxProbes,
+          onTransition: (from, to, reason) => {
+            logger.warn({
+              event: 'payment_circuit_breaker_transition',
+              provider: config.provider,
+              from,
+              to,
+              reason,
+            });
+          },
+        }),
+    },
+    {
       provide: PAYMENT_GATEWAY,
-      inject: [paymentsConfig.KEY, SIMULATED_GATEWAY_STORE, STRIPE_CLIENT],
+      inject: [
+        paymentsConfig.KEY,
+        SIMULATED_GATEWAY_STORE,
+        STRIPE_CLIENT,
+        PAYMENT_CIRCUIT_BREAKER,
+        PinoLogger,
+      ],
       useFactory: (
         config: ConfigType<typeof paymentsConfig>,
         simulatedStore: SimulatedGatewayStore,
         stripeClient: Stripe | null,
+        breaker: PaymentCircuitBreaker,
+        logger: PinoLogger,
       ) => {
+        let inner: PaymentGateway | null = null;
         if (config.provider === 'simulated') {
-          return new SimulatedPaymentGateway(simulatedStore);
-        }
-        if (
+          inner = config.simulatedUrl
+            ? new RemoteSimulatedPaymentGateway(
+                config.simulatedUrl,
+                config.simulatedScope,
+              )
+            : new SimulatedPaymentGateway(simulatedStore);
+        } else if (
           config.provider === 'stripe_test' &&
           stripeClient &&
           config.stripeAccountId &&
           config.stripeWebhookSecret
         ) {
-          return new StripePaymentGateway(
+          inner = new StripePaymentGateway(
             stripeClient,
             config.stripeWebhookSecret,
             config.stripeAccountId,
           );
         }
-        return new DisabledPaymentGateway();
+
+        if (!inner) {
+          return new DisabledPaymentGateway();
+        }
+        return new CircuitBreakerPaymentGateway(inner, breaker, logger);
       },
     },
     PaymentsRepository,
@@ -81,15 +131,18 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
     PaymentRefundsService,
     PaymentsService,
     PaymentReconciliationService,
+    PaymentsFacade,
   ],
   exports: [
     SIMULATED_GATEWAY_STORE,
+    PAYMENT_CIRCUIT_BREAKER,
     PAYMENT_GATEWAY,
     PaymentsRepository,
     PaymentOperationsService,
     PaymentRefundsService,
     PaymentsService,
     PaymentReconciliationService,
+    PaymentsFacade,
   ],
 })
 export class PaymentsCoreModule {}

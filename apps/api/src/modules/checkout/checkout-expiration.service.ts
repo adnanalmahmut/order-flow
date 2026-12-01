@@ -13,9 +13,14 @@ import {
   type RuntimeProcessRole,
 } from '../../common/runtime/runtime-role.js';
 import { checkoutConfig } from '../../config/index.js';
-import { InventoryFacade } from '../inventory/inventory.facade.js';
+import {
+  checkoutCreatedPayloadSchema,
+  type ConsumerExecutionOutcome,
+} from '../messaging/messaging.contract.js';
+import { MessagingFacade } from '../messaging/messaging.facade.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import { CheckoutRepository } from './checkout.repository.js';
+import { CheckoutService } from './checkout.service.js';
 
 @Injectable()
 export class CheckoutExpirationService
@@ -30,7 +35,8 @@ export class CheckoutExpirationService
     private readonly config: ConfigType<typeof checkoutConfig>,
     private readonly repository: CheckoutRepository,
     private readonly orders: OrdersFacade,
-    private readonly inventory: InventoryFacade,
+    private readonly checkoutService: CheckoutService,
+    private readonly messaging: MessagingFacade,
     private readonly logger: PinoLogger,
     @Optional()
     @Inject(RUNTIME_PROCESS_ROLE)
@@ -91,6 +97,47 @@ export class CheckoutExpirationService
     return sweepPromise;
   }
 
+  async processExpirationDelivery(
+    deliveryId: string,
+    expectedGeneration: number,
+  ) {
+    const startedAt = Date.now();
+    let expiredCheckoutId: string | null = null;
+
+    const result = await this.messaging.executeTransactionalConsumer(
+      deliveryId,
+      expectedGeneration,
+      'checkout.expiration',
+      async ({ tx, event }): Promise<ConsumerExecutionOutcome> => {
+        const payload = checkoutCreatedPayloadSchema.parse(event.payload);
+        const outcome = await this.checkoutService.expireCheckoutInTx(
+          tx,
+          payload.checkoutId,
+          event.correlationId ?? event.id,
+        );
+        if (outcome.outcome === 'reschedule') {
+          expiredCheckoutId = null;
+          return { outcome: 'reschedule', availableAt: outcome.availableAt };
+        }
+        if (outcome.outcome === 'expired') {
+          expiredCheckoutId = outcome.checkout.id;
+        }
+        return { outcome: 'processed' };
+      },
+    );
+
+    if (result.status === 'processed' && expiredCheckoutId) {
+      this.logger.info({
+        event: 'checkout_expired',
+        checkoutId: expiredCheckoutId,
+        outcome: 'expired_by_worker',
+        durationMs: Date.now() - startedAt,
+      });
+    }
+
+    return result;
+  }
+
   private async executeSweep(maxBatch: number): Promise<number> {
     const failedIds: string[] = [];
     let expiredCount = 0;
@@ -121,12 +168,9 @@ export class CheckoutExpirationService
               return null;
             }
 
-            await this.inventory.releaseForCheckout(tx, locked.id, null);
-            await this.orders.transitionStatus(
+            await this.checkoutService.expireLockedPendingCheckoutInTx(
               tx,
-              locked.id,
-              'expired',
-              locked.dbNow,
+              locked,
             );
             return locked.id;
           },

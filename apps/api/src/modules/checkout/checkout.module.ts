@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { CartCoreModule } from '../cart/cart.module.js';
 import { CatalogCoreModule } from '../catalog/catalog.module.js';
 import { InventoryCoreModule } from '../inventory/inventory.module.js';
+import { MessagingModule } from '../messaging/messaging.module.js';
 import { OrdersCoreModule } from '../orders/orders.module.js';
 import { StoresCoreModule } from '../stores/stores.module.js';
 import { CheckoutExpirationService } from './checkout-expiration.service.js';
@@ -20,6 +21,7 @@ import { CheckoutService } from './checkout.service.js';
     CatalogCoreModule,
     InventoryCoreModule,
     OrdersCoreModule,
+    MessagingModule,
   ],
   providers: [
     CheckoutRepository,
