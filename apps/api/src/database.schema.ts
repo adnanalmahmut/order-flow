@@ -1,6 +1,7 @@
 import { defineRelations } from 'drizzle-orm';
 import * as authSchema from './infrastructure/database/schema/auth.schema.js';
 
+import { carts, cartItems } from './modules/cart/cart.tables.js';
 import { merchantApplications } from './modules/onboarding/onboarding.tables.js';
 import {
   categories,
@@ -17,10 +18,12 @@ import { stores } from './modules/stores/stores.tables.js';
  * Single source of truth for Drizzle schemas and relations across the application.
  *
  * Infrastructure tables (Better Auth) remain under `infrastructure/database/schema/`,
- * while future business modules own `modules/<name>/<name>.tables.ts` and compose here.
+ * while business modules own `modules/<name>/<name>.tables.ts` and compose here.
  */
 export const databaseSchema = {
   ...authSchema,
+  carts,
+  cartItems,
   merchantApplications,
   categories,
   products,
@@ -31,6 +34,14 @@ export const databaseSchema = {
 };
 
 export const appRelations = defineRelations(databaseSchema, (r) => ({
+  carts: {
+    items: r.many.cartItems(),
+    customer: r.one.user({ from: r.carts.userId, to: r.user.id }),
+  },
+  cartItems: {
+    cart: r.one.carts({ from: r.cartItems.cartId, to: r.carts.id }),
+    product: r.one.products({ from: r.cartItems.productId, to: r.products.id }),
+  },
   inventoryItems: {
     product: r.one.products({
       from: [
