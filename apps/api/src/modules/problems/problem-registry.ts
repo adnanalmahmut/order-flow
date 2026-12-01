@@ -26,6 +26,56 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'cart-product-not-found': {
+    slug: 'cart-product-not-found',
+    title: 'Cart Product Not Found',
+    status: 404,
+    description: 'Product not found.',
+    possibleCauses: ['The product identifier does not exist.'],
+    howToFix: ['Select a product from the catalog.'],
+    exampleResponse: {
+      type: '/api/v1/problems/cart-product-not-found',
+      title: 'Cart Product Not Found',
+      status: 404,
+      detail: 'Product not found.',
+      code: 'CART_PRODUCT_NOT_FOUND',
+      requestId: 'example-request',
+    },
+  },
+  'cart-product-unavailable': {
+    slug: 'cart-product-unavailable',
+    title: 'Cart Product Unavailable',
+    status: 409,
+    description: 'This product is unavailable in the requested quantity.',
+    possibleCauses: [
+      'The product or store is unavailable or there is insufficient stock.',
+    ],
+    howToFix: ['Check the current cart and choose an available quantity.'],
+    exampleResponse: {
+      type: '/api/v1/problems/cart-product-unavailable',
+      title: 'Cart Product Unavailable',
+      status: 409,
+      detail: 'This product is unavailable in the requested quantity.',
+      code: 'CART_PRODUCT_UNAVAILABLE',
+      requestId: 'example-request',
+    },
+  },
+  'cart-item-limit': {
+    slug: 'cart-item-limit',
+    title: 'Cart Item Limit',
+    status: 409,
+    description: 'Cart already contains 100 distinct products.',
+    possibleCauses: ['All cart slots are occupied.'],
+    howToFix: ['Remove a line before adding another product.'],
+    exampleResponse: {
+      type: '/api/v1/problems/cart-item-limit',
+      title: 'Cart Item Limit',
+      status: 409,
+      detail: 'Cart already contains 100 distinct products.',
+      code: 'CART_ITEM_LIMIT',
+      requestId: 'example-request',
+    },
+  },
   'inventory-operation-conflict': {
     slug: 'inventory-operation-conflict',
     title: 'Inventory Operation Conflict',

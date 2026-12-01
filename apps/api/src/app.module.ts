@@ -22,6 +22,7 @@ import { LoggingModule } from './infrastructure/logging/logging.module.js';
 import { RedisInfrastructureModule } from './infrastructure/redis/redis.module.js';
 import { RedisThrottlerStorage } from './infrastructure/throttling/redis-throttler.storage.js';
 import { InventoryModule } from './modules/inventory/inventory.module.js';
+import { CartModule } from './modules/cart/cart.module.js';
 import { CatalogModule } from './modules/catalog/catalog.module.js';
 import { OnboardingModule } from './modules/onboarding/onboarding.module.js';
 import { ProblemsModule } from './modules/problems/problems.module.js';
@@ -70,6 +71,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
     ProblemsModule,
     OnboardingModule,
     CatalogModule,
+    CartModule,
     InventoryModule,
   ],
   controllers: [AppController],
