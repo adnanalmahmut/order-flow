@@ -5,9 +5,14 @@ import {
   Injectable,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
+import {
+  RUNTIME_PROCESS_ROLE,
+  type RuntimeProcessRole,
+} from '../../common/runtime/runtime-role.js';
 import { paymentsConfig } from '../../config/index.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import {
@@ -45,10 +50,17 @@ export class PaymentReconciliationService
     private readonly payments: PaymentsService,
     private readonly orders: OrdersFacade,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(RUNTIME_PROCESS_ROLE)
+    private readonly runtimeRole: RuntimeProcessRole = 'api',
   ) {}
 
   onApplicationBootstrap(): void {
-    if (!this.config.reconciliationEnabled || this.timer) {
+    if (
+      this.runtimeRole !== 'api' ||
+      !this.config.reconciliationEnabled ||
+      this.timer
+    ) {
       return;
     }
 

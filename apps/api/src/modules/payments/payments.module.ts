@@ -2,8 +2,8 @@ import { Module } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import Stripe from 'stripe';
 import { paymentsConfig } from '../../config/index.js';
-import { CheckoutModule } from '../checkout/checkout.module.js';
-import { OrdersModule } from '../orders/orders.module.js';
+import { CheckoutCoreModule } from '../checkout/checkout.module.js';
+import { OrdersCoreModule } from '../orders/orders.module.js';
 import {
   DisabledPaymentGateway,
   PAYMENT_GATEWAY,
@@ -30,12 +30,7 @@ import { PaymentsService } from './payments.service.js';
 import { StripeWebhookController } from './stripe-webhook.controller.js';
 
 @Module({
-  imports: [OrdersModule, CheckoutModule],
-  controllers: [
-    CustomerPaymentsController,
-    AdminPaymentsController,
-    StripeWebhookController,
-  ],
+  imports: [OrdersCoreModule, CheckoutCoreModule],
   providers: [
     {
       provide: SIMULATED_GATEWAY_STORE,
@@ -87,5 +82,25 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
     PaymentsService,
     PaymentReconciliationService,
   ],
+  exports: [
+    SIMULATED_GATEWAY_STORE,
+    PAYMENT_GATEWAY,
+    PaymentsRepository,
+    PaymentOperationsService,
+    PaymentRefundsService,
+    PaymentsService,
+    PaymentReconciliationService,
+  ],
+})
+export class PaymentsCoreModule {}
+
+@Module({
+  imports: [PaymentsCoreModule],
+  controllers: [
+    CustomerPaymentsController,
+    AdminPaymentsController,
+    StripeWebhookController,
+  ],
+  exports: [PaymentsCoreModule],
 })
 export class PaymentsModule {}
