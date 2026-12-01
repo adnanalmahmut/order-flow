@@ -102,4 +102,4 @@ pnpm dev:api
 - [AGENTS.md](./AGENTS.md) — Repository engineering and security rules
 - [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
 - [docs/roadmap.md](./docs/roadmap.md) — Foundation & product delivery stages
-- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0006`)
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0010`)

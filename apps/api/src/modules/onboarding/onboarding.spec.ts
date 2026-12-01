@@ -4,6 +4,7 @@ import {
   rejectionSchema,
   submissionSchema,
 } from './onboarding.schemas.js';
+import { storeSlug } from './onboarding.service.js';
 import { rejectOwnerChange } from '../../infrastructure/authentication/auth.factory.js';
 
 describe('merchant validation', () => {
@@ -49,4 +50,12 @@ describe('merchant validation', () => {
       expect(() => rejectOwnerChange(role)).toThrow();
     expect(() => rejectOwnerChange('admin,member')).not.toThrow();
   });
+});
+
+it('limits slugs after normalization and retains the full uniqueness suffix', () => {
+  const id = '01234567-89ab-4cde-89ab-0123456789ab';
+  expect(storeSlug('A'.repeat(100), id)).toBe('a'.repeat(83) + '-' + id);
+  expect(storeSlug('سوق محلي', id)).toBe('store-' + id);
+  expect(storeSlug('🌿🌿🌿', id)).toBe('store-' + id);
+  expect(storeSlug(' Épicerie ', id)).toBe('epicerie-' + id);
 });

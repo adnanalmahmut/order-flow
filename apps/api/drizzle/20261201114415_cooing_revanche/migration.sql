@@ -1,0 +1,3 @@
+CREATE INDEX "application_created_page" ON "merchant_applications" ("created_at" DESC NULLS LAST,"id" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "application_status_page" ON "merchant_applications" ("status","created_at" DESC NULLS LAST,"id" DESC NULLS LAST);--> statement-breakpoint
+CREATE INDEX "application_applicant_page" ON "merchant_applications" ("applicant_user_id","created_at" DESC NULLS LAST,"id" DESC NULLS LAST);
