@@ -1,0 +1,833 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "orderflow-api",
+      "folder": "OrderFlow",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "of-api-error-rate",
+          "title": "API error rate high",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "(sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[5m])) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[5m])) > 0.1)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.01
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "API 5xx ratio above 1 % for 5 minutes",
+            "description": "Server errors exceed 1 % of requests with at least 0.1 req/s. Business rejections (4xx) are excluded. No traffic evaluates as OK; missing telemetry is covered by the telemetry-missing alert.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/api-errors.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-checkout-latency",
+          "title": "Checkout latency high",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"orderflow/orderflow-api\",http_route=\"/api/v1/checkouts\",http_request_method=\"POST\",http_response_status_code=~\"2..\"}[5m]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_route=\"/api/v1/checkouts\",http_request_method=\"POST\",http_response_status_code=~\"2..\"}[10m])) > 0.02)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Checkout creation p95 above 500 ms for 10 minutes",
+            "description": "Successful checkout creation p95 exceeds 500 ms (objective 300 ms). Requires sufficient traffic.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/database-saturation.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-db-pool-saturation",
+          "title": "Database pool saturation",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max by (instance, job) (sum by (instance, job) (db_client_connection_count{db_client_connection_state=\"used\"}) / sum by (instance, job) (db_client_connection_max))",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.85
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "PostgreSQL pool above 85 % utilization for 5 minutes",
+            "description": "Used connections / pool max per instance.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/database-saturation.md"
+          },
+          "isPaused": false
+        }
+      ]
+    },
+    {
+      "orgId": 1,
+      "name": "orderflow-durable-work",
+      "folder": "OrderFlow",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "of-outbox-overdue",
+          "title": "Outbox backlog overdue",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_outbox_oldest_eligible_age_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        30
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "2m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Oldest eligible outbox delivery older than 30 s for 2 minutes",
+            "description": "Eligible deliveries (available and not backing off) are not being dispatched. Future-scheduled deliveries are excluded.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/outbox-backlog.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-expiration-overdue",
+          "title": "Checkout expiration overdue",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_checkout_expiration_oldest_overdue_age_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        60
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "1m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Pending checkout past its deadline by more than 60 s",
+            "description": "Reservations are held beyond their expiration; inventory stays reserved.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/worker-stalled.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-dead-letters",
+          "title": "Dead-letter backlog",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_outbox_dead_lettered)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "1m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Unresolved dead-lettered outbox deliveries",
+            "description": "At least one delivery exhausted its processing attempts. Investigate before replaying with the CLI.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/outbox-backlog.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-payment-reconciliation-overdue",
+          "title": "Payment reconciliation overdue",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_payment_operations_overdue)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Gateway operations past their scheduled execution for over 5 minutes",
+            "description": "Recovery deadline: work due longer than two scheduler intervals plus 5 minutes. Retry backoff is not overdue.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/payment-reconciliation.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-refund-overdue",
+          "title": "Refund overdue",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_refund_oldest_pending_age_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        900
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Compensating refund outstanding for more than 15 minutes",
+            "description": "Compensation deadline: a requested/processing refund older than 15 minutes.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/refund-overdue.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-circuit-open",
+          "title": "Gateway circuit open",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_gateway_circuit_state{orderflow_circuit_state=\"open\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "2m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Payment gateway circuit open for 2 minutes",
+            "description": "Provider calls are rejected locally; durable work is deferred, not lost.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/payment-reconciliation.md"
+          },
+          "isPaused": false
+        }
+      ]
+    },
+    {
+      "orgId": 1,
+      "name": "orderflow-telemetry-and-invariants",
+      "folder": "OrderFlow",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "of-worker-telemetry-missing",
+          "title": "Worker telemetry missing",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "time() - max(orderflow_worker_heartbeat_seconds{job=\"orderflow/orderflow-worker\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        120
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "2m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "No worker heartbeat for 2 minutes",
+            "description": "Either every worker is down or telemetry export is failing. Absent data alerts.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/telemetry-unavailable.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-backlog-observation-stale",
+          "title": "Backlog observation stale",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "time() - min(max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds))",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        120
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "2m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "No successful backlog observation within 2 minutes",
+            "description": "Backlog gauges are missing or stale; durable backlog alerts cannot be trusted.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/telemetry-unavailable.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-financial-invariant",
+          "title": "Financial invariant violation",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_invariant_unguarded)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "0s",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "A financial uniqueness guard is missing or invalid",
+            "description": "Duplicate payments, refunds or inventory consumption are no longer prevented by PostgreSQL. Run the audit queries in docs/observability/slo.md. No automatic action is taken.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/observability/runbooks/payment-reconciliation.md"
+          },
+          "isPaused": false
+        }
+      ]
+    }
+  ]
+}

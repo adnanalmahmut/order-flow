@@ -1,0 +1,45 @@
+# Runbook: Payment reconciliation, circuit breaker and financial invariants
+
+**Alerts:** `Payment reconciliation overdue` (overdue gateway operations for 5 m), `Gateway circuit open` (2 m), `Financial invariant violation` (any).
+
+## Identify
+
+- Dashboard `05 — Commerce & Payments`: gateway calls by outcome, gateway latency, circuit breaker, reconciliation outcomes, review required.
+- Dashboard `04`: payment operations pending / overdue.
+- `pnpm worker:status` → `duePaymentWork`.
+
+## Inspect
+
+```promql
+max(orderflow_payment_operations_overdue)
+max(orderflow_payment_operations_pending)
+sum by (orderflow_gateway_outcome) (rate(orderflow_gateway_calls_total[5m]))
+max by (orderflow_circuit_state) (orderflow_gateway_circuit_state)
+sum by (orderflow_outcome) (rate(orderflow_payment_reconciliations_total[5m]))
+max by (orderflow_invariant) (orderflow_invariant_unguarded)
+```
+
+- Tempo: `{ name = "payment.gateway.execute" }` — `orderflow.gateway.outcome` (`timeout`, `failure`), `payment.gateway.circuit_rejected` events; `payment.operation.execute` and `payment.reconcile` for the worker side.
+- Correlate a payment by attribute: `{ span.orderflow.payment.id = "<uuid>" }`.
+
+Recovery deadline: an operation is overdue once it has been due for longer than two scheduler intervals (`PAYMENTS_RECONCILIATION_INTERVAL_MS`); the alert fires after a further 5 minutes. Operations in retry backoff are pending, not overdue.
+
+## Likely causes
+
+| Signal | Cause |
+| --- | --- |
+| Timeouts/failures, circuit open | provider degradation; calls are deferred without consuming attempt budgets |
+| Overdue with no gateway calls | workers down or payment scheduler loop failing |
+| `review_required` rising | replay window exhausted or mismatching provider data — operator review needed |
+| `orderflow_invariant_unguarded` = 1 | a unique constraint was dropped or left invalid (migration error) |
+
+## Recover safely
+
+- Provider outage: wait; the breaker probes automatically. Do not reset the breaker or retry manually.
+- Stuck payment: trigger the existing audited reconciliation endpoint `POST /api/v1/admin/payments/:paymentId/reconcile` (admin RBAC) — it schedules a verified provider read; it never mutates money directly.
+- Invariant guard missing: stop deployments, restore the constraint via migration, then run the audit queries in [slo.md](../slo.md#5-financial-invariants-hard). Alerts never trigger automatic refunds or retries.
+
+## Verify
+
+- `orderflow_payment_operations_overdue` = 0, circuit `closed`, reconciliation outcomes `progressed`/`unchanged` without `failed`.
+- `orderflow_invariant_unguarded` = 0 for all invariants and audit queries return no rows.

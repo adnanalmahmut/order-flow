@@ -12,14 +12,14 @@ order-flow/
 │       ├── src/
 │       │   ├── common/            # Framework-level errors, filters, request-id, validation
 │       │   ├── config/            # Fail-fast Zod environment configurations
-│       │   ├── infrastructure/    # Database, Redis, Queue (BullMQ), Mail, Auth, Authz, Health, Logging
+│       │   ├── infrastructure/    # Database, Redis, Queue (BullMQ), Mail, Auth, Authz, Health, Logging, Observability
 │       │   ├── modules/           # Business & domain modules (onboarding, stores, catalog, inventory, cart, orders, checkout, payments, messaging, problems)
 │       │   ├── openapi/           # OpenAPI 3.0 builder, RFC 9457 helpers, static exporter
 │       │   ├── app.module.ts      # HTTP API composition root
 │       │   ├── app.setup.ts       # Global middleware, pipes, versioning, Scalar/OpenAPI setup
-│       │   ├── main.ts            # HTTP API runtime entrypoint
+│       │   ├── main.ts            # HTTP API entrypoint (starts telemetry, then loads api.bootstrap)
 │       │   ├── worker.module.ts   # Background worker composition root (no HTTP controllers)
-│       │   ├── worker.main.ts     # Background worker entrypoint
+│       │   ├── worker.main.ts     # Worker entrypoint (starts telemetry, then loads worker.bootstrap)
 │       │   └── messaging.cli.ts   # One-shot worker:status and outbox DLQ CLI
 │       └── test/                  # Integration tests, E2E tests, Testcontainers fixtures
 ├── packages/
@@ -80,3 +80,11 @@ HTTP Request
 
 - **Separate processes, shared modules:** The HTTP API (`dist/main.js`) and background worker (`dist/worker.main.js`) run as separate processes against the same modular monolith codebase. Modules expose HTTP-free `*CoreModule` providers for the worker while controllers remain restricted to `AppModule`.
 - **PostgreSQL-authoritative messaging:** Outbox events/deliveries (`outbox_events`, `outbox_deliveries`, `outbox_dead_letter_audits`) and inbox deduplication (`inbox_messages`) guarantee at-least-once delivery and idempotent processing. API transactions never wait on Redis or external gateways; BullMQ/Redis (`commerce-events`, `checkout-processing`, `payment-processing`) acts strictly as the dispatch transport, and worker repair loops recover any missed relays, expired leases, past-due checkouts, or due payment work.
+
+## 6. Observability
+
+- **Telemetry first, application second:** `main.ts`, `worker.main.ts` and `messaging.cli.ts` call `startTelemetry()` from `infrastructure/observability/` and then dynamically import `api.bootstrap.ts`, `worker.bootstrap.ts` or `messaging-cli.command.ts`, so pg, Redis, ioredis and http are patched before they load. One SDK per process; disabled by default.
+- **Boundaries:** `infrastructure/observability/` depends only on `config/` and libraries. Modules use `withSpan`/`@Traced`, the `Metrics` registry and `afterCommit` from infrastructure; read-only backlog diagnostics are exposed through module facades and observed by `WorkerTelemetryService` (worker composition root).
+- **Durable context:** `outbox_events.traceparent`/`tracestate` carry W3C context through PostgreSQL; BullMQ job options carry it through Redis. Payloads, routing, job IDs and idempotency never depend on telemetry.
+- **Safety:** attribute allowlists and redaction run in-process; exporters are bounded and asynchronous; telemetry failure never affects commits, readiness or shutdown beyond the configured deadline. See [docs/observability/](./docs/observability/overview.md) and ADR 0021.
+
