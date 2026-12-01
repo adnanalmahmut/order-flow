@@ -20,6 +20,8 @@ import {
 import { CheckoutFacade } from './modules/checkout/checkout.facade.js';
 import { MessagingFacade } from './modules/messaging/messaging.facade.js';
 import { PaymentsFacade } from './modules/payments/payments.facade.js';
+import { Metrics } from './infrastructure/observability/telemetry.metrics.js';
+import { WorkerTelemetryService } from './worker-telemetry.service.js';
 
 @Injectable()
 export class WorkerConsumersService
@@ -44,6 +46,7 @@ export class WorkerConsumersService
     private readonly messaging: MessagingFacade,
     private readonly checkout: CheckoutFacade,
     private readonly payments: PaymentsFacade,
+    private readonly telemetry: WorkerTelemetryService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(WorkerConsumersService.name);
@@ -133,8 +136,11 @@ export class WorkerConsumersService
       if (this.stopped || this.activeLoops.has(name)) {
         return;
       }
+      const started = Date.now();
+      let failed = false;
       const promise = run()
         .catch((error: unknown) => {
+          failed = true;
           this.logger.warn({
             event: 'worker_loop_failed',
             loop: name,
@@ -143,6 +149,8 @@ export class WorkerConsumersService
         })
         .finally(() => {
           this.activeLoops.delete(name);
+          Metrics.workerLoopCompleted(name, Date.now() - started, failed);
+          if (!failed) this.telemetry.heartbeat();
         });
       this.activeLoops.set(name, promise);
     };

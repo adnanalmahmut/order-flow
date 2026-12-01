@@ -126,6 +126,22 @@ export class PaymentsService {
     );
   }
 
+  /**
+   * Read-only payment backlog snapshot for telemetry. The overdue grace
+   * covers two scheduler passes so work waiting for the next pass is not
+   * reported as overdue.
+   */
+  observeBacklog() {
+    return this.repository.observeBacklog(
+      this.repository.executor,
+      Math.ceil((this.config.reconciliationIntervalMs * 2) / 1_000),
+    );
+  }
+
+  observeInvariantGuards() {
+    return this.repository.observeInvariantGuards(this.repository.executor);
+  }
+
   listAdminPayments(query: PaymentQuery): Promise<AdminPaymentPage> {
     return this.repository.listAdminPayments(query);
   }

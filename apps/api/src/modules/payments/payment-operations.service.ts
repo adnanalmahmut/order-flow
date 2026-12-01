@@ -23,6 +23,7 @@ import {
   SPAN,
   withSpan,
 } from '../../infrastructure/observability/telemetry.tracing.js';
+import { Metrics } from '../../infrastructure/observability/telemetry.metrics.js';
 
 export interface ClassifiedGatewayError {
   code: string;
@@ -137,15 +138,25 @@ export class PaymentOperationsService {
     return withSpan(
       SPAN.paymentGatewayExecute,
       async (span) => {
+        const started = performance.now();
         try {
           const result = await this.runWithTimeoutUntraced(work);
           span.setAttribute('orderflow.gateway.outcome', 'success');
+          Metrics.gatewayCall(
+            this.gateway.provider,
+            'success',
+            performance.now() - started,
+          );
           return result;
         } catch (error) {
           const classified = this.classifyError(error);
-          span.setAttribute(
-            'orderflow.gateway.outcome',
-            classified.code === 'PROVIDER_TIMEOUT' ? 'timeout' : 'failure',
+          const outcome =
+            classified.code === 'PROVIDER_TIMEOUT' ? 'timeout' : 'failure';
+          span.setAttribute('orderflow.gateway.outcome', outcome);
+          Metrics.gatewayCall(
+            this.gateway.provider,
+            outcome,
+            performance.now() - started,
           );
           span.setAttribute('orderflow.gateway.error_code', classified.code);
           throw error;
@@ -298,6 +309,8 @@ export class PaymentOperationsService {
     const admission = this.gateway.acquireCircuitAdmission?.();
     if (admission && !admission.admitted) {
       addActiveSpanEvent('payment.gateway.circuit_rejected');
+      Metrics.circuitRejected(this.gateway.provider);
+      Metrics.gatewayCall(this.gateway.provider, 'circuit_rejected', null);
       throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
     }
 
@@ -340,6 +353,8 @@ export class PaymentOperationsService {
     if (admission) {
       if (!admission.admitted) {
         addActiveSpanEvent('payment.gateway.circuit_rejected');
+        Metrics.circuitRejected(this.gateway.provider);
+        Metrics.gatewayCall(this.gateway.provider, 'circuit_rejected', null);
         throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
       }
       return admission.execute((rawGateway) =>
@@ -364,6 +379,8 @@ export class PaymentOperationsService {
     const admission = this.gateway.acquireCircuitAdmission?.();
     if (admission && !admission.admitted) {
       addActiveSpanEvent('payment.gateway.circuit_rejected');
+      Metrics.circuitRejected(this.gateway.provider);
+      Metrics.gatewayCall(this.gateway.provider, 'circuit_rejected', null);
       throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
     }
 

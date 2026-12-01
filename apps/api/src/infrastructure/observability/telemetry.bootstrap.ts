@@ -57,11 +57,16 @@ import {
 import { RateLimitedDiagnostics } from './telemetry.diagnostics.js';
 import {
   createInstrumentations,
+  enableRedisClientMetrics,
   INSTRUMENTED_MODULES,
 } from './telemetry.instrumentations.js';
+import { registerProcessMetrics } from './telemetry.process-metrics.js';
 import { createPinoLogBridge } from './telemetry.log-bridge.js';
 import { OrderflowPropagator } from './telemetry.propagation.js';
-import { createMetricViews } from './telemetry.views.js';
+import {
+  createMetricViews,
+  GaugeDeltaMetricExporter,
+} from './telemetry.views.js';
 import { SanitizingSpanExporter } from './telemetry.sanitizer.js';
 
 export interface TelemetryRuntime {
@@ -168,6 +173,11 @@ function preloadInstrumentedModules(diagnostics: RateLimitedDiagnostics): void {
     }
   }
   syncBuiltinESMExports();
+  try {
+    enableRedisClientMetrics(load);
+  } catch (error) {
+    diagnostics.report('redis_client_metrics', error);
+  }
 }
 
 export interface StartTelemetryOptions {
@@ -239,7 +249,7 @@ export function startTelemetry(
     views: createMetricViews(),
     readers: [
       new PeriodicExportingMetricReader({
-        exporter: exporters.metrics,
+        exporter: new GaugeDeltaMetricExporter(exporters.metrics),
         exportIntervalMillis: settings.metrics.exportIntervalMs,
         exportTimeoutMillis: Math.min(
           settings.exporter.timeoutMs,
@@ -274,8 +284,12 @@ export function startTelemetry(
     logs.setGlobalLoggerProvider(loggerProvider);
   }
 
+  registerProcessMetrics(meterProvider);
+
   const disableInstrumentations = registerInstrumentations({
-    instrumentations: createInstrumentations(options.role),
+    instrumentations: createInstrumentations(options.role, {
+      exporterEndpoint: settings.exporter.endpoint,
+    }),
     tracerProvider,
     meterProvider,
   });

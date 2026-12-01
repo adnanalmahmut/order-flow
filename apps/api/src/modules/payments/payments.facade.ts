@@ -38,6 +38,16 @@ export class PaymentsFacade {
     }
   }
 
+  /** Read-only payment backlog snapshot for telemetry. */
+  observeBacklog() {
+    return this.payments.observeBacklog();
+  }
+
+  /** Validated database guards for financial uniqueness invariants. */
+  observeInvariantGuards() {
+    return this.payments.observeInvariantGuards();
+  }
+
   scheduleDuePaymentWork(maxBatch?: number): Promise<number> {
     return this.reconciliation.scheduleDuePaymentWork(maxBatch);
   }
