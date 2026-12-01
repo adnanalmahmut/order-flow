@@ -44,6 +44,13 @@
 - **Distributed Workflows & Circuit Breaker:** Transactional checkout lifecycle events (`checkout.created.v1`, `checkout.cancelled.v1`, `checkout.expired.v1`), early-delivery rescheduling without inbox writes, checkout-to-payments consumer (`payments.checkout_lifecycle`), targeted payment job scheduling, gateway circuit breaker preserving attempt budgets and replay windows, and HTTP `RemoteSimulatedPaymentGateway` test boundary.
 - **Runtime Cutover & Verification:** Removed recurring API background timers, added upgrade compatibility and 2-API + 2-worker multi-process verification suites across queue-Redis outages, `SIGKILL` recovery, dead-letter replay, and financial consistency.
 
+## Phase 6 — Observability
+
+- **Telemetry Foundation:** Pinned OpenTelemetry SDK with OTLP HTTP exporters, telemetry-first entrypoints compatible with the Rspack ESM bundle, typed `OTEL_*` configuration (disabled by default, CLI off), per-runtime resource identity, trace-correlated Pino logs with a single OTLP log path, in-process attribute policy and redaction, and bounded shutdown flushing.
+- **Distributed Tracing:** HTTP (route-normalized), PostgreSQL, application Redis and BullMQ Redis instrumentation, transaction retry spans, domain orchestration spans, durable W3C context on `outbox_events`, BullMQ native telemetry propagation, and untrusted-context handling for signed Stripe webhooks.
+- **Metrics & Service Indicators:** Central metrics registry with bounded labels, HTTP/runtime/PostgreSQL/Redis/BullMQ metrics, PostgreSQL-authoritative backlog observations, committed-only business counters, circuit breaker metrics, and documented SLIs/SLOs with PromQL.
+- **Dashboards & Operational Verification:** Pinned local Grafana LGTM stack, six provisioned dashboards, twelve alert rules, trace↔log navigation, runbooks, deterministic telemetry verification suite, and a real-stack smoke test.
+
 ## Planned
 
-Observability (OpenTelemetry/Prometheus/Grafana), Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.
+Performance testing, chaos engineering, Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.

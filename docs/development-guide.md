@@ -112,3 +112,26 @@ PAYMENTS_SIMULATED_SCOPE=sim_default
 - `PAYMENTS_SIMULATED_URL` is required whenever `PAYMENTS_PROVIDER=simulated` in `development`, and may only be set when `PAYMENTS_PROVIDER=simulated`.
 - Isolated in-memory simulation remains available only when `NODE_ENV=test` with `PAYMENTS_SIMULATED_URL` unset.
 - `PAYMENTS_PROVIDER=simulated` and `PAYMENTS_SIMULATED_URL` are prohibited in `staging` and `production`.
+
+## 6. Observability
+
+Telemetry is disabled by default. To work with traces, metrics and logs locally:
+
+```bash
+pnpm observability:up
+# apps/api/.env
+OTEL_SDK_DISABLED=false
+OTEL_TRACES_SAMPLER=parentbased_always_on
+pnpm dev
+```
+
+Open Grafana at `http://localhost:3000` (OrderFlow folder). Details: [docs/observability/local-setup.md](./observability/local-setup.md).
+
+When adding code:
+
+- **Spans:** add `@Traced(SPAN.x, (...args) => attributes)` or `withSpan` only at orchestration boundaries; add new names to `SPAN` in `telemetry.tracing.ts`. Never put identifiers in span names.
+- **Metrics:** add instruments to `telemetry.metrics.ts` with bounded attribute values and document them in `docs/observability/metrics-catalog.md` (the provisioning test fails for undocumented metrics used in dashboards). Count committed transitions with `afterCommit(() => Metrics.x(...))` inside `transactionWithRetry`.
+- **Attributes:** use semantic-convention keys or `orderflow.*`; extend the allowlist in `telemetry.sanitizer.ts` deliberately and follow [telemetry-security.md](./observability/telemetry-security.md).
+- **Dashboards/alerts:** edit `infra/observability/grafana/generate.mjs`, run `pnpm observability:generate`, and aggregate global backlog gauges with `max`.
+- **Tests:** use `test/support/in-memory-tracing.ts`, `in-memory-metrics.ts` or `otlp-receiver.ts`; keep telemetry assertions deterministic.
+

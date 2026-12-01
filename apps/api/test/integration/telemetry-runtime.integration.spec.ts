@@ -260,6 +260,68 @@ describe('telemetry in compiled runtimes', () => {
     ).toBe(true);
   });
 
+  it('keeps two API and two worker instances isolated while backlog observations agree', async () => {
+    const env = {
+      ...telemetryEnv(endpoint),
+      WORKER_CONSUMERS_ENABLED: 'false',
+      ORDERFLOW_BACKLOG_OBSERVATION_INTERVAL_MS: '5000',
+    };
+    const apis = await Promise.all([startApi(env), startApi(env)]);
+    const workers = [0, 1].map((i) => {
+      const worker = spawnManagedNode(
+        `worker-${i}`,
+        WORKER_DIST,
+        runtimeEnv(env),
+      );
+      children.push(worker);
+      return worker;
+    });
+    await Promise.all(apis.map((a) => fetch(`${a.baseUrl}/api/v1/problems`)));
+
+    const eligibleByInstance = () => {
+      const latest = new Map<string, number>();
+      for (const point of receiver.metrics.filter(
+        (m) => m.name === 'orderflow.outbox.eligible',
+      )) {
+        latest.set(String(point.resource['service.instance.id']), point.value);
+      }
+      return latest;
+    };
+    await waitUntil(
+      () =>
+        eligibleByInstance().size >= 2 &&
+        new Set(
+          receiver.logs
+            .filter((l) => l.resource['service.name'] === 'orderflow-api')
+            .map((l) => l.resource['service.instance.id']),
+        ).size >= 2,
+      30_000,
+      'telemetry from all four instances',
+    );
+
+    const instances = new Set(
+      [...receiver.logs, ...receiver.spans].map(
+        (r) =>
+          `${r.resource['service.name']}/${r.resource['service.instance.id']}`,
+      ),
+    );
+    expect(
+      [...instances].filter((i) => i.startsWith('orderflow-api/')),
+    ).toHaveLength(2);
+    expect(
+      [...instances].filter((i) => i.startsWith('orderflow-worker/')),
+    ).toHaveLength(2);
+
+    // Both workers report the same global value; aggregation must use max(),
+    // so the backlog is never doubled.
+    const values = [...eligibleByInstance().values()];
+    expect(new Set(values).size).toBe(1);
+    expect(Math.max(...values)).toBe(values[0]);
+    for (const worker of workers) {
+      expect((await stopManagedChild(worker))?.clean).toBe(true);
+    }
+  });
+
   it('preserves existing behavior when telemetry is disabled', async () => {
     const { child, baseUrl } = await startApi({
       OTEL_SDK_DISABLED: 'true',
