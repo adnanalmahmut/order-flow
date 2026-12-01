@@ -21,6 +21,7 @@
 
 - **Merchant Onboarding:** Application submission and administrative review provision a draft store, organization, and owner membership in one transaction.
 - **Store Management:** Owners publish draft stores. Organization administrators can edit profiles. Platform administrators can suspend and reactivate stores. Public browsing shows active stores.
-- **Catalog and Inventory:** Planned.
+- **Catalog:** Shared categories, tenant-owned products, USD pricing, and public browsing of active products in active stores.
+- **Inventory:** Planned.
 - **Multi-Store Cart & Checkout:** Single checkout splitting sub-orders per store atomically inside serializable/transactional boundaries.
 - **Payments, Fulfillment & Client Apps:** Payment gateway integration, `packages/api-client` (Orval), storefront, merchant dashboard, and admin portal.

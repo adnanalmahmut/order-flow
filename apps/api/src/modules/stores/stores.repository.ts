@@ -15,6 +15,19 @@ import type { storePageQuery, storeProfileSchema } from './stores.schemas.js';
 
 @Injectable()
 export class StoresRepository {
+  directory(executor: Pick<Database, 'select'>) {
+    return executor
+      .select({
+        id: stores.id,
+        organizationId: stores.organizationId,
+        name: stores.name,
+        slug: stores.slug,
+        status: stores.status,
+      })
+      .from(stores)
+      .as('store_directory');
+  }
+
   constructor(@InjectDrizzle() private readonly db: Database) {}
   async list(query: z.infer<typeof storePageQuery>, publicOnly: boolean) {
     const rows = await this.db
