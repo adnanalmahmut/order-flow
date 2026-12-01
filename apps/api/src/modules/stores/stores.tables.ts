@@ -42,6 +42,7 @@ export const stores = pgTable(
       .defaultNow(),
   },
   (t) => [
+    unique('store_id_organization_unique').on(t.id, t.organizationId),
     unique('store_id_owner_unique').on(t.id, t.ownerUserId),
     check('store_owner_role', sql`${t.ownerRole} = 'owner'`),
     check('store_currency_usd', sql`${t.currency} = 'USD'`),

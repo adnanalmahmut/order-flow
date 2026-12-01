@@ -21,6 +21,7 @@ import { HealthModule } from './infrastructure/health/health.module.js';
 import { LoggingModule } from './infrastructure/logging/logging.module.js';
 import { RedisInfrastructureModule } from './infrastructure/redis/redis.module.js';
 import { RedisThrottlerStorage } from './infrastructure/throttling/redis-throttler.storage.js';
+import { CatalogModule } from './modules/catalog/catalog.module.js';
 import { OnboardingModule } from './modules/onboarding/onboarding.module.js';
 import { ProblemsModule } from './modules/problems/problems.module.js';
 
@@ -67,6 +68,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
     HealthModule,
     ProblemsModule,
     OnboardingModule,
+    CatalogModule,
   ],
   controllers: [AppController],
   providers: [
