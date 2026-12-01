@@ -1,28 +1,10 @@
-import type { ConfigType } from '@nestjs/config';
-import { NestFactory } from '@nestjs/core';
-import type { NestExpressApplication } from '@nestjs/platform-express';
-import { AppModule } from './app.module.js';
-import { configureApp } from './app.setup.js';
-import { ApiExpressAdapter } from './common/http/api-express.adapter.js';
-import { configs } from './config/index.js';
+import { startTelemetry } from './infrastructure/observability/telemetry.bootstrap.js';
 
-const { appConfig } = configs;
+// Telemetry must be registered before the application graph imports pg,
+// redis, ioredis or http, so the application is loaded dynamically afterwards.
+startTelemetry({ role: 'api' });
 
-async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(
-    AppModule,
-    new ApiExpressAdapter(),
-    {
-      bufferLogs: true,
-      bodyParser: false,
-    },
-  );
-
-  await configureApp(app);
-
-  const appConf = app.get<ConfigType<typeof appConfig>>(appConfig.KEY);
-  app.enableShutdownHooks();
-  await app.listen(appConf.port);
-}
-
-await bootstrap();
+const { bootstrapApi } = await import(
+  /* webpackChunkName: "api-runtime" */ './api.bootstrap.js'
+);
+await bootstrapApi();

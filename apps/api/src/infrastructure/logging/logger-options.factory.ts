@@ -3,19 +3,40 @@ import type { Params } from 'nestjs-pino';
 
 import { resolveRequestId } from '../../common/http/request-id.js';
 import type { appConfig, loggingConfig } from '../../config/index.js';
+import { getTelemetryRuntime } from '../observability/telemetry.bootstrap.js';
+import { getActiveTraceFields } from '../observability/telemetry.context.js';
 
 export function createLoggerOptions(
   app: ConfigType<typeof appConfig>,
   logging: ConfigType<typeof loggingConfig>,
 ): Params {
+  const telemetry = getTelemetryRuntime();
+  const logSink = telemetry.logSink;
+
   return {
     pinoHttp: {
       level: logging.level,
 
+      // Resolved per log call from the active async context, never cached.
+      mixin: getActiveTraceFields,
+
+      // Exactly one export path besides stdout: the already-serialized and
+      // already-redacted line is mirrored to OTLP when log export is enabled.
+      ...(logSink
+        ? {
+            hooks: {
+              streamWrite: (line: string) => {
+                logSink(line);
+                return line;
+              },
+            },
+          }
+        : {}),
+
       genReqId: resolveRequestId,
 
       base: {
-        service: app.name,
+        service: telemetry.enabled ? telemetry.serviceName : app.name,
         environment: app.env,
       },
 

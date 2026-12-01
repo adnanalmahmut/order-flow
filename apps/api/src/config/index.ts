@@ -5,6 +5,7 @@ import databaseConfig from './database.config.js';
 import httpConfig from './http.config.js';
 import loggingConfig from './logging.config.js';
 import mailConfig from './mail.config.js';
+import observabilityConfig from './observability.config.js';
 import paymentsConfig from './payments.config.js';
 import queueConfig from './queue.config.js';
 import redisConfig from './redis.config.js';
@@ -19,6 +20,7 @@ export const configs = {
   httpConfig,
   loggingConfig,
   mailConfig,
+  observabilityConfig,
   paymentsConfig,
   queueConfig,
   redisConfig,
@@ -36,6 +38,7 @@ export {
   httpConfig,
   loggingConfig,
   mailConfig,
+  observabilityConfig,
   paymentsConfig,
   queueConfig,
   redisConfig,
