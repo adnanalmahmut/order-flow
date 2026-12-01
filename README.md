@@ -2,7 +2,7 @@
 
 Multi-store e-commerce backend platform built as a NestJS 12 modular monolith with PostgreSQL 17, Drizzle ORM, Redis 8, Better Auth, Zod, and OpenAPI/Scalar.
 
-The API supports merchant onboarding, store publishing, shared categories, merchant products, stock adjustments, persistent multi-store customer carts, inventory reservations, multi-store order snapshots, and atomic multi-store checkout.
+The API supports merchant onboarding, store publishing, shared categories, merchant products, stock adjustments, persistent multi-store customer carts, inventory reservations, multi-store order snapshots, atomic multi-store checkout, and card payments (`disabled`, `simulated` in dev/test, or `stripe_test` with verified webhooks).
 
 ## Repository Structure
 
@@ -102,4 +102,4 @@ pnpm dev:api
 - [AGENTS.md](./AGENTS.md) — Repository engineering and security rules
 - [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
 - [docs/roadmap.md](./docs/roadmap.md) — Foundation & product delivery stages
-- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0013`)
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0016`)

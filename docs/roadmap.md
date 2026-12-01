@@ -31,6 +31,12 @@
 - **Inventory Reservations:** Transactional `inventory_reservations` and immutable `inventory_reservation_events` ledger with deterministic `product_id` lock ordering, all-or-nothing batch holds, and idempotent release/consumption.
 - **Checkout Orchestration:** Cart revision tracking, SHA-256 quote validation (`POST /api/v1/checkout/quote`), atomic multi-store checkout creation (`POST /api/v1/checkouts`) with `Idempotency-Key` replay, customer cancellation (`POST /api/v1/checkouts/:checkoutId/cancel`), configurable `FOR UPDATE SKIP LOCKED` reservation expiration sweep (to be replaced/extended in Distributed Processing), and internal `CheckoutFacade` payment confirmation boundary.
 
+## Phase 4 — Payments
+
+- **Payments Domain:** Three-dimensional payment model (`payments`, `payment_refunds`, `payment_gateway_operations`, `payment_provider_events`), PostgreSQL immutability/transition triggers, USD integer bounds (`50..99,999,999` minor units), provider-neutral `PaymentGateway`, RBAC (`payment: ['list', 'read', 'reconcile']`), and redacted customer/admin read endpoints.
+- **Orchestration, Compensation & Simulated Provider:** External `Tx A -> Provider -> Tx B` boundary, `POST /api/v1/checkouts/:checkoutId/payment`, atomic checkout confirmation on capture via `CheckoutFacade.confirmPaidCheckout()`, compensating full refunds on late capture after expiration/cancellation, bounded lease/fence recovery, administrative reconciliation (`POST /api/v1/admin/payments/:paymentId/reconcile`), and dev/test `SimulatedPaymentGateway`.
+- **Stripe Test Mode & Signed Webhooks:** Fail-fast `stripe_test` configuration rejecting live keys, pinned `stripe` SDK adapter with 23-hour replay limits, raw-body preservation, and HMAC-verified `POST /api/webhooks/stripe` receipt and retrieval processing.
+
 ## Planned
 
-Payments, distributed event processing, fulfillment, shipping, taxes, promotions, and client applications remain future work.
+Distributed event processing (outbox/inbox, BullMQ workers), Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.

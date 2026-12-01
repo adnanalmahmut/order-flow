@@ -39,4 +39,24 @@ describe('paymentsConfig', () => {
     process.env.PAYMENTS_IDEMPOTENCY_REPLAY_WINDOW_MS = String(24 * 3_600_000);
     expect(() => paymentsConfig()).toThrow();
   });
+
+  it('rejects live Stripe keys and validates stripe_test requirements fail-fast', () => {
+    process.env.STRIPE_SECRET_KEY = 'sk_live_not_allowed';
+    expect(() => paymentsConfig()).toThrow();
+
+    process.env.PAYMENTS_PROVIDER = 'stripe_test';
+    process.env.STRIPE_SECRET_KEY = 'sk_test_12345';
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+    expect(() => paymentsConfig()).toThrow();
+
+    process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_12345';
+    process.env.STRIPE_ACCOUNT_ID = 'bad-account';
+    expect(() => paymentsConfig()).toThrow();
+
+    process.env.STRIPE_ACCOUNT_ID = 'acct_123ABC';
+    expect(paymentsConfig()).toMatchObject({
+      provider: 'stripe_test',
+      stripeProviderScope: 'stripe_test:acct_123ABC',
+    });
+  });
 });

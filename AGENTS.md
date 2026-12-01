@@ -20,6 +20,7 @@ Instructions for AI coding assistants working in the `order-flow` repository.
    - Never introduce circular dependencies.
 2. **Fail-Closed Route Security:**
    - Every controller route must declare `@AllowAnonymous()`, `@AuthenticatedOnly()`, or `@Authorize(...)`.
+   - Keep `POST /api/webhooks/stripe` excluded narrowly from CSRF only because it authenticates raw request bytes via Stripe HMAC signature verification.
    - Never combine `@AllowAnonymous()` with `@AuthenticatedOnly()` or `@Authorize()`.
    - Organization-scoped endpoints must validate membership against the route `:organizationId` parameter (`AuthorizationGuard`), never trust an `organizationId` from the request body.
    - Merchant approval is the only organization provisioning path. Preserve the Better Auth `canCreateOrganization` permission gate and the hook denying native creation for every platform role.
