@@ -111,6 +111,11 @@ export const member = authSchema.table(
     createdAt: timestamp('created_at').notNull(),
   },
   (table) => [
+    uniqueIndex('member_organization_user_role_uidx').on(
+      table.organizationId,
+      table.userId,
+      table.role,
+    ),
     index('member_userId_idx').on(table.userId),
     uniqueIndex('member_organization_user_uidx').on(
       table.organizationId,

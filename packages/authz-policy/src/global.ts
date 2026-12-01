@@ -9,6 +9,7 @@ import type {
  * Minimal baseline covering user governance, sessions, and organizations.
  */
 export const globalStatements = {
+  merchantApplication: ['list', 'read', 'approve', 'reject'],
   user: [
     'create',
     'list',
@@ -60,6 +61,7 @@ export const globalRoleDefinitions: Record<
         'impersonate',
       ],
       session: ['list', 'revoke'],
+      merchantApplication: ['list', 'read', 'approve', 'reject'],
       organization: ['create', 'list', 'read', 'update'],
     },
   },
@@ -69,6 +71,7 @@ export const globalRoleDefinitions: Record<
     permissions: {
       user: ['create', 'list', 'get', 'update', 'ban'],
       session: ['list', 'revoke'],
+      merchantApplication: ['list', 'read', 'approve', 'reject'],
       organization: ['create', 'list', 'read', 'update'],
     },
   },
