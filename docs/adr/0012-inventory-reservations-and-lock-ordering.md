@@ -6,7 +6,7 @@ Multi-store checkouts must hold stock for 15 minutes before payment confirmation
 
 ## Decision
 
-1. **Reservation & Ledger Tables:** `inventory_reservations` tracks one row per `order_item_id` (`held -> released | consumed`) with a composite foreign key to `order_items(id, checkout_id, product_id, organization_id, store_id, quantity)` and `inventory_items(product_id, organization_id, store_id)`. Expiration deadlines live solely on `checkouts`. `inventory_reservation_events` stores immutable before/after `on_hand`, `reserved`, and `inventory_version` transitions enforced by PostgreSQL check constraints and triggers.
+1. **Reservation & Ledger Tables:** `inventory_reservations` tracks one row per `order_item_id` (`held -> released | consumed`) with a composite foreign key to `order_items(id, checkout_id, product_id, organization_id, store_id, quantity)` and `inventory_items(product_id, organization_id, store_id)`. Expiration deadlines live solely on `checkouts`. `inventory_reservation_events` stores immutable before/after `on_hand`, `reserved`, and `inventory_version` transitions enforced by PostgreSQL check constraints, triggers, and a 6-column composite foreign key `(reservation_id, checkout_id, product_id, organization_id, store_id, quantity)` referencing `inventory_reservations(id, checkout_id, product_id, organization_id, store_id, reserved_quantity)`.
 2. **Global Lock Ordering:** Across Cart, Checkout, Orders, Catalog, Stores, and Inventory, locks are acquired in strict acyclic order:
    1. `carts` (`FOR UPDATE` by `user_id`)
    2. `checkouts` (`FOR UPDATE` or `FOR UPDATE SKIP LOCKED`)
@@ -19,4 +19,4 @@ Multi-store checkouts must hold stock for 15 minutes before payment confirmation
 
 ## Consequences
 
-Concurrent checkouts, manual adjustments, cancellations, and expirations cannot oversell or deadlock. Existing manual movement contracts remain unchanged while reservation events provide a complete audit trail.
+Concurrent checkouts, manual adjustments, cancellations, and expirations cannot oversell, and deterministic lock ordering reduces deadlock risk. Existing manual movement contracts remain unchanged while reservation events provide a complete audit trail.

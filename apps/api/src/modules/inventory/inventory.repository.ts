@@ -267,7 +267,7 @@ export class InventoryRepository {
       tx,
       normalizedItems,
     );
-    const now = new Date();
+    const now = await this.readDatabaseTime(tx);
     const createdReservations: ReservationRow[] = [];
 
     try {
@@ -316,7 +316,7 @@ export class InventoryRepository {
           })
           .returning();
 
-        await tx.insert(reservationEvents).values({
+        await this.insertReservationEvent(tx, {
           id: randomUUID(),
           reservationId,
           checkoutId,
@@ -405,7 +405,7 @@ export class InventoryRepository {
     const stockByProduct = new Map(
       lockedStocks.map((row) => [row.productId, row]),
     );
-    const now = new Date();
+    const now = await this.readDatabaseTime(tx);
     const updatedReservations: ReservationRow[] = [];
 
     for (const res of lockedReservations) {
@@ -461,7 +461,7 @@ export class InventoryRepository {
         throw new InventoryException('INVENTORY_RESERVATION_CONFLICT');
       }
 
-      await tx.insert(reservationEvents).values({
+      await this.insertReservationEvent(tx, {
         id: randomUUID(),
         reservationId: res.id,
         checkoutId: normalizedCheckoutId,
@@ -566,5 +566,21 @@ export class InventoryRepository {
   ) {
     const [row] = await tx.insert(movements).values(values).returning();
     return row!;
+  }
+
+  async insertReservationEvent(
+    tx: DatabaseTransaction,
+    values: typeof reservationEvents.$inferInsert,
+  ) {
+    const [row] = await tx.insert(reservationEvents).values(values).returning();
+    return row!;
+  }
+
+  private async readDatabaseTime(executor: DatabaseExecutor): Promise<Date> {
+    const [row] = await executor
+      .select({ dbNow: sql<Date | string>`clock_timestamp()` })
+      .from(sql`(select 1) as _clock`);
+    if (!row) throw new Error('Failed to read database timestamp');
+    return row.dbNow instanceof Date ? row.dbNow : new Date(row.dbNow);
   }
 }

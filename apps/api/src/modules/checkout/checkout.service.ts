@@ -639,17 +639,23 @@ export class CheckoutService {
       throw new CheckoutException('CHECKOUT_EXPIRED');
     }
 
-    await this.inventory.consumeForCheckout(
-      tx,
-      locked.id,
-      input.actorUserId ?? null,
-    );
-    const updated = await this.orders.transitionStatus(
-      tx,
-      locked.id,
-      'confirmed',
-      locked.dbNow,
-    );
+    const updated = await tx.transaction(async (sp) => {
+      await this.inventory.consumeForCheckout(
+        sp,
+        locked.id,
+        input.actorUserId ?? null,
+      );
+      const decisionAt = await this.orders.readDatabaseTime(sp);
+      if (locked.reservationExpiresAt <= decisionAt) {
+        throw new CheckoutException('CHECKOUT_EXPIRED');
+      }
+      return this.orders.transitionStatus(
+        sp,
+        locked.id,
+        'confirmed',
+        decisionAt,
+      );
+    });
 
     return {
       checkoutId: updated.id,

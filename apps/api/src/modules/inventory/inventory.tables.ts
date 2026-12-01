@@ -108,6 +108,14 @@ export const inventoryReservations = pgTable(
       t.organizationId,
       t.storeId,
     ),
+    unique('inventory_reservation_ledger_key').on(
+      t.id,
+      t.checkoutId,
+      t.productId,
+      t.organizationId,
+      t.storeId,
+      t.reservedQuantity,
+    ),
     foreignKey({
       name: 'reservation_order_item_fk',
       columns: [
@@ -191,13 +199,22 @@ export const inventoryReservationEvents = pgTable(
   },
   (t) => [
     foreignKey({
-      name: 'reservation_event_reservation_fk',
-      columns: [t.reservationId, t.productId, t.organizationId, t.storeId],
+      name: 'reservation_event_reservation_ledger_fk',
+      columns: [
+        t.reservationId,
+        t.checkoutId,
+        t.productId,
+        t.organizationId,
+        t.storeId,
+        t.quantity,
+      ],
       foreignColumns: [
         inventoryReservations.id,
+        inventoryReservations.checkoutId,
         inventoryReservations.productId,
         inventoryReservations.organizationId,
         inventoryReservations.storeId,
+        inventoryReservations.reservedQuantity,
       ],
     })
       .onDelete('restrict')
