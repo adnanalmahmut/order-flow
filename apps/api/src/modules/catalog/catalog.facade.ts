@@ -1,0 +1,13 @@
+import { Injectable } from '@nestjs/common';
+import type { DatabaseExecutor } from '../../infrastructure/database/database.types.js';
+import { CatalogRepository } from './catalog.repository.js';
+@Injectable()
+export class CatalogFacade {
+  constructor(private readonly repo: CatalogRepository) {}
+  saleProducts(tx: DatabaseExecutor, ids: readonly string[]) {
+    return this.repo.saleProducts(tx, ids);
+  }
+  tenantProduct(tx: DatabaseExecutor, organizationId: string, id: string) {
+    return this.repo.tenantProduct(tx, organizationId, id);
+  }
+}

@@ -2,6 +2,11 @@ import { defineRelations } from 'drizzle-orm';
 import * as authSchema from './infrastructure/database/schema/auth.schema.js';
 
 import { merchantApplications } from './modules/onboarding/onboarding.tables.js';
+import {
+  categories,
+  products,
+  productImages,
+} from './modules/catalog/catalog.tables.js';
 import { stores } from './modules/stores/stores.tables.js';
 
 /**
@@ -13,10 +18,39 @@ import { stores } from './modules/stores/stores.tables.js';
 export const databaseSchema = {
   ...authSchema,
   merchantApplications,
+  categories,
+  products,
+  productImages,
   stores,
 };
 
 export const appRelations = defineRelations(databaseSchema, (r) => ({
+  stores: {
+    products: r.many.products(),
+    organization: r.one.organization({
+      from: r.stores.organizationId,
+      to: r.organization.id,
+    }),
+    owner: r.one.user({ from: r.stores.ownerUserId, to: r.user.id }),
+  },
+  categories: { products: r.many.products() },
+  products: {
+    store: r.one.stores({
+      from: [r.products.storeId, r.products.organizationId],
+      to: [r.stores.id, r.stores.organizationId],
+    }),
+    category: r.one.categories({
+      from: r.products.categoryId,
+      to: r.categories.id,
+    }),
+    images: r.many.productImages(),
+  },
+  productImages: {
+    product: r.one.products({
+      from: r.productImages.productId,
+      to: r.products.id,
+    }),
+  },
   user: {
     sessions: r.many.session(),
     accounts: r.many.account(),
