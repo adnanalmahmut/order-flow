@@ -1,0 +1,16 @@
+# ADR 0015: Two-Transaction Payment Orchestration, Reconciliation, and Compensating Refunds
+
+## Context
+
+External payment gateway calls cannot participate in PostgreSQL transactions or roll back on local failures. OrderFlow must support idempotent payment initiation, safe recovery when responses or local commits fail after provider execution, atomic order confirmation on verified capture, and full compensating refunds when capture succeeds after checkout cancellation or expiration.
+
+## Decision
+
+1. **External Operation Boundary (`Tx A -> Provider -> Tx B`):** PostgreSQL row locks are never held across provider network calls. Transaction A validates checkout ownership, eligibility, deadline, and amount bounds, persists the `payments` and `payment_gateway_operations` rows with deterministic idempotency keys, and commits. The gateway call runs outside any transaction under a configured timeout (`PAYMENTS_PROVIDER_TIMEOUT_MS`). Transaction B re-acquires locks in strict global order (`checkouts -> payments -> payment_gateway_operations / payment_refunds -> inventory`), verifies provider identity/amount/currency, binds the provider identifier once, and updates state using compare-and-set fencing (`fence_token`).
+2. **Atomic Confirmation & Deadline Normalization:** On verified full capture, `PaymentsService` invokes `CheckoutFacade.confirmPaidCheckout(tx, ...)` inside the same database transaction. If confirmation crosses the reservation deadline (`CHECKOUT_EXPIRED`, including SQL transition race normalization after savepoint rollback) or finds the checkout cancelled, `application_status` becomes `rejected`, checkout expiration is finalized via `CheckoutFacade.expireCheckoutIfPastDeadline`, and one full `payment_refunds` record plus a `create_compensating_refund` operation are committed atomically. Transient database or infrastructure failures are rethrown so the transaction rolls back without triggering an unwarranted refund.
+3. **Bounded Recovery & Replay Window:** `PaymentReconciliationService` processes pending events, leased/expired gateway operations, nonterminal payments (including cancelling intents for locally cancelled or expired checkouts), and pending/failed refunds without holding locks during gateway calls. Uncertain `create_intent` or `create_compensating_refund` operations are never blindly replayed past `PAYMENTS_IDEMPOTENCY_REPLAY_WINDOW_MS` (capped at 23 hours) or `PAYMENTS_MAX_RETRY_ATTEMPTS` without a known provider object ID, escalating instead to `review_required`.
+4. **Simulated Provider Scope:** `SimulatedPaymentGateway` is backed by an in-memory `SimulatedGatewayStore` allowed only in `development` and `test` environments (`paymentsConfig` rejects `simulated` in `staging` and `production`), modeling independent provider state, timeouts, declines, and delayed events without exposing public bypass endpoints.
+
+## Consequences
+
+Network crashes, lost provider responses, out-of-order events, concurrent cancellation/expiration races, and overlapping reconciliation workers preserve single-payment, single-confirmation, and single-refund invariants cleanly until external Stripe integration (`Stage 03`) and distributed workers (`Distributed Processing` phase).

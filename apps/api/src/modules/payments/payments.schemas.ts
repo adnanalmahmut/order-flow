@@ -153,3 +153,27 @@ export const adminPaymentPageSchema = z
     nextCursor: z.uuid().nullable(),
   })
   .meta({ id: 'AdminPaymentPageDto' });
+
+export const initiatePaymentBodySchema = z.strictObject({});
+
+export const reconcilePaymentBodySchema = z.strictObject({});
+
+export const paymentSessionResponseSchema = z
+  .object({
+    outcome: z.enum(['ready', 'existing', 'pending_reconciliation']),
+    payment: customerPaymentSchema,
+    session: z
+      .object({
+        clientSecret: z.string(),
+      })
+      .nullable(),
+  })
+  .meta({ id: 'PaymentSessionResponseDto' });
+
+export const adminReconcileResponseSchema = z
+  .object({
+    paymentId: z.uuid(),
+    status: z.literal('queued'),
+    requestedAt: z.iso.datetime(),
+  })
+  .meta({ id: 'AdminReconcileResponseDto' });

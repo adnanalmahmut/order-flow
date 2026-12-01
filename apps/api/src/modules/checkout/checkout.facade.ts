@@ -19,6 +19,10 @@ export class CheckoutFacade {
     return this.service.confirmPaidCheckout(tx, input);
   }
 
+  expireCheckoutIfPastDeadline(tx: DatabaseTransaction, checkoutId: string) {
+    return this.service.expireCheckoutIfPastDeadline(tx, checkoutId);
+  }
+
   logCheckoutConfirmed(context: {
     checkoutId: string;
     requestId?: string;

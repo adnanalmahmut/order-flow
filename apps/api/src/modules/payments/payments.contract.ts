@@ -115,3 +115,15 @@ export interface AdminPaymentPage {
   items: AdminPaymentDetail[];
   nextCursor: string | null;
 }
+
+export interface PaymentSessionResponse {
+  outcome: 'ready' | 'existing' | 'pending_reconciliation';
+  payment: CustomerPaymentDetail;
+  session: { clientSecret: string } | null;
+}
+
+export interface AdminReconcileResponse {
+  paymentId: string;
+  status: 'queued';
+  requestedAt: string;
+}

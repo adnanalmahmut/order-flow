@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
+  computeBackoffMs,
+  isWithinReplayWindow,
+} from './payment-operations.service.js';
+import {
   PAYMENT_MAX_AMOUNT_MINOR,
   PAYMENT_MIN_AMOUNT_MINOR,
 } from './payments.contract.js';
@@ -8,7 +12,9 @@ import { PaymentsException } from './payments.exception.js';
 import {
   adminPaymentSchema,
   customerPaymentSchema,
+  initiatePaymentBodySchema,
   paymentListQuerySchema,
+  reconcilePaymentBodySchema,
 } from './payments.schemas.js';
 import {
   assertSupportedPaymentAmount,
@@ -193,6 +199,45 @@ describe('Payments domain monetary bounds & state machine', () => {
     it('parses admin list query defaults and booleans', () => {
       const parsed = paymentListQuerySchema.parse({ reviewRequired: 'true' });
       expect(parsed).toEqual({ limit: 20, reviewRequired: true });
+    });
+
+    it('rejects any client-supplied amount, currency, provider, or status on initiation and reconcile bodies', () => {
+      expect(() => initiatePaymentBodySchema.parse({})).not.toThrow();
+      expect(() => reconcilePaymentBodySchema.parse({})).not.toThrow();
+      expect(() =>
+        initiatePaymentBodySchema.parse({ amountMinor: 100 }),
+      ).toThrow();
+      expect(() =>
+        initiatePaymentBodySchema.parse({ currency: 'USD' }),
+      ).toThrow();
+      expect(() =>
+        initiatePaymentBodySchema.parse({ provider: 'simulated' }),
+      ).toThrow();
+      expect(() =>
+        reconcilePaymentBodySchema.parse({ status: 'captured' }),
+      ).toThrow();
+    });
+  });
+
+  describe('replay window and retry backoff', () => {
+    it('enforces the 23-hour replay window and bounded exponential backoff', () => {
+      const t0 = new Date('2026-12-01T00:00:00.000Z');
+      const windowMs = 82_800_000;
+      expect(isWithinReplayWindow(null, t0, windowMs)).toBe(true);
+      expect(
+        isWithinReplayWindow(t0, new Date(t0.getTime() + windowMs), windowMs),
+      ).toBe(true);
+      expect(
+        isWithinReplayWindow(
+          t0,
+          new Date(t0.getTime() + windowMs + 1),
+          windowMs,
+        ),
+      ).toBe(false);
+
+      expect(computeBackoffMs(1)).toBe(1_000);
+      expect(computeBackoffMs(2)).toBe(2_000);
+      expect(computeBackoffMs(20)).toBe(256_000);
     });
   });
 });
