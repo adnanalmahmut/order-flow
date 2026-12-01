@@ -89,6 +89,43 @@ const schema = z.object({
     .max(120_000)
     .default(15_000),
   WORKER_CONSUMERS_ENABLED: z.stringbool().default(false),
+  OUTBOX_RELAY_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(60_000)
+    .default(1_000),
+  OUTBOX_RELAY_BATCH_SIZE: z.coerce.number().int().min(1).max(500).default(50),
+  OUTBOX_LEASE_MS: z.coerce
+    .number()
+    .int()
+    .min(1_000)
+    .max(300_000)
+    .default(30_000),
+  OUTBOX_DISPATCHED_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1_000)
+    .max(600_000)
+    .default(60_000),
+  OUTBOX_REPAIR_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(500)
+    .max(300_000)
+    .default(15_000),
+  OUTBOX_MAX_PROCESS_ATTEMPTS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .default(5),
+  OUTBOX_MAX_DISPATCH_ATTEMPTS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(20),
 });
 
 export default registerAs('queue', () => {
@@ -114,5 +151,14 @@ export default registerAs('queue', () => {
     connectTimeoutMs: env.QUEUE_CONNECT_TIMEOUT_MS,
     workerShutdownTimeoutMs: env.WORKER_SHUTDOWN_TIMEOUT_MS,
     consumersEnabled: env.WORKER_CONSUMERS_ENABLED,
+    outbox: {
+      relayIntervalMs: env.OUTBOX_RELAY_INTERVAL_MS,
+      relayBatchSize: env.OUTBOX_RELAY_BATCH_SIZE,
+      leaseMs: env.OUTBOX_LEASE_MS,
+      dispatchedTimeoutMs: env.OUTBOX_DISPATCHED_TIMEOUT_MS,
+      repairIntervalMs: env.OUTBOX_REPAIR_INTERVAL_MS,
+      maxProcessAttempts: env.OUTBOX_MAX_PROCESS_ATTEMPTS,
+      maxDispatchAttempts: env.OUTBOX_MAX_DISPATCH_ATTEMPTS,
+    },
   };
 });
