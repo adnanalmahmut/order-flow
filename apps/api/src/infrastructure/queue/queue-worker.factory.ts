@@ -5,6 +5,7 @@ import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 import { queueConfig } from '../../config/index.js';
 import { SpanKind } from '@opentelemetry/api';
+import { Metrics } from '../observability/telemetry.metrics.js';
 import { getTracer, SPAN } from '../observability/telemetry.tracing.js';
 import { createWorkerRedisClient } from './queue-connection.factory.js';
 import { createQueueTelemetry } from './queue-telemetry.js';
@@ -77,7 +78,29 @@ export class QueueWorkerFactory implements OnApplicationShutdown {
           );
           throw new UnrecoverableError('INVALID_QUEUE_JOB_PAYLOAD');
         }
-        await handler(parsed.data, job);
+        const finished = Metrics.queueJobStarted(queueName);
+        const started = performance.now();
+        try {
+          await handler(parsed.data, job);
+          Metrics.queueJobFinished(
+            queueName,
+            'completed',
+            performance.now() - started,
+          );
+        } catch (error) {
+          // attemptsMade counts prior attempts; this one is the (n+1)th.
+          const willRetry =
+            !(error instanceof UnrecoverableError) &&
+            job.attemptsMade + 1 < (job.opts.attempts ?? 1);
+          Metrics.queueJobFinished(
+            queueName,
+            willRetry ? 'retried' : 'failed',
+            performance.now() - started,
+          );
+          throw error;
+        } finally {
+          finished();
+        }
       },
       {
         connection,
@@ -120,6 +143,7 @@ export class QueueWorkerFactory implements OnApplicationShutdown {
     });
 
     worker.on('stalled', (jobId) => {
+      Metrics.queueJobStalled(queueName);
       // Stalls are detected by a background scan with no request context, so
       // they get their own short span rather than reviving the job's trace.
       getTracer()

@@ -8,6 +8,7 @@ import {
   assertRedisQueuePolicy,
   createProducerRedisClient,
 } from './queue-connection.factory.js';
+import { Metrics } from '../observability/telemetry.metrics.js';
 import { addActiveSpanEvent } from '../observability/telemetry.tracing.js';
 import { createQueueTelemetry } from './queue-telemetry.js';
 import { ALL_QUEUE_NAMES, type QueueName } from './queue.constants.js';
@@ -122,9 +123,31 @@ export class QueueProducerService implements OnApplicationShutdown {
       ...(options.backoff !== undefined ? { backoff: options.backoff } : {}),
     };
 
-    return (await queue.add(jobName, validated, jobOptions)) as Job<
-      QueueJobPayloadMap[Q]
-    >;
+    return (await this.timedAdd(
+      queueName,
+      queue,
+      jobName,
+      validated,
+      jobOptions,
+    )) as Job<QueueJobPayloadMap[Q]>;
+  }
+
+  private async timedAdd(
+    queueName: QueueName,
+    queue: Queue,
+    jobName: string,
+    payload: unknown,
+    jobOptions: JobsOptions,
+  ): Promise<Job> {
+    const started = performance.now();
+    try {
+      const job = await queue.add(jobName, payload, jobOptions);
+      Metrics.queueEnqueued(queueName, performance.now() - started, false);
+      return job;
+    } catch (error) {
+      Metrics.queueEnqueued(queueName, performance.now() - started, true);
+      throw error;
+    }
   }
 
   /**
@@ -183,9 +206,13 @@ export class QueueProducerService implements OnApplicationShutdown {
       ...(options.backoff !== undefined ? { backoff: options.backoff } : {}),
     };
 
-    const job = (await queue.add(jobName, validated, jobOptions)) as Job<
-      QueueJobPayloadMap[Q]
-    >;
+    const job = (await this.timedAdd(
+      queueName,
+      queue,
+      jobName,
+      validated,
+      jobOptions,
+    )) as Job<QueueJobPayloadMap[Q]>;
     return { enqueued: true, job };
   }
 

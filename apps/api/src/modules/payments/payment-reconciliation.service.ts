@@ -33,6 +33,7 @@ import {
   SPAN,
   Traced,
 } from '../../infrastructure/observability/telemetry.tracing.js';
+import { Metrics } from '../../infrastructure/observability/telemetry.metrics.js';
 
 @Injectable()
 export class PaymentReconciliationService
@@ -194,9 +195,16 @@ export class PaymentReconciliationService
   @Traced(SPAN.paymentReconcile, (paymentId: string) => ({
     'orderflow.payment.id': paymentId,
   }))
-  reconcilePaymentById(paymentId: string): Promise<boolean> {
-    if (this.config.provider === 'disabled') return Promise.resolve(false);
-    return this.reconcileSinglePayment(paymentId);
+  async reconcilePaymentById(paymentId: string): Promise<boolean> {
+    if (this.config.provider === 'disabled') return false;
+    try {
+      const progressed = await this.reconcileSinglePayment(paymentId);
+      Metrics.paymentReconciliation(progressed ? 'progressed' : 'unchanged');
+      return progressed;
+    } catch (error) {
+      Metrics.paymentReconciliation('failed');
+      throw error;
+    }
   }
 
   async reconcileRefundByPaymentId(paymentId: string): Promise<boolean> {

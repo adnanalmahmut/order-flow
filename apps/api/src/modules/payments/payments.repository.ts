@@ -38,6 +38,11 @@ import {
   paymentRefunds,
   payments,
 } from './payments.tables.js';
+import { afterCommit } from '../../infrastructure/database/transaction-retry.js';
+import {
+  Metrics,
+  type PaymentTransition,
+} from '../../infrastructure/observability/telemetry.metrics.js';
 
 export type PaymentRow = typeof payments.$inferSelect;
 export type PaymentInsert = typeof payments.$inferInsert;
@@ -371,6 +376,7 @@ export class PaymentsRepository {
     values: PaymentInsert,
   ): Promise<PaymentRow> {
     const [row] = await tx.insert(payments).values(values).returning();
+    recordPaymentTransitions(null, row!);
     return row!;
   }
 
@@ -379,6 +385,11 @@ export class PaymentsRepository {
     paymentId: string,
     patch: Partial<typeof payments.$inferInsert>,
   ): Promise<PaymentRow> {
+    // Prior state is read only when the patch can change a counted state, so
+    // idempotent re-writes of the same status are never counted twice.
+    const before = touchesCountedPaymentState(patch)
+      ? await readCountedPaymentState(tx, paymentId)
+      : null;
     const [row] = await tx
       .update(payments)
       .set(patch)
@@ -387,6 +398,7 @@ export class PaymentsRepository {
     if (!row) {
       throw new PaymentsException('PAYMENT_NOT_FOUND');
     }
+    if (before) recordPaymentTransitions(before, row);
     return row;
   }
 
@@ -418,6 +430,7 @@ export class PaymentsRepository {
     values: PaymentRefundInsert,
   ): Promise<PaymentRefundRow> {
     const [row] = await tx.insert(paymentRefunds).values(values).returning();
+    afterCommit(() => Metrics.refundTransition('requested'));
     return row!;
   }
 
@@ -426,11 +439,29 @@ export class PaymentsRepository {
     refundId: string,
     patch: Partial<typeof paymentRefunds.$inferInsert>,
   ): Promise<PaymentRefundRow> {
+    const before =
+      patch.status !== undefined
+        ? (
+            await tx
+              .select({ status: paymentRefunds.status })
+              .from(paymentRefunds)
+              .where(eq(paymentRefunds.id, refundId))
+          )[0]
+        : undefined;
     const [row] = await tx
       .update(paymentRefunds)
       .set(patch)
       .where(eq(paymentRefunds.id, refundId))
       .returning();
+    if (
+      before &&
+      row &&
+      before.status !== row.status &&
+      (row.status === 'succeeded' || row.status === 'failed')
+    ) {
+      const transition = row.status;
+      afterCommit(() => Metrics.refundTransition(transition));
+    }
     return row!;
   }
 
@@ -985,4 +1016,170 @@ export class PaymentsRepository {
       ),
     );
   }
+
+  /**
+   * Read-only payment backlog snapshot with PostgreSQL time. Operations in
+   * retry backoff (next_attempt_at in the future) are pending but not
+   * overdue; work is overdue only after it has been due for longer than the
+   * grace period that covers one scheduler pass.
+   */
+  async observeBacklog(
+    executor: DatabaseExecutor,
+    overdueGraceSeconds: number,
+  ): Promise<{
+    operationsPending: number;
+    operationsOverdue: number;
+    reviewRequired: number;
+    refundsPending: number;
+    oldestRefundPendingAgeSeconds: number;
+  }> {
+    const result = await executor.execute<{
+      operations_pending: string;
+      operations_overdue: string;
+      review_required: string;
+      refunds_pending: string;
+      oldest_refund_age_s: string | null;
+    }>(sql`
+      with ops as (
+        select status, next_attempt_at, claim_until, created_at
+        from payment_gateway_operations
+        where status in ('pending', 'in_progress', 'uncertain')
+        limit 10000
+      ),
+      refunds as (
+        select created_at
+        from payment_refunds
+        where status in ('requested', 'processing')
+        limit 10000
+      )
+      select
+        (select count(*) from ops)::text as operations_pending,
+        (select count(*) from ops where
+          (status in ('pending', 'uncertain')
+            and coalesce(next_attempt_at, created_at) <= clock_timestamp() - make_interval(secs => ${overdueGraceSeconds}))
+          or (status = 'in_progress'
+            and claim_until is not null
+            and claim_until <= clock_timestamp() - make_interval(secs => ${overdueGraceSeconds}))
+        )::text as operations_overdue,
+        (select count(*) from (
+          select 1 from payments where review_required = true limit 10000
+        ) r)::text as review_required,
+        (select count(*) from refunds)::text as refunds_pending,
+        (select extract(epoch from clock_timestamp() - min(created_at)) from refunds)::text as oldest_refund_age_s
+    `);
+    const row = result.rows[0];
+    return {
+      operationsPending: Number(row?.operations_pending ?? 0),
+      operationsOverdue: Number(row?.operations_overdue ?? 0),
+      reviewRequired: Number(row?.review_required ?? 0),
+      refundsPending: Number(row?.refunds_pending ?? 0),
+      oldestRefundPendingAgeSeconds: Math.max(
+        0,
+        Number(row?.oldest_refund_age_s ?? 0),
+      ),
+    };
+  }
+
+  /**
+   * Financial uniqueness invariants (one payment per checkout, one refund per
+   * payment, one consumption per reservation) are enforced by validated
+   * PostgreSQL unique constraints. This catalog read reports each guard that
+   * is missing or not validated (1) so its absence is alertable; it never
+   * scans business rows.
+   */
+  async observeInvariantGuards(
+    executor: DatabaseExecutor,
+  ): Promise<Record<string, number>> {
+    const guards = {
+      duplicate_payment: 'payment_checkout_unique',
+      duplicate_refund: 'payment_refund_payment_unique',
+      duplicate_inventory_consumption: 'reservation_event_reservation_type',
+    } as const;
+    const result = await executor.execute<{ conname: string }>(sql`
+      select conname from pg_constraint
+      where contype = 'u' and convalidated
+        and conname in (${sql.join(
+          Object.values(guards).map((name) => sql`${name}`),
+          sql`, `,
+        )})
+    `);
+    const present = new Set(result.rows.map((row) => row.conname));
+    return Object.fromEntries(
+      Object.entries(guards).map(([invariant, constraint]) => [
+        invariant,
+        present.has(constraint) ? 0 : 1,
+      ]),
+    );
+  }
+}
+
+interface CountedPaymentState {
+  provider: string;
+  providerPaymentId: string | null;
+  collectionStatus: string;
+  applicationStatus: string;
+  reviewRequired: boolean;
+}
+
+function touchesCountedPaymentState(
+  patch: Partial<typeof payments.$inferInsert>,
+): boolean {
+  return (
+    patch.collectionStatus !== undefined ||
+    patch.applicationStatus !== undefined ||
+    patch.reviewRequired !== undefined ||
+    patch.providerPaymentId !== undefined
+  );
+}
+
+async function readCountedPaymentState(
+  tx: DatabaseTransaction,
+  paymentId: string,
+): Promise<CountedPaymentState | null> {
+  const [row] = await tx
+    .select({
+      provider: payments.provider,
+      providerPaymentId: payments.providerPaymentId,
+      collectionStatus: payments.collectionStatus,
+      applicationStatus: payments.applicationStatus,
+      reviewRequired: payments.reviewRequired,
+    })
+    .from(payments)
+    .where(eq(payments.id, paymentId));
+  return row ?? null;
+}
+
+/**
+ * Counts payment state changes once the enclosing transaction commits.
+ * Telemetry only: the PostgreSQL rows remain the financial record.
+ */
+function recordPaymentTransitions(
+  before: CountedPaymentState | null,
+  after: CountedPaymentState,
+): void {
+  const transitions: PaymentTransition[] = [];
+  if (!before) transitions.push('created');
+  if (!before?.providerPaymentId && after.providerPaymentId) {
+    transitions.push('intent_created');
+  }
+  if (before?.collectionStatus !== after.collectionStatus) {
+    if (after.collectionStatus === 'captured') transitions.push('captured');
+    if (after.collectionStatus === 'cancelled') transitions.push('cancelled');
+  }
+  if (before?.applicationStatus !== after.applicationStatus) {
+    if (after.applicationStatus === 'applied') transitions.push('applied');
+    if (after.applicationStatus === 'rejected') {
+      transitions.push('application_rejected');
+    }
+  }
+  if (!before?.reviewRequired && after.reviewRequired) {
+    transitions.push('review_required');
+  }
+  if (transitions.length === 0) return;
+  const provider = after.provider;
+  afterCommit(() => {
+    for (const transition of transitions) {
+      Metrics.paymentTransition(transition, provider);
+    }
+  });
 }

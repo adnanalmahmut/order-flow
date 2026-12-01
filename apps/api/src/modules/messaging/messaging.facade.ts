@@ -67,6 +67,11 @@ export class MessagingFacade {
     return this.deadLetters.replayDeadLetterById(input);
   }
 
+  /** Read-only durable backlog snapshot for telemetry. */
+  observeBacklog() {
+    return this.repository.observeBacklog(this.repository.executor);
+  }
+
   getDiagnosticsSummary() {
     return this.repository.getDiagnosticsSummary(this.repository.executor);
   }

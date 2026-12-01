@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { resolveRequestId } from './common/http/request-id.js';
 import { createValidationPipe } from './common/validation/validation.pipe.js';
 import { configs } from './config/index.js';
+import { Metrics } from './infrastructure/observability/telemetry.metrics.js';
 import { recordMatchedRoute } from './infrastructure/observability/telemetry.tracing.js';
 import {
   createBetterAuthOpenApiDocument,
@@ -48,6 +49,8 @@ export async function configureApp(
 
   app.use((request: Request, response: Response, next: NextFunction) => {
     resolveRequestId(request, response);
+    const finished = Metrics.httpRequestStarted(request.method);
+    response.once('close', finished);
     next();
   });
 
