@@ -299,13 +299,8 @@ describe('Checkout orchestration functional & snapshot integrity (PostgreSQL int
       response: { code: 'CHECKOUT_INVALID_STATE' },
     });
 
-    // 2. Past-deadline checkout cannot be confirmed even before sweep runs, and cancel marks it expired.
+    // 2. Confirm co2 normally; database immutability triggers prevent backdating existing checkout deadlines.
     const co2 = await createFromCart(2);
-    // Backdate deadline in DB to simulate elapsed 15-minute window (update directly bypassing trigger? Wait: trigger blocks reservation_expires_at edits! So test with created_at/expires_at check? Wait: let's check!)
-    // Actually our DB trigger blocks updating reservation_expires_at on checkouts!
-    // Instead, test expiration by inserting a checkout or setting CHECKOUT_RESERVATION_TTL_MINUTES?
-    // Or wait: checkouts table allows INSERT with reservation_expires_at = created_at + 1ms!
-    // Let's verify both! First confirm co2 normally, then test co3 created with 1ms TTL!
     await expect(
       db.transaction((tx) =>
         checkoutFacade.confirmPaidCheckout(tx, {

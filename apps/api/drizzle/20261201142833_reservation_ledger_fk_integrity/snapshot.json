@@ -1,0 +1,146 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "927fdb0e-918b-48a8-b69d-cf3ab54240bd",
+  "prevIds": [
+    "71e7b2d7-15d0-4f3b-b853-4e6198328b60"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_reservation_events"
+      ],
+      "writes": [
+        "s|fk|public.inventory_reservation_events.reservation_event_reservation_fk",
+        "n|fk|public.inventory_reservation_events.reservation_event_reservation_fk",
+        "e|fk|public.inventory_reservation_events.reservation_event_reservation_fk",
+        "n|con|public.inventory_reservation_events.reservation_event_reservation_fk"
+      ],
+      "reads": [
+        "n|tbl|public.inventory_reservation_events",
+        "n|sch|public",
+        "e|col|public.inventory_reservation_events.reservation_id",
+        "e|col|public.inventory_reservation_events.product_id",
+        "e|col|public.inventory_reservation_events.organization_id",
+        "e|col|public.inventory_reservation_events.store_id"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_reservations"
+      ],
+      "writes": [
+        "s|uq|public.inventory_reservations.inventory_reservation_ledger_key",
+        "n|uq|public.inventory_reservations.inventory_reservation_ledger_key",
+        "e|uq|public.inventory_reservations.inventory_reservation_ledger_key",
+        "n|con|public.inventory_reservations.inventory_reservation_ledger_key",
+        "n|rel|public.inventory_reservation_ledger_key"
+      ],
+      "reads": [
+        "n|tbl|public.inventory_reservations",
+        "n|sch|public",
+        "n|col|public.inventory_reservations.id",
+        "n|col|public.inventory_reservations.checkout_id",
+        "n|col|public.inventory_reservations.product_id",
+        "n|col|public.inventory_reservations.organization_id",
+        "n|col|public.inventory_reservations.store_id",
+        "n|col|public.inventory_reservations.reserved_quantity"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "inventory_reservation_events"
+      ],
+      "writes": [
+        "s|fk|public.inventory_reservation_events.reservation_event_reservation_ledger_fk",
+        "n|fk|public.inventory_reservation_events.reservation_event_reservation_ledger_fk",
+        "e|fk|public.inventory_reservation_events.reservation_event_reservation_ledger_fk",
+        "n|con|public.inventory_reservation_events.reservation_event_reservation_ledger_fk"
+      ],
+      "reads": [
+        "n|tbl|public.inventory_reservation_events",
+        "n|sch|public",
+        "n|tbl|public.inventory_reservations",
+        "n|sch|public",
+        "n|col|public.inventory_reservation_events.reservation_id",
+        "n|col|public.inventory_reservation_events.checkout_id",
+        "n|col|public.inventory_reservation_events.product_id",
+        "n|col|public.inventory_reservation_events.organization_id",
+        "n|col|public.inventory_reservation_events.store_id",
+        "n|col|public.inventory_reservation_events.quantity",
+        "n|col|public.inventory_reservations.id",
+        "n|col|public.inventory_reservations.checkout_id",
+        "n|col|public.inventory_reservations.product_id",
+        "n|col|public.inventory_reservations.organization_id",
+        "n|col|public.inventory_reservations.store_id",
+        "n|col|public.inventory_reservations.reserved_quantity",
+        "e|uniqueness|public.inventory_reservations.checkout_id.id.organization_id.product_id.reserved_quantity.store_id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_reservation_events",
+        "name": "reservation_event_reservation_ledger_fk",
+        "nameExplicit": true,
+        "columns": [
+          "reservation_id",
+          "checkout_id",
+          "product_id",
+          "organization_id",
+          "store_id",
+          "quantity"
+        ],
+        "schemaTo": "public",
+        "tableTo": "inventory_reservations",
+        "columnsTo": [
+          "id",
+          "checkout_id",
+          "product_id",
+          "organization_id",
+          "store_id",
+          "reserved_quantity"
+        ],
+        "onUpdate": "RESTRICT",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "inventory_reservations",
+        "name": "inventory_reservation_ledger_key",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "checkout_id",
+          "product_id",
+          "organization_id",
+          "store_id",
+          "reserved_quantity"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"inventory_reservation_events\",\"reservation_event_reservation_fk\"]"
+    }
+  ]
+}

@@ -95,30 +95,31 @@ describe('Checkout failure injection atomicity (PostgreSQL integration)', () => 
     expect(
       await db.$count(checkouts, eq(checkouts.customerUserId, ctx.customerId)),
     ).toBe(0);
-    expect(
-      await db.$count(
-        storeOrders,
-        eq(storeOrders.organizationId, ctx.storeA.organizationId),
-      ),
-    ).toBe(0);
-    expect(
-      await db.$count(
-        orderItems,
-        eq(orderItems.organizationId, ctx.storeA.organizationId),
-      ),
-    ).toBe(0);
-    expect(
-      await db.$count(
-        inventoryReservations,
-        eq(inventoryReservations.productId, ctx.prodA.id),
-      ),
-    ).toBe(0);
-    expect(
-      await db.$count(
-        inventoryReservationEvents,
-        eq(inventoryReservationEvents.productId, ctx.prodA.id),
-      ),
-    ).toBe(0);
+    for (const orgId of [
+      ctx.storeA.organizationId,
+      ctx.storeB.organizationId,
+    ]) {
+      expect(
+        await db.$count(storeOrders, eq(storeOrders.organizationId, orgId)),
+      ).toBe(0);
+      expect(
+        await db.$count(orderItems, eq(orderItems.organizationId, orgId)),
+      ).toBe(0);
+    }
+    for (const productId of [ctx.prodA.id, ctx.prodB.id]) {
+      expect(
+        await db.$count(
+          inventoryReservations,
+          eq(inventoryReservations.productId, productId),
+        ),
+      ).toBe(0);
+      expect(
+        await db.$count(
+          inventoryReservationEvents,
+          eq(inventoryReservationEvents.productId, productId),
+        ),
+      ).toBe(0);
+    }
 
     expect(
       await inventoryService.read(ctx.storeA.organizationId, ctx.prodA.id),
@@ -168,9 +169,8 @@ describe('Checkout failure injection atomicity (PostgreSQL integration)', () => 
     await assertConsistentUntouchedState(ctx);
   });
 
-  it('rolls back cleanly on failure after the first successful reservation (insufficient stock on 2nd item)', async () => {
+  it('rejects checkout before reservation when second product has insufficient stock', async () => {
     const ctx = await setupTwoStoreCart();
-    // Decrease prodB so reservation fails on the second product after prodA checks.
     await inventoryService.adjust(
       ctx.storeB.organizationId,
       ctx.prodB.id,
@@ -198,6 +198,55 @@ describe('Checkout failure injection atomicity (PostgreSQL integration)', () => 
     expect(
       await db.$count(cartItems, eq(cartItems.cartId, ctx.quote.cartId!)),
     ).toBe(2);
+  });
+
+  it('rolls back cleanly on failure after first reservation is persisted and before second reservation completes', async () => {
+    const ctx = await setupTwoStoreCart();
+    const invRepo = mod.get(InventoryRepository);
+    const origInsertEvent = invRepo.insertReservationEvent.bind(invRepo);
+    let callCount = 0;
+
+    const spy = vi
+      .spyOn(invRepo, 'insertReservationEvent')
+      .mockImplementation(async (tx, values) => {
+        callCount += 1;
+        if (callCount === 1) {
+          const event = await origInsertEvent(tx, values);
+          expect(
+            await tx.$count(
+              inventoryReservations,
+              eq(inventoryReservations.checkoutId, values.checkoutId),
+            ),
+          ).toBe(1);
+          expect(
+            await tx.$count(
+              inventoryReservationEvents,
+              eq(inventoryReservationEvents.checkoutId, values.checkoutId),
+            ),
+          ).toBe(1);
+          return event;
+        }
+        throw new Error(
+          'Injected failure after first reservation before second reservation',
+        );
+      });
+
+    try {
+      await expect(
+        checkoutService.create(
+          ctx.customerId,
+          randomUUID(),
+          ctx.quote.quoteToken!,
+        ),
+      ).rejects.toThrow(
+        'Injected failure after first reservation before second reservation',
+      );
+      expect(callCount).toBe(2);
+    } finally {
+      spy.mockRestore();
+    }
+
+    await assertConsistentUntouchedState(ctx);
   });
 
   it('rolls back cleanly on failure after reservation / before clearing cart', async () => {
