@@ -56,6 +56,11 @@ import {
   assertSupportedPaymentAmount,
   canTransitionCollectionStatus,
 } from './payments.state-machine.js';
+import {
+  annotateActiveSpan,
+  SPAN,
+  Traced,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 
 type PaymentQuery = z.infer<typeof paymentListQuerySchema>;
 
@@ -129,6 +134,12 @@ export class PaymentsService {
     return this.repository.readAdminPaymentById(paymentId);
   }
 
+  @Traced(
+    SPAN.paymentCreate,
+    (_customerUserId: string, checkoutId: string) => ({
+      'orderflow.checkout.id': checkoutId,
+    }),
+  )
   async initiatePayment(
     customerUserId: string,
     checkoutId: string,
@@ -449,6 +460,9 @@ export class PaymentsService {
     };
   }
 
+  @Traced(SPAN.paymentWebhook, () => ({
+    'orderflow.payment.provider': 'stripe_test',
+  }))
   async handleStripeWebhook(
     rawBody: Buffer,
     signatureHeader: string,
@@ -457,8 +471,14 @@ export class PaymentsService {
       throw new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE');
     }
 
+    // Signature verification failures throw and are recorded on the span as a
+    // sanitized error type; the raw body and signature are never attributes.
     const verified = this.gateway.verifyWebhook(rawBody, signatureHeader);
-    await this.repository.transactionWithRetry((tx) =>
+    annotateActiveSpan({
+      'orderflow.webhook.verification': 'verified',
+      'orderflow.webhook.event_type': verified.eventType,
+    });
+    const { duplicate } = await this.repository.transactionWithRetry((tx) =>
       this.repository.insertProviderEvent(tx, {
         id: randomUUID(),
         provider: verified.provider,
@@ -475,6 +495,13 @@ export class PaymentsService {
         chargeRefundCurrency: verified.chargeRefundCurrency,
       }),
     );
+    // Correlation uses verified internal identifiers, never inbound trace headers.
+    annotateActiveSpan({
+      'orderflow.webhook.outcome': duplicate ? 'duplicate' : 'recorded',
+      ...(verified.correlationPaymentId
+        ? { 'orderflow.payment.id': verified.correlationPaymentId }
+        : {}),
+    });
     return { received: true };
   }
 
@@ -688,6 +715,9 @@ export class PaymentsService {
     return { accepted: true, duplicate, eventId: event.id };
   }
 
+  @Traced(SPAN.paymentEventProcess, (eventId: string) => ({
+    'orderflow.payment.provider_event_id': eventId,
+  }))
   async processRecordedEvent(
     eventId: string,
     preverifiedPaymentObs?: GatewayPaymentObservation,
@@ -873,6 +903,19 @@ export class PaymentsService {
     }
   }
 
+  @Traced(
+    SPAN.paymentApply,
+    (
+      _obs: GatewayPaymentObservation,
+      options: { eventClaim?: EventClaim; operationId?: string } = {},
+    ) => ({
+      'orderflow.payment.observation_source': options.eventClaim
+        ? 'provider_event'
+        : options.operationId
+          ? 'gateway_operation'
+          : 'reconciliation',
+    }),
+  )
   async applyVerifiedPaymentObservation(
     obs: GatewayPaymentObservation,
     options: {

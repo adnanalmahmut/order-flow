@@ -29,6 +29,10 @@ import {
 import { PaymentRefundsService } from './payment-refunds.service.js';
 import { PaymentsRepository } from './payments.repository.js';
 import { PaymentsService } from './payments.service.js';
+import {
+  SPAN,
+  Traced,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 
 @Injectable()
 export class PaymentReconciliationService
@@ -79,6 +83,9 @@ export class PaymentReconciliationService
     return sweepPromise;
   }
 
+  @Traced(SPAN.workerSchedule, () => ({
+    'orderflow.worker.loop': 'payment_scheduler',
+  }))
   async scheduleDuePaymentWork(
     maxBatch = this.config.reconciliationBatchSize,
   ): Promise<number> {
@@ -161,6 +168,9 @@ export class PaymentReconciliationService
     return this.payments.processRecordedEvent(eventId);
   }
 
+  @Traced(SPAN.paymentOperationExecute, (operationId: string) => ({
+    'orderflow.payment.operation_id': operationId,
+  }))
   async executeGatewayOperationById(operationId: string): Promise<boolean> {
     if (this.config.provider === 'disabled') return false;
     const op = await this.repository.readOperationById(
@@ -181,6 +191,9 @@ export class PaymentReconciliationService
     return false;
   }
 
+  @Traced(SPAN.paymentReconcile, (paymentId: string) => ({
+    'orderflow.payment.id': paymentId,
+  }))
   reconcilePaymentById(paymentId: string): Promise<boolean> {
     if (this.config.provider === 'disabled') return Promise.resolve(false);
     return this.reconcileSinglePayment(paymentId);

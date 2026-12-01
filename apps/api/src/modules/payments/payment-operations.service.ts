@@ -17,6 +17,12 @@ import {
   type PaymentProviderEventRow,
   PaymentsRepository,
 } from './payments.repository.js';
+import { SpanKind } from '@opentelemetry/api';
+import {
+  addActiveSpanEvent,
+  SPAN,
+  withSpan,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 
 export interface ClassifiedGatewayError {
   code: string;
@@ -122,7 +128,37 @@ export class PaymentOperationsService {
     private readonly logger: PinoLogger,
   ) {}
 
-  async runWithTimeout<T>(work: () => Promise<T>): Promise<T> {
+  /**
+   * Every provider call passes through here, so this is the single
+   * `payment.gateway.execute` boundary. The span classifies the outcome
+   * without changing timeout or circuit-breaker behavior.
+   */
+  runWithTimeout<T>(work: () => Promise<T>): Promise<T> {
+    return withSpan(
+      SPAN.paymentGatewayExecute,
+      async (span) => {
+        try {
+          const result = await this.runWithTimeoutUntraced(work);
+          span.setAttribute('orderflow.gateway.outcome', 'success');
+          return result;
+        } catch (error) {
+          const classified = this.classifyError(error);
+          span.setAttribute(
+            'orderflow.gateway.outcome',
+            classified.code === 'PROVIDER_TIMEOUT' ? 'timeout' : 'failure',
+          );
+          span.setAttribute('orderflow.gateway.error_code', classified.code);
+          throw error;
+        }
+      },
+      {
+        kind: SpanKind.CLIENT,
+        attributes: { 'orderflow.payment.provider': this.gateway.provider },
+      },
+    );
+  }
+
+  private async runWithTimeoutUntraced<T>(work: () => Promise<T>): Promise<T> {
     let timer: NodeJS.Timeout | undefined;
     try {
       return await Promise.race([
@@ -261,6 +297,7 @@ export class PaymentOperationsService {
   ): Promise<T> {
     const admission = this.gateway.acquireCircuitAdmission?.();
     if (admission && !admission.admitted) {
+      addActiveSpanEvent('payment.gateway.circuit_rejected');
       throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
     }
 
@@ -302,6 +339,7 @@ export class PaymentOperationsService {
     const admission = this.gateway.acquireCircuitAdmission?.();
     if (admission) {
       if (!admission.admitted) {
+        addActiveSpanEvent('payment.gateway.circuit_rejected');
         throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
       }
       return admission.execute((rawGateway) =>
@@ -325,6 +363,7 @@ export class PaymentOperationsService {
   > {
     const admission = this.gateway.acquireCircuitAdmission?.();
     if (admission && !admission.admitted) {
+      addActiveSpanEvent('payment.gateway.circuit_rejected');
       throw new PaymentGatewayError('PROVIDER_CIRCUIT_OPEN', true, false);
     }
 

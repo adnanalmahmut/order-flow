@@ -47,7 +47,7 @@ export class MessagingRepository {
   transactionWithRetry<T>(
     work: (tx: DatabaseTransaction) => Promise<T>,
   ): Promise<T> {
-    return serializable(this.db, work);
+    return serializable(this.db, work, 'messaging');
   }
 
   async insertEventAndDeliveries(

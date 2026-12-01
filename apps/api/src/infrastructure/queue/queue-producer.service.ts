@@ -8,6 +8,8 @@ import {
   assertRedisQueuePolicy,
   createProducerRedisClient,
 } from './queue-connection.factory.js';
+import { addActiveSpanEvent } from '../observability/telemetry.tracing.js';
+import { createQueueTelemetry } from './queue-telemetry.js';
 import { ALL_QUEUE_NAMES, type QueueName } from './queue.constants.js';
 import {
   QUEUE_PAYLOAD_SCHEMAS,
@@ -55,9 +57,11 @@ export class QueueProducerService implements OnApplicationShutdown {
     let queue = this.queues.get(name);
     if (!queue) {
       const client = this.getOrCreateClient();
+      const telemetry = createQueueTelemetry();
       queue = new Queue(name, {
         connection: client,
         prefix: this.config.prefix,
+        ...(telemetry ? { telemetry } : {}),
         defaultJobOptions: {
           attempts: this.config.attempts,
           backoff: {
@@ -155,6 +159,10 @@ export class QueueProducerService implements OnApplicationShutdown {
         state === 'waiting-children' ||
         state === 'prioritized'
       ) {
+        addActiveSpanEvent('queue.job.coalesced', {
+          'messaging.destination.name': queueName,
+          'orderflow.queue.existing_state': state,
+        });
         return { enqueued: false };
       }
       if (state === 'completed' || state === 'failed' || state === 'unknown') {

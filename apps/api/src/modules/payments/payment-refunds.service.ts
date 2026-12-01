@@ -29,6 +29,10 @@ import {
   PaymentsRepository,
 } from './payments.repository.js';
 import { canTransitionRefundStatus } from './payments.state-machine.js';
+import {
+  SPAN,
+  Traced,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 
 @Injectable()
 export class PaymentRefundsService {
@@ -43,6 +47,17 @@ export class PaymentRefundsService {
     private readonly logger: PinoLogger,
   ) {}
 
+  @Traced(
+    SPAN.refundRequest,
+    (
+      _tx: DatabaseTransaction,
+      payment: PaymentRow,
+      reason: PaymentCompensationReason,
+    ) => ({
+      'orderflow.payment.id': payment.id,
+      'orderflow.refund.reason': reason,
+    }),
+  )
   async ensureCompensatingRefundInTx(
     tx: DatabaseTransaction,
     payment: PaymentRow,
@@ -112,6 +127,9 @@ export class PaymentRefundsService {
     return { refund, created };
   }
 
+  @Traced(SPAN.refundExecute, (operationId: string) => ({
+    'orderflow.payment.operation_id': operationId,
+  }))
   async executePendingRefundOperation(
     operationId: string,
     workerId: string,
@@ -246,6 +264,9 @@ export class PaymentRefundsService {
     }
   }
 
+  @Traced(SPAN.refundReconcile, (paymentId: string) => ({
+    'orderflow.payment.id': paymentId,
+  }))
   async reconcileRefundByPaymentId(
     paymentId: string,
     workerId = `refund-reconciler:${randomUUID()}`,

@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import {
+  SPAN,
+  withSpan,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 import { Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { z } from 'zod';
@@ -29,14 +33,31 @@ export class DeadLetterService {
     reason: string;
   }) {
     const validated = replayRequestSchema.parse(input);
-    const result = await this.repository.transactionWithRetry((tx) =>
-      this.repository.replayDeadLetter(
-        tx,
-        randomUUID(),
-        validated.deliveryId,
-        validated.actor,
-        validated.reason,
-      ),
+    const result = await withSpan(
+      SPAN.outboxReplay,
+      async (span) => {
+        const replayed = await this.repository.transactionWithRetry((tx) =>
+          this.repository.replayDeadLetter(
+            tx,
+            randomUUID(),
+            validated.deliveryId,
+            validated.actor,
+            validated.reason,
+          ),
+        );
+        span.setAttribute(
+          'orderflow.outbox.replay_outcome',
+          replayed ? 'replayed' : 'not_found',
+        );
+        if (replayed) {
+          span.setAttribute(
+            'orderflow.outbox.generation',
+            replayed.audit.newGeneration,
+          );
+        }
+        return replayed;
+      },
+      { attributes: { 'orderflow.outbox.delivery_id': validated.deliveryId } },
     );
 
     if (!result) {
