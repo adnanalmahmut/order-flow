@@ -26,6 +26,44 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'inventory-operation-conflict': {
+    slug: 'inventory-operation-conflict',
+    title: 'Inventory Operation Conflict',
+    status: 409,
+    description: 'Operation ID already used with different input.',
+    possibleCauses: ['A previous adjustment used the same operation ID.'],
+    howToFix: [
+      'Retry with identical input or use a new ID for a new adjustment.',
+    ],
+    exampleResponse: {
+      type: '/api/v1/problems/inventory-operation-conflict',
+      title: 'Inventory Operation Conflict',
+      status: 409,
+      detail: 'Operation ID already used with different input.',
+      code: 'INVENTORY_OPERATION_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
+  'inventory-adjustment-conflict': {
+    slug: 'inventory-adjustment-conflict',
+    title: 'Inventory Adjustment Conflict',
+    status: 409,
+    description:
+      'Stock adjustment exceeds available quantity or supported bounds.',
+    possibleCauses: [
+      'The requested amount exceeds available stock or the integer limit.',
+    ],
+    howToFix: ['Check current stock before submitting another adjustment.'],
+    exampleResponse: {
+      type: '/api/v1/problems/inventory-adjustment-conflict',
+      title: 'Inventory Adjustment Conflict',
+      status: 409,
+      detail:
+        'Stock adjustment exceeds available quantity or supported bounds.',
+      code: 'INVENTORY_ADJUSTMENT_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
   'catalog-conflict': {
     slug: 'catalog-conflict',
     title: 'Catalog Conflict',

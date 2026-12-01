@@ -55,6 +55,7 @@ export const products = pgTable(
       columns: [t.storeId, t.organizationId],
       foreignColumns: [stores.id, stores.organizationId],
     }).onDelete('restrict'),
+    unique('product_tenant_key').on(t.id, t.organizationId, t.storeId),
     unique('product_store_sku').on(t.storeId, t.sku),
     unique('product_store_slug').on(t.storeId, t.slug),
     check('product_price_positive', sql`${t.priceMinor}>0`),
