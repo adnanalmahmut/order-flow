@@ -17,6 +17,10 @@ describe('paymentsConfig', () => {
     expect(cfg).toMatchObject({
       provider: 'disabled',
       simulatedScope: 'sim_default',
+      simulatedUrl: undefined,
+      breakerFailureThreshold: 5,
+      breakerOpenMs: 30_000,
+      breakerHalfOpenMaxProbes: 1,
       reconciliationEnabled: false,
       reconciliationIntervalMs: 15_000,
       reconciliationBatchSize: 25,
@@ -27,10 +31,14 @@ describe('paymentsConfig', () => {
     });
   });
 
-  it('rejects simulated provider in staging and production', () => {
+  it('rejects simulated provider or simulated URL in staging and production', () => {
     for (const nodeEnv of ['staging', 'production']) {
       process.env.NODE_ENV = nodeEnv;
       process.env.PAYMENTS_PROVIDER = 'simulated';
+      expect(() => paymentsConfig()).toThrow();
+
+      process.env.PAYMENTS_PROVIDER = 'disabled';
+      process.env.PAYMENTS_SIMULATED_URL = 'http://127.0.0.1:4010';
       expect(() => paymentsConfig()).toThrow();
     }
   });

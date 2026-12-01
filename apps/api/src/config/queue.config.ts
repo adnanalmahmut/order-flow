@@ -88,7 +88,7 @@ const schema = z.object({
     .min(1_000)
     .max(120_000)
     .default(15_000),
-  WORKER_CONSUMERS_ENABLED: z.stringbool().default(false),
+  WORKER_CONSUMERS_ENABLED: z.stringbool().optional(),
   OUTBOX_RELAY_INTERVAL_MS: z.coerce
     .number()
     .int()
@@ -150,7 +150,7 @@ export default registerAs('queue', () => {
     },
     connectTimeoutMs: env.QUEUE_CONNECT_TIMEOUT_MS,
     workerShutdownTimeoutMs: env.WORKER_SHUTDOWN_TIMEOUT_MS,
-    consumersEnabled: env.WORKER_CONSUMERS_ENABLED,
+    consumersEnabled: env.WORKER_CONSUMERS_ENABLED ?? env.NODE_ENV !== 'test',
     outbox: {
       relayIntervalMs: env.OUTBOX_RELAY_INTERVAL_MS,
       relayBatchSize: env.OUTBOX_RELAY_BATCH_SIZE,

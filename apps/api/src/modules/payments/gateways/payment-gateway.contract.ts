@@ -157,6 +157,8 @@ export interface PaymentGateway {
 
   retrieveRefund(input: RetrieveRefundInput): Promise<GatewayRefundObservation>;
 
+  getCircuitOpenDelayMs?(): number | null;
+
   verifyWebhook?(
     rawBody: Buffer,
     signatureHeader: string,

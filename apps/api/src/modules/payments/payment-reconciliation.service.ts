@@ -14,6 +14,12 @@ import {
   type RuntimeProcessRole,
 } from '../../common/runtime/runtime-role.js';
 import { paymentsConfig } from '../../config/index.js';
+import { QueueProducerService } from '../../infrastructure/queue/queue-producer.service.js';
+import { PAYMENT_PROCESSING_QUEUE } from '../../infrastructure/queue/queue.constants.js';
+import {
+  buildDeterministicJobId,
+  type PaymentWorkKind,
+} from '../../infrastructure/queue/queue.contracts.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import {
   PAYMENT_GATEWAY,
@@ -49,6 +55,7 @@ export class PaymentReconciliationService
     private readonly refunds: PaymentRefundsService,
     private readonly payments: PaymentsService,
     private readonly orders: OrdersFacade,
+    private readonly queueProducer: QueueProducerService,
     private readonly logger: PinoLogger,
     @Optional()
     @Inject(RUNTIME_PROCESS_ROLE)
@@ -113,11 +120,136 @@ export class PaymentReconciliationService
     return sweepPromise;
   }
 
+  async scheduleDuePaymentWork(
+    maxBatch = this.config.reconciliationBatchSize,
+  ): Promise<number> {
+    const dbNow = await this.repository.readDatabaseTime(
+      this.repository.executor,
+    );
+    const generation = Math.max(1, Math.floor(dbNow.getTime() / 100));
+    let scheduled = 0;
+
+    const enqueueWork = async (workKind: PaymentWorkKind, recordId: string) => {
+      await this.queueProducer.enqueue(
+        PAYMENT_PROCESSING_QUEUE,
+        workKind,
+        {
+          schemaVersion: 1,
+          workKind,
+          recordId,
+          generation,
+        },
+        {
+          jobId: buildDeterministicJobId(workKind, recordId, generation),
+          attempts: 1,
+        },
+      );
+      scheduled += 1;
+    };
+
+    for (const { id } of await this.repository.listDueVerifications(maxBatch)) {
+      if (this.stopped) break;
+      await enqueueWork('verify_admin_request', id);
+    }
+
+    if (this.config.provider === 'disabled' || this.stopped) {
+      return scheduled;
+    }
+
+    const eventIds = await this.repository.listDuePendingEventIds(
+      this.repository.executor,
+      maxBatch,
+    );
+    for (const eventId of eventIds) {
+      if (this.stopped) break;
+      await enqueueWork('process_provider_event', eventId);
+    }
+
+    const operationIds = await this.repository.listDueOperationIds(
+      this.repository.executor,
+      maxBatch,
+    );
+    for (const operationId of operationIds) {
+      if (this.stopped) break;
+      await enqueueWork('execute_gateway_operation', operationId);
+    }
+
+    const paymentIds = await this.repository.listDuePaymentIdsForReconcile(
+      this.repository.executor,
+      maxBatch,
+    );
+    for (const paymentId of paymentIds) {
+      if (this.stopped) break;
+      await enqueueWork('reconcile_payment', paymentId);
+    }
+
+    const pendingRefunds = await this.repository.listDueRefundIdsForReconcile(
+      this.repository.executor,
+      maxBatch,
+    );
+    for (const item of pendingRefunds) {
+      if (this.stopped) break;
+      await enqueueWork('reconcile_refund', item.paymentId);
+    }
+
+    return scheduled;
+  }
+
+  processProviderEventById(eventId: string): Promise<boolean> {
+    if (this.config.provider === 'disabled') return Promise.resolve(false);
+    return this.payments.processRecordedEvent(eventId);
+  }
+
+  async executeGatewayOperationById(operationId: string): Promise<boolean> {
+    if (this.config.provider === 'disabled') return false;
+    const op = await this.repository.readOperationById(
+      this.repository.executor,
+      operationId,
+    );
+    if (!op) return false;
+
+    if (op.operationType === 'create_intent') {
+      return this.reconcileCreateIntentOp(op.id);
+    }
+    if (op.operationType === 'cancel_intent') {
+      return this.payments.tryCancelPaymentIntent(op.paymentId, this.workerId);
+    }
+    if (op.operationType === 'create_compensating_refund') {
+      return this.refunds.executePendingRefundOperation(op.id, this.workerId);
+    }
+    return false;
+  }
+
+  reconcilePaymentById(paymentId: string): Promise<boolean> {
+    if (this.config.provider === 'disabled') return Promise.resolve(false);
+    return this.reconcileSinglePayment(paymentId);
+  }
+
+  async reconcileRefundByPaymentId(paymentId: string): Promise<boolean> {
+    if (this.config.provider === 'disabled') return false;
+    const refund = await this.repository.readRefundByPaymentId(
+      this.repository.executor,
+      paymentId,
+    );
+    if (!refund?.providerRefundId) return false;
+
+    return this.refunds.reconcileKnownRefund(
+      refund.paymentId,
+      refund.providerRefundId,
+      refund.provider,
+      refund.providerScope,
+    );
+  }
+
+  verifyAdminRequestById(paymentId: string): Promise<boolean> {
+    return this.verifyAdminRequest(paymentId);
+  }
+
   private async executeSweep(maxBatch: number): Promise<number> {
     let workCount = 0;
     for (const { id } of await this.repository.listDueVerifications(maxBatch)) {
       if (this.stopped) break;
-      if (await this.verifyAdminRequest(id)) workCount++;
+      if (await this.verifyAdminRequestById(id)) workCount++;
     }
     if (this.config.provider === 'disabled') return workCount;
 
@@ -128,7 +260,7 @@ export class PaymentReconciliationService
     );
     for (const eventId of eventIds) {
       if (this.stopped) break;
-      const handled = await this.payments.processRecordedEvent(eventId);
+      const handled = await this.processProviderEventById(eventId);
       if (handled) workCount += 1;
     }
 
@@ -144,7 +276,7 @@ export class PaymentReconciliationService
     let paymentProgressed = false;
     for (const paymentId of paymentIds) {
       if (this.stopped) break;
-      const progressed = await this.reconcileSinglePayment(paymentId);
+      const progressed = await this.reconcilePaymentById(paymentId);
       if (progressed) {
         workCount += 1;
         paymentProgressed = true;
@@ -163,12 +295,7 @@ export class PaymentReconciliationService
     );
     for (const item of pendingRefunds) {
       if (this.stopped) break;
-      const progressed = await this.refunds.reconcileKnownRefund(
-        item.paymentId,
-        item.providerRefundId,
-        item.provider,
-        item.providerScope,
-      );
+      const progressed = await this.reconcileRefundByPaymentId(item.paymentId);
       if (progressed) workCount += 1;
     }
 
@@ -176,6 +303,11 @@ export class PaymentReconciliationService
   }
 
   private async verifyAdminRequest(paymentId: string): Promise<boolean> {
+    const circuitOpenDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
+    if (circuitOpenDelayMs !== null && circuitOpenDelayMs > 0) {
+      return false;
+    }
+
     const claim = await this.repository.claimVerification(
       paymentId,
       this.workerId,
@@ -295,27 +427,8 @@ export class PaymentReconciliationService
       if (attemptedOpIds.has(operationId)) continue;
       attemptedOpIds.add(operationId);
 
-      const op = await this.repository.readOperationById(
-        this.repository.executor,
-        operationId,
-      );
-      if (!op) continue;
-
-      if (op.operationType === 'create_intent') {
-        const progressed = await this.reconcileCreateIntentOp(op.id);
-        if (progressed) executed += 1;
-      } else if (op.operationType === 'cancel_intent') {
-        const progressed = await this.payments.tryCancelPaymentIntent(
-          op.paymentId,
-          this.workerId,
-        );
-        if (progressed) executed += 1;
-      } else if (op.operationType === 'create_compensating_refund') {
-        const progressed = await this.refunds.executePendingRefundOperation(
-          op.id,
-          this.workerId,
-        );
-        if (progressed) executed += 1;
+      if (await this.executeGatewayOperationById(operationId)) {
+        executed += 1;
       }
     }
     return executed;
@@ -521,6 +634,15 @@ export class PaymentReconciliationService
         payment.collectionStatus === 'captured' &&
         payment.applicationStatus !== 'pending'
       ) {
+        return { kind: 'skip' as const };
+      }
+
+      const circuitOpenDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
+      if (circuitOpenDelayMs !== null && circuitOpenDelayMs > 0) {
+        await this.repository.updatePayment(tx, payment.id, {
+          nextReconcileAt: new Date(dbNow.getTime() + circuitOpenDelayMs),
+          updatedAt: dbNow,
+        });
         return { kind: 'skip' as const };
       }
 

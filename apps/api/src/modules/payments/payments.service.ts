@@ -7,6 +7,11 @@ import { ApiException } from '../../common/exceptions/api.exception.js';
 import { paymentsConfig } from '../../config/index.js';
 import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
 import { CheckoutFacade } from '../checkout/checkout.facade.js';
+import {
+  checkoutCancelledPayloadSchema,
+  checkoutExpiredPayloadSchema,
+} from '../messaging/messaging.contract.js';
+import { MessagingFacade } from '../messaging/messaging.facade.js';
 import type { LockedCheckout } from '../orders/orders.contract.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import {
@@ -101,6 +106,7 @@ export class PaymentsService {
     private readonly refunds: PaymentRefundsService,
     private readonly orders: OrdersFacade,
     private readonly checkout: CheckoutFacade,
+    private readonly messaging: MessagingFacade,
     private readonly logger: PinoLogger,
   ) {}
 
@@ -1417,6 +1423,68 @@ export class PaymentsService {
       status: 'queued',
       requestedAt: updated.reconciliationRequestedAt!.toISOString(),
     };
+  }
+
+  async processCheckoutLifecycleDelivery(
+    deliveryId: string,
+    expectedGeneration: number,
+  ) {
+    return this.messaging.executeTransactionalConsumer(
+      deliveryId,
+      expectedGeneration,
+      'payments.checkout_lifecycle',
+      async ({ tx, event, dbNow }) => {
+        const checkoutId =
+          event.eventType === 'checkout.cancelled.v1'
+            ? checkoutCancelledPayloadSchema.parse(event.payload).checkoutId
+            : event.eventType === 'checkout.expired.v1'
+              ? checkoutExpiredPayloadSchema.parse(event.payload).checkoutId
+              : event.aggregateId;
+
+        const checkout = await this.orders.lockCheckout(tx, checkoutId);
+        if (!checkout) {
+          return { outcome: 'processed' };
+        }
+
+        const payment = await this.repository.lockPaymentByCheckoutId(
+          tx,
+          checkout.id,
+        );
+        // Never create a payment or disturb existing review/retry state for terminal checkouts.
+        if (!payment || payment.reviewRequired) {
+          return { outcome: 'processed' };
+        }
+        if (checkout.status !== 'cancelled' && checkout.status !== 'expired') {
+          return { outcome: 'processed' };
+        }
+        if (
+          payment.collectionStatus === 'cancelled' ||
+          (payment.collectionStatus === 'captured' &&
+            payment.applicationStatus !== 'pending')
+        ) {
+          return { outcome: 'processed' };
+        }
+
+        if (
+          payment.providerPaymentId &&
+          payment.collectionStatus !== 'captured'
+        ) {
+          await this.ensureCancelIntentOpInTx(tx, payment, dbNow);
+        }
+
+        if (
+          payment.nextReconcileAt === null ||
+          payment.nextReconcileAt > dbNow
+        ) {
+          await this.repository.updatePayment(tx, payment.id, {
+            nextReconcileAt: dbNow,
+            updatedAt: dbNow,
+          });
+        }
+
+        return { outcome: 'processed' };
+      },
+    );
   }
 
   private async applyCapturedPaymentInTx(

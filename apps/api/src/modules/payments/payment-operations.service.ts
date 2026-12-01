@@ -194,6 +194,28 @@ export class PaymentOperationsService {
       }
       return null;
     }
+
+    const circuitOpenDelayMs = this.gateway.getCircuitOpenDelayMs?.() ?? null;
+    if (circuitOpenDelayMs !== null && circuitOpenDelayMs > 0) {
+      const deferUntil = new Date(now.getTime() + circuitOpenDelayMs);
+      await this.repository.updateOperationWithFence(tx, op.id, op.fenceToken, {
+        status: op.status === 'in_progress' ? 'uncertain' : op.status,
+        claimOwner: null,
+        claimUntil: null,
+        nextAttemptAt: deferUntil,
+        fenceToken: op.fenceToken + 1,
+        lastErrorCode: 'PROVIDER_CIRCUIT_OPEN',
+        updatedAt: now,
+      });
+      if (!options.preserveExistingReview) {
+        await this.repository.updatePayment(tx, op.paymentId, {
+          nextReconcileAt: deferUntil,
+          updatedAt: now,
+        });
+      }
+      return null;
+    }
+
     return this.repository.updateOperationWithFence(tx, op.id, op.fenceToken, {
       status: 'in_progress',
       attemptCount: op.attemptCount + 1,

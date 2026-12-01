@@ -13,12 +13,43 @@ const schema = z
 
     PAYMENTS_SIMULATED_SCOPE: z.string().trim().min(1).default('sim_default'),
 
+    PAYMENTS_SIMULATED_URL: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .refine(
+        (value) => value === undefined || /^https?:\/\//.test(value),
+        'PAYMENTS_SIMULATED_URL must use http:// or https://',
+      )
+      .optional(),
+
+    PAYMENTS_BREAKER_FAILURE_THRESHOLD: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(5),
+
+    PAYMENTS_BREAKER_OPEN_MS: z.coerce
+      .number()
+      .int()
+      .min(100)
+      .max(600_000)
+      .default(30_000),
+
+    PAYMENTS_BREAKER_HALF_OPEN_MAX_PROBES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(20)
+      .default(1),
+
     PAYMENTS_RECONCILIATION_ENABLED: z.stringbool().optional(),
 
     PAYMENTS_RECONCILIATION_INTERVAL_MS: z.coerce
       .number()
       .int()
-      .min(1_000)
+      .min(100)
       .max(3_600_000)
       .default(15_000),
 
@@ -87,6 +118,18 @@ const schema = z
       });
     }
 
+    if (
+      env.PAYMENTS_SIMULATED_URL &&
+      (env.NODE_ENV === 'production' || env.NODE_ENV === 'staging')
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYMENTS_SIMULATED_URL'],
+        message:
+          'Simulated payment gateway URLs are prohibited in staging and production.',
+      });
+    }
+
     if (env.STRIPE_SECRET_KEY && /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY)) {
       ctx.addIssue({
         code: 'custom',
@@ -147,6 +190,10 @@ export default registerAs('payments', () => {
     nodeEnv: env.NODE_ENV,
     provider: env.PAYMENTS_PROVIDER,
     simulatedScope: env.PAYMENTS_SIMULATED_SCOPE,
+    simulatedUrl: env.PAYMENTS_SIMULATED_URL,
+    breakerFailureThreshold: env.PAYMENTS_BREAKER_FAILURE_THRESHOLD,
+    breakerOpenMs: env.PAYMENTS_BREAKER_OPEN_MS,
+    breakerHalfOpenMaxProbes: env.PAYMENTS_BREAKER_HALF_OPEN_MAX_PROBES,
     stripeSecretKey: env.STRIPE_SECRET_KEY,
     stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
     stripeAccountId: env.STRIPE_ACCOUNT_ID,
