@@ -1,0 +1,111 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import { and, desc, eq, lt, type SQL } from 'drizzle-orm';
+import type { z } from 'zod';
+import type {
+  Database,
+  DatabaseTransaction,
+} from '../../infrastructure/database/database.types.js';
+import { stores } from './stores.tables.js';
+import {
+  StoreNotFoundException,
+  StoreTransitionException,
+} from './stores.exception.js';
+import type { storePageQuery, storeProfileSchema } from './stores.schemas.js';
+
+@Injectable()
+export class StoresRepository {
+  constructor(@InjectDrizzle() private readonly db: Database) {}
+  async list(query: z.infer<typeof storePageQuery>, publicOnly: boolean) {
+    const rows = await this.db
+      .select()
+      .from(stores)
+      .where(
+        and(
+          publicOnly ? eq(stores.status, 'active') : undefined,
+          query.cursor ? lt(stores.id, query.cursor) : undefined,
+        ),
+      )
+      .orderBy(desc(stores.id))
+      .limit(query.limit + 1);
+    const items = rows.slice(0, query.limit);
+    return {
+      items,
+      nextCursor: rows.length > query.limit ? items.at(-1)!.id : null,
+    };
+  }
+  private async find(condition: SQL) {
+    const [row] = await this.db.select().from(stores).where(condition);
+    if (!row) throw new StoreNotFoundException();
+    return row;
+  }
+  publicBySlug(slug: string) {
+    return this.find(and(eq(stores.slug, slug), eq(stores.status, 'active'))!);
+  }
+  byId(id: string) {
+    return this.find(eq(stores.id, id));
+  }
+  byOrganization(organizationId: string) {
+    return this.find(eq(stores.organizationId, organizationId));
+  }
+  async updateProfile(
+    organizationId: string,
+    fields: z.infer<typeof storeProfileSchema>,
+  ) {
+    const [row] = await this.db
+      .update(stores)
+      .set({ ...fields, updatedAt: new Date() })
+      .where(eq(stores.organizationId, organizationId))
+      .returning();
+    if (!row) throw new StoreNotFoundException();
+    return row;
+  }
+  publish(organizationId: string, ownerId: string) {
+    return this.transition(
+      and(
+        eq(stores.organizationId, organizationId),
+        eq(stores.ownerUserId, ownerId),
+      )!,
+      'draft',
+      'active',
+    );
+  }
+  suspend(id: string) {
+    return this.transition(eq(stores.id, id), 'active', 'suspended');
+  }
+  reactivate(id: string) {
+    return this.transition(eq(stores.id, id), 'suspended', 'active');
+  }
+  private async transition(
+    scope: SQL,
+    from: typeof stores.$inferSelect.status,
+    to: typeof stores.$inferSelect.status,
+  ) {
+    const [row] = await this.db
+      .update(stores)
+      .set({ status: to, updatedAt: new Date() })
+      .where(and(scope, eq(stores.status, from)))
+      .returning();
+    if (row) return row;
+    await this.find(scope);
+    throw new StoreTransitionException();
+  }
+  async hasStore(tx: DatabaseTransaction, ownerUserId: string) {
+    const rows = await tx
+      .select({ id: stores.id })
+      .from(stores)
+      .where(eq(stores.ownerUserId, ownerUserId))
+      .limit(1);
+    return rows.length > 0;
+  }
+
+  async createDraft(
+    tx: DatabaseTransaction,
+    values: Pick<
+      typeof stores.$inferInsert,
+      'id' | 'organizationId' | 'ownerUserId' | 'name' | 'slug' | 'description'
+    >,
+  ) {
+    await tx.insert(stores).values(values);
+  }
+}

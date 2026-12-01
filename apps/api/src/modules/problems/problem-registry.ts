@@ -26,6 +26,38 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'store-state-conflict': {
+    slug: 'store-state-conflict',
+    title: 'Store State Conflict',
+    status: 409,
+    description: 'The current store status does not allow this transition.',
+    possibleCauses: ['The store lifecycle changed.'],
+    howToFix: ['Read the current status before retrying.'],
+    exampleResponse: {
+      type: '/api/v1/problems/store-state-conflict',
+      title: 'Store State Conflict',
+      status: 409,
+      detail: 'The current store status does not allow this transition.',
+      code: 'STORE_STATE_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
+  'store-not-found': {
+    slug: 'store-not-found',
+    title: 'Store Not Found',
+    status: 404,
+    description: 'Store not found.',
+    possibleCauses: ['The store is outside the requested scope.'],
+    howToFix: ['Check the store identifier and visibility.'],
+    exampleResponse: {
+      type: '/api/v1/problems/store-not-found',
+      title: 'Store Not Found',
+      status: 404,
+      detail: 'Store not found.',
+      code: 'STORE_NOT_FOUND',
+      requestId: 'example-request',
+    },
+  },
   'application-not-found': {
     slug: 'application-not-found',
     title: 'Application Not Found',
