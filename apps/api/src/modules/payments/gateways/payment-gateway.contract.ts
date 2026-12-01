@@ -4,8 +4,21 @@ import type {
   PaymentProvider,
   PaymentRefundStatus,
 } from '../payments.contract.js';
+import { PaymentsException } from '../payments.exception.js';
 
 export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
+
+export class PaymentGatewayError extends Error {
+  constructor(
+    readonly code: string,
+    readonly retryable: boolean,
+    readonly uncertain: boolean,
+    message = code,
+  ) {
+    super(message);
+    this.name = 'PaymentGatewayError';
+  }
+}
 
 export interface CreatePaymentIntentInput {
   paymentId: string;
@@ -101,4 +114,42 @@ export interface PaymentGateway {
   ): Promise<GatewayRefundObservation>;
 
   retrieveRefund(input: RetrieveRefundInput): Promise<GatewayRefundObservation>;
+}
+
+/**
+ * Fail-closed gateway bound when PAYMENTS_PROVIDER=disabled.
+ */
+export class DisabledPaymentGateway implements PaymentGateway {
+  readonly provider: PaymentProvider = 'simulated';
+  readonly providerScope = 'disabled';
+
+  createPaymentIntent(): Promise<GatewayPaymentObservation> {
+    return Promise.reject(
+      new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE'),
+    );
+  }
+
+  retrievePaymentIntent(): Promise<GatewayPaymentObservation> {
+    return Promise.reject(
+      new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE'),
+    );
+  }
+
+  cancelPaymentIntent(): Promise<GatewayPaymentObservation> {
+    return Promise.reject(
+      new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE'),
+    );
+  }
+
+  createCompensatingRefund(): Promise<GatewayRefundObservation> {
+    return Promise.reject(
+      new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE'),
+    );
+  }
+
+  retrieveRefund(): Promise<GatewayRefundObservation> {
+    return Promise.reject(
+      new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE'),
+    );
+  }
 }

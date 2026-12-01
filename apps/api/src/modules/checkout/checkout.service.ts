@@ -649,12 +649,30 @@ export class CheckoutService {
       if (locked.reservationExpiresAt <= decisionAt) {
         throw new CheckoutException('CHECKOUT_EXPIRED');
       }
-      return this.orders.transitionStatus(
-        sp,
-        locked.id,
-        'confirmed',
-        decisionAt,
-      );
+      try {
+        return await this.orders.transitionStatus(
+          sp,
+          locked.id,
+          'confirmed',
+          decisionAt,
+        );
+      } catch (error) {
+        if (
+          error instanceof ApiException &&
+          (error.getResponse() as { code?: string }).code ===
+            'ORDER_INVALID_TRANSITION'
+        ) {
+          const latest = await this.orders.lockCheckout(sp, locked.id);
+          if (
+            latest &&
+            latest.status === 'pending_payment' &&
+            latest.reservationExpiresAt <= latest.dbNow
+          ) {
+            throw new CheckoutException('CHECKOUT_EXPIRED');
+          }
+        }
+        throw error;
+      }
     });
 
     return {
@@ -664,6 +682,40 @@ export class CheckoutService {
       totalAmountMinor: updated.totalAmountMinor,
       currency: 'USD',
       confirmedAt: updated.confirmedAt!,
+    };
+  }
+
+  async expireCheckoutIfPastDeadline(
+    tx: DatabaseTransaction,
+    checkoutId: string,
+  ) {
+    const locked = await this.orders.lockCheckout(tx, checkoutId);
+    if (!locked) {
+      throw new CheckoutException('CHECKOUT_NOT_FOUND');
+    }
+
+    if (
+      locked.status === 'pending_payment' &&
+      locked.reservationExpiresAt <= locked.dbNow
+    ) {
+      await this.inventory.releaseForCheckout(tx, locked.id, null);
+      await this.orders.transitionStatus(
+        tx,
+        locked.id,
+        'expired',
+        locked.dbNow,
+      );
+      return {
+        checkoutId: locked.id,
+        status: 'expired' as const,
+        expiredNow: true,
+      };
+    }
+
+    return {
+      checkoutId: locked.id,
+      status: locked.status,
+      expiredNow: false,
     };
   }
 
