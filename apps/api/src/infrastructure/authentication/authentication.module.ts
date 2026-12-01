@@ -44,8 +44,9 @@ import { createAuth } from './auth.factory.js';
           mail,
         ),
         disableTrustedOriginsCors: true,
-        // These parsers skip /api/auth so Better Auth receives the raw stream.
+        // These parsers skip /api/auth so Better Auth receives the raw stream, while preserving rawBody for webhook HMAC verification.
         bodyParser: {
+          rawBody: true,
           json: { limit: http.body.jsonLimit },
           urlencoded: { limit: http.body.urlencodedLimit, extended: true },
         },

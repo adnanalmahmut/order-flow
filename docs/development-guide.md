@@ -65,3 +65,26 @@ Rules when building a module:
 1. Subclass `ApiException` with a stable `code`, HTTP status, and slug.
 2. Add the matching documentation entry to `KNOWN_PROBLEMS` in `apps/api/src/modules/problems/problem-registry.ts`.
 3. Verify status and error code alignment via `problem-registry.spec.ts`.
+
+## 4. Stripe Test Mode & Sandbox Smoke Testing
+
+Offline unit, integration, and E2E suites run without external Stripe credentials. To verify against a live Stripe test account locally:
+
+1. Configure `apps/api/.env`:
+
+```bash
+PAYMENTS_PROVIDER=stripe_test
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_... # from stripe listen below
+```
+
+2. Start PostgreSQL, Redis, migrations, and the API server (`pnpm infra:dev:up && pnpm db:migrate && pnpm dev:api`).
+3. Forward Stripe test webhooks to the version-neutral endpoint:
+
+```bash
+stripe listen --forward-to http://localhost:4000/api/webhooks/stripe
+```
+
+4. Exercise the flow using authenticated API calls:
+   - Initiate payment (`POST /api/v1/checkouts/:checkoutId/payment`) and confirm using a Stripe test card (e.g., `pm_card_visa` for capture, `pm_card_chargeDeclined` for retryable decline) or `stripe trigger payment_intent.succeeded`.
+   - Reconcile manually via `POST /api/v1/admin/payments/:paymentId/reconcile` and test late-capture compensation by cancelling a checkout before confirming a provisioned PaymentIntent.

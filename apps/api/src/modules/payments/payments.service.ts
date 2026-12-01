@@ -448,6 +448,154 @@ export class PaymentsService {
     };
   }
 
+  async handleStripeWebhook(
+    rawBody: Buffer,
+    signatureHeader: string,
+    requestId?: string,
+  ): Promise<{ received: true }> {
+    if (this.config.provider !== 'stripe_test' || !this.gateway.verifyWebhook) {
+      throw new PaymentsException('PAYMENT_PROVIDER_UNAVAILABLE');
+    }
+
+    const verified = this.gateway.verifyWebhook(rawBody, signatureHeader);
+    const dbNow = await this.repository.readDatabaseTime(
+      this.repository.executor,
+    );
+
+    const { event, duplicate } = await this.repository.transactionWithRetry(
+      (tx) =>
+        this.repository.insertProviderEvent(tx, {
+          id: randomUUID(),
+          provider: verified.provider,
+          providerScope: verified.providerScope,
+          providerEventId: verified.providerEventId,
+          eventType: verified.eventType,
+          providerObjectType: verified.providerObjectType,
+          providerObjectId: verified.providerObjectId,
+          paymentId: null,
+          correlationPaymentId: verified.correlationPaymentId,
+          correlationCheckoutId: verified.correlationCheckoutId,
+          processingStatus: 'received',
+          attemptCount: 0,
+          nextAttemptAt: null,
+          lastErrorCode: null,
+          receivedAt: dbNow,
+          processedAt: null,
+        }),
+    );
+
+    if (
+      duplicate &&
+      (event.processingStatus === 'processed' ||
+        event.processingStatus === 'ignored')
+    ) {
+      return { received: true };
+    }
+
+    if (verified.requiresReview) {
+      await this.handleWebhookReviewEvent(event, verified, requestId);
+      return { received: true };
+    }
+
+    try {
+      await this.processRecordedEvent(event.id);
+    } catch (error) {
+      // Durable event receipt is already committed; reconciliation retries processing asynchronously.
+      this.logger.warn({
+        event: 'payment_reconciliation_failed',
+        requestId,
+        provider: verified.provider,
+        outcome: this.operations.classifyError(error).code,
+      });
+    }
+
+    return { received: true };
+  }
+
+  private async handleWebhookReviewEvent(
+    event: PaymentProviderEventRow,
+    verified: {
+      provider: PaymentProvider;
+      providerScope: string;
+      providerObjectType: PaymentProviderEventObjectType;
+      providerObjectId: string;
+      correlationPaymentId: string | null;
+      reviewReasonCode: string | null;
+    },
+    requestId?: string,
+  ): Promise<void> {
+    const lookup =
+      verified.providerObjectType === 'payment_intent'
+        ? await this.repository.findPaymentLookupByProviderId(
+            this.repository.executor,
+            verified.provider,
+            verified.providerScope,
+            verified.providerObjectId,
+          )
+        : verified.correlationPaymentId
+          ? await this.repository.findPaymentLookupById(
+              this.repository.executor,
+              verified.correlationPaymentId,
+            )
+          : null;
+
+    if (!lookup) {
+      await this.markEventStatus(
+        event,
+        'review_required',
+        verified.reviewReasonCode ?? 'external_financial_review',
+      );
+      return;
+    }
+
+    const isExpectedCompensatingRefund =
+      verified.reviewReasonCode === 'unexpected_external_refund' &&
+      (await this.repository.readRefundByPaymentId(
+        this.repository.executor,
+        lookup.id,
+      )) !== null;
+
+    if (isExpectedCompensatingRefund) {
+      await this.markEventStatus(event, 'ignored', null, false, lookup.id);
+      return;
+    }
+
+    const reason = verified.reviewReasonCode ?? 'external_financial_review';
+    await this.repository.transactionWithRetry(async (tx) => {
+      await this.orders.lockCheckout(tx, lookup.checkoutId);
+      const lockedPayment = await this.repository.lockPaymentByCheckoutId(
+        tx,
+        lookup.checkoutId,
+      );
+      const txNow = await this.repository.readDatabaseTime(tx);
+      if (lockedPayment) {
+        await this.repository.updatePayment(tx, lockedPayment.id, {
+          reviewRequired: true,
+          reviewReasonCode: reason,
+          nextReconcileAt: null,
+          updatedAt: txNow,
+        });
+      }
+      await this.repository.updateProviderEvent(tx, event.id, {
+        paymentId: lookup.id,
+        processingStatus: 'review_required',
+        attemptCount: event.attemptCount + 1,
+        nextAttemptAt: null,
+        lastErrorCode: reason,
+        processedAt: null,
+      });
+    });
+
+    this.logger.warn({
+      event: 'payment_review_required',
+      paymentId: lookup.id,
+      checkoutId: lookup.checkoutId,
+      requestId,
+      provider: verified.provider,
+      outcome: reason,
+    });
+  }
+
   async recordAndProcessProviderEvent(input: RecordProviderEventInput) {
     const dbNow = await this.repository.readDatabaseTime(
       this.repository.executor,

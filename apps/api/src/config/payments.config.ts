@@ -56,6 +56,24 @@ const schema = z
       .min(1)
       .max(50)
       .default(10),
+
+    STRIPE_SECRET_KEY: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .optional(),
+
+    STRIPE_WEBHOOK_SECRET: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .optional(),
+
+    STRIPE_ACCOUNT_ID: z
+      .string()
+      .trim()
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .optional(),
   })
   .superRefine((env, ctx) => {
     if (
@@ -68,6 +86,50 @@ const schema = z
         message: 'Simulated payments are prohibited in staging and production.',
       });
     }
+
+    if (env.STRIPE_SECRET_KEY && /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_SECRET_KEY'],
+        message: 'Live Stripe credentials are not supported in this phase.',
+      });
+    }
+
+    if (
+      env.STRIPE_ACCOUNT_ID &&
+      !/^acct_[A-Za-z0-9]+$/.test(env.STRIPE_ACCOUNT_ID)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STRIPE_ACCOUNT_ID'],
+        message: 'STRIPE_ACCOUNT_ID must match acct_<id>.',
+      });
+    }
+
+    if (env.PAYMENTS_PROVIDER === 'stripe_test') {
+      if (
+        !env.STRIPE_SECRET_KEY ||
+        !/^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STRIPE_SECRET_KEY'],
+          message:
+            'STRIPE_SECRET_KEY must be a Stripe test key (sk_test_ or rk_test_) when PAYMENTS_PROVIDER=stripe_test.',
+        });
+      }
+      if (
+        !env.STRIPE_WEBHOOK_SECRET ||
+        !env.STRIPE_WEBHOOK_SECRET.startsWith('whsec_')
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STRIPE_WEBHOOK_SECRET'],
+          message:
+            'STRIPE_WEBHOOK_SECRET must start with whsec_ when PAYMENTS_PROVIDER=stripe_test.',
+        });
+      }
+    }
   });
 
 export default registerAs('payments', () => {
@@ -77,6 +139,10 @@ export default registerAs('payments', () => {
     nodeEnv: env.NODE_ENV,
     provider: env.PAYMENTS_PROVIDER,
     simulatedScope: env.PAYMENTS_SIMULATED_SCOPE,
+    stripeSecretKey: env.STRIPE_SECRET_KEY,
+    stripeWebhookSecret: env.STRIPE_WEBHOOK_SECRET,
+    stripeAccountId: env.STRIPE_ACCOUNT_ID,
+    stripeProviderScope: `stripe_test:${env.STRIPE_ACCOUNT_ID ?? 'default'}`,
     reconciliationEnabled:
       env.PAYMENTS_RECONCILIATION_ENABLED ?? env.NODE_ENV !== 'test',
     reconciliationIntervalMs: env.PAYMENTS_RECONCILIATION_INTERVAL_MS,

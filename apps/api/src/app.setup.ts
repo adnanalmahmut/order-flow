@@ -67,7 +67,7 @@ export async function configureApp(
     credentials: true,
   });
 
-  // Better Auth owns CSRF on its version-neutral namespace and receives the raw body.
+  // Better Auth owns CSRF on its version-neutral namespace; Stripe webhooks authenticate via HMAC signatures.
   app.enableCsrfProtection({
     trustedOrigins: security.trustedOrigins,
     exclude: [
@@ -75,6 +75,11 @@ export async function configureApp(
       {
         path: 'auth/{*path}',
         method: RequestMethod.ALL,
+        version: VERSION_NEUTRAL,
+      },
+      {
+        path: 'webhooks/stripe',
+        method: RequestMethod.POST,
         version: VERSION_NEUTRAL,
       },
     ],
