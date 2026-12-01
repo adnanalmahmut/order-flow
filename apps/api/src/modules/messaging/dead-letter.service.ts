@@ -1,0 +1,63 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { PinoLogger } from 'nestjs-pino';
+import { z } from 'zod';
+import { MessagingRepository } from './messaging.repository.js';
+
+const replayRequestSchema = z.object({
+  deliveryId: z.uuid(),
+  actor: z.string().trim().min(1).max(120),
+  reason: z.string().trim().min(3).max(500),
+});
+
+@Injectable()
+export class DeadLetterService {
+  constructor(
+    private readonly repository: MessagingRepository,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(DeadLetterService.name);
+  }
+
+  listDeadLetters(limit = 50) {
+    return this.repository.listDeadLetters(this.repository.executor, limit);
+  }
+
+  async replayDeadLetterById(input: {
+    deliveryId: string;
+    actor: string;
+    reason: string;
+  }) {
+    const validated = replayRequestSchema.parse(input);
+    const result = await this.repository.transactionWithRetry((tx) =>
+      this.repository.replayDeadLetter(
+        tx,
+        randomUUID(),
+        validated.deliveryId,
+        validated.actor,
+        validated.reason,
+      ),
+    );
+
+    if (!result) {
+      throw new Error(
+        `Dead-lettered delivery ${validated.deliveryId} was not found or is not dead_lettered`,
+      );
+    }
+
+    this.logger.info(
+      {
+        event: 'outbox_delivery_replayed',
+        deliveryId: result.delivery.id,
+        eventId: result.delivery.eventId,
+        consumer: result.delivery.consumer,
+        previousGeneration: result.audit.previousGeneration,
+        newGeneration: result.audit.newGeneration,
+        actor: validated.actor,
+      },
+      'Replayed dead-lettered delivery',
+    );
+
+    return result;
+  }
+}

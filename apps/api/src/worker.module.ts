@@ -15,6 +15,7 @@ import { LoggingModule } from './infrastructure/logging/logging.module.js';
 import { QueueModule } from './infrastructure/queue/queue.module.js';
 import { CheckoutCoreModule } from './modules/checkout/checkout.module.js';
 import { InventoryCoreModule } from './modules/inventory/inventory.module.js';
+import { MessagingModule } from './modules/messaging/messaging.module.js';
 import { OrdersCoreModule } from './modules/orders/orders.module.js';
 import { PaymentsCoreModule } from './modules/payments/payments.module.js';
 import { WorkerRuntimeService } from './worker-runtime.service.js';
@@ -41,6 +42,7 @@ import { WorkerRuntimeService } from './worker-runtime.service.js';
       }),
     }),
     QueueModule,
+    MessagingModule,
     InventoryCoreModule,
     OrdersCoreModule,
     CheckoutCoreModule,

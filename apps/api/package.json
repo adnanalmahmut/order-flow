@@ -16,6 +16,8 @@
     "start:dev": "nest start --watch",
     "start:worker": "node dist/worker.main",
     "dev:worker": "nest start --watch --entryFile worker.main",
+    "messaging:dlq:list": "node dist/messaging.cli dlq:list",
+    "messaging:dlq:replay": "node dist/messaging.cli dlq:replay",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
     "lint": "oxlint --type-aware src/ test/",
