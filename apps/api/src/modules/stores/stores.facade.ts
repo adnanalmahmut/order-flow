@@ -17,6 +17,10 @@ export class StoresFacade {
     return (await this.repository.byOrganization(organizationId)).id;
   }
 
+  provisionedIdentity(tx: DatabaseTransaction, id: string) {
+    return this.repository.provisionedIdentity(tx, id);
+  }
+
   hasStore(tx: DatabaseTransaction, ownerUserId: string) {
     return this.repository.hasStore(tx, ownerUserId);
   }

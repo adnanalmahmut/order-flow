@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { desc, eq, lt } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import type {
   Database,
@@ -34,12 +34,6 @@ export class OnboardingRepository {
       .from(user)
       .where(eq(user.id, id))
       .for('share');
-    if (
-      !account ||
-      (account.banned &&
-        (!account.banExpires || account.banExpires > new Date()))
-    )
-      throw new OnboardingException('MERCHANT_INELIGIBLE');
     return account;
   }
 
@@ -51,9 +45,11 @@ export class OnboardingRepository {
     const [row] = await tx
       .insert(applications)
       .values({ ...values, id: randomUUID(), applicantUserId })
-      .onConflictDoNothing()
+      .onConflictDoNothing({
+        target: applications.applicantUserId,
+        where: sql`${applications.status} in ('pending','approved')`,
+      })
       .returning();
-    if (!row) throw new OnboardingException('APPLICATION_CONFLICT');
     return row;
   }
   async lock(tx: DatabaseTransaction, id: string) {
@@ -94,17 +90,45 @@ export class OnboardingRepository {
       .select()
       .from(applications)
       .where(eq(applications.applicantUserId, applicant))
-      .orderBy(desc(applications.createdAt), desc(applications.id))
+      .orderBy(
+        sql`${applications.createdAt} desc nulls last`,
+        sql`${applications.id} desc nulls last`,
+      )
       .limit(1);
     if (!row) throw new OnboardingException('APPLICATION_NOT_FOUND');
     return row;
   }
-  async list({ limit, cursor }: z.infer<typeof applicationQuerySchema>) {
+  async list(
+    { limit, cursor, status }: z.infer<typeof applicationQuerySchema>,
+    applicant?: string,
+  ) {
+    const owner =
+      applicant === undefined
+        ? undefined
+        : eq(applications.applicantUserId, applicant);
+    // Resolve the immutable anchor in PostgreSQL to preserve timestamp microseconds.
+    const anchor = cursor
+      ? this.db
+          .select({ createdAt: applications.createdAt })
+          .from(applications)
+          .where(and(eq(applications.id, cursor), owner))
+      : undefined;
     const rows = await this.db
       .select()
       .from(applications)
-      .where(cursor ? lt(applications.id, cursor) : undefined)
-      .orderBy(desc(applications.id))
+      .where(
+        and(
+          owner,
+          status ? eq(applications.status, status) : undefined,
+          anchor
+            ? sql`(${applications.createdAt}, ${applications.id}) < (${anchor}, ${cursor}::uuid)`
+            : undefined,
+        ),
+      )
+      .orderBy(
+        sql`${applications.createdAt} desc nulls last`,
+        sql`${applications.id} desc nulls last`,
+      )
       .limit(limit + 1);
     const items = rows.slice(0, limit);
     return { items, nextCursor: rows.length > limit ? items.at(-1)!.id : null };

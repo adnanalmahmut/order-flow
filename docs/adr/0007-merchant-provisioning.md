@@ -13,3 +13,7 @@ Native organization creation and owner membership changes are forbidden. Ordinar
 ## Consequences
 
 Better Auth reads the provisioned organization and membership directly. Authentication schema changes require testing the provisioning adapter. Repeated decisions return the original review metadata, and rejected applicants can submit a new application.
+
+The applicant's latest application remains available at `GET /merchant-applications/me`. Its `/history` subroute lists that applicant's submissions. Both history and the administrative list sort by descending creation time and UUID. The cursor is the last returned application ID. A missing or out-of-scope cursor yields an empty page. The administrative list accepts an optional `status` filter.
+
+Approval returns the application, organization ID and a snapshot of the store as provisioned. Retries use the original review metadata, submitted profile and persisted immutable store identity. Newly generated slugs fit 120 characters including the UUID suffix. Existing store URLs retain their original values.

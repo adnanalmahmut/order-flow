@@ -24,6 +24,8 @@ import {
   applicationSchema,
   applicationPageSchema,
   applicationQuerySchema,
+  historyQuerySchema,
+  approvalSchema,
   submissionSchema,
   rejectionSchema,
 } from './onboarding.schemas.js';
@@ -49,6 +51,22 @@ export class ApplicantController {
   ) {
     return this.service.submit(session.user.id, body);
   }
+  @Get('me/history')
+  @ApiQuery({ name: 'cursor', required: false, type: String })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+  })
+  @ApiOkResponse({ standardSchema: applicationPageSchema })
+  @SerializeOptions({ schema: applicationPageSchema })
+  history(
+    @Session() session: UserSession,
+    @Query({ schema: historyQuerySchema })
+    query: z.infer<typeof historyQuerySchema>,
+  ) {
+    return this.service.list(query, session.user.id);
+  }
   @Get('me')
   @ApiOkResponse({ standardSchema: applicationSchema })
   @ApiProblemResponses({ 404: 'No application' })
@@ -72,6 +90,11 @@ export class ApplicationAdminController {
   @Authorize({
     scope: 'platform',
     permissions: { merchantApplication: ['list'] },
+  })
+  @ApiQuery({
+    name: 'status',
+    required: false,
+    enum: applicationSchema.shape.status.options,
   })
   @ApiQuery({ name: 'cursor', required: false, type: String })
   @ApiQuery({
@@ -103,9 +126,9 @@ export class ApplicationAdminController {
     scope: 'platform',
     permissions: { merchantApplication: ['approve'] },
   })
-  @ApiOkResponse({ standardSchema: applicationSchema })
+  @ApiOkResponse({ standardSchema: approvalSchema })
   @ApiProblemResponses({ 409: 'Conflicting decision' })
-  @SerializeOptions({ schema: applicationSchema })
+  @SerializeOptions({ schema: approvalSchema })
   approve(
     @Body({ schema: z.strictObject({}).optional() }) _body: unknown,
     @Session() session: UserSession,
