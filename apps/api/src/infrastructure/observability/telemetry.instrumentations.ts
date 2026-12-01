@@ -4,6 +4,7 @@ import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import { IORedisInstrumentation } from '@opentelemetry/instrumentation-ioredis';
 import { PgInstrumentation } from '@opentelemetry/instrumentation-pg';
 import { RedisInstrumentation } from '@opentelemetry/instrumentation-redis';
+import { RuntimeNodeInstrumentation } from '@opentelemetry/instrumentation-runtime-node';
 import { UndiciInstrumentation } from '@opentelemetry/instrumentation-undici';
 import {
   TELEMETRY_IGNORED_HTTP_PATHS,
@@ -32,8 +33,65 @@ function requestPath(request: IncomingMessage): string {
   return queryIndex === -1 ? url : url.slice(0, queryIndex);
 }
 
-export function createInstrumentations(role: TelemetryRole): Instrumentation[] {
+/**
+ * node-redis 6 ships native OpenTelemetry metrics (command duration as
+ * `db.client.operation.duration{db.system.name=redis}`, connection counts,
+ * `redis.client.errors`). Enabled once, after the meter provider exists and
+ * before any application Redis client is created.
+ */
+export function enableRedisClientMetrics(
+  load: (moduleName: string) => unknown,
+): void {
+  const { OpenTelemetry } = load('redis') as {
+    OpenTelemetry?: { init(config: unknown): void };
+  };
+  OpenTelemetry?.init({
+    metrics: {
+      enabled: true,
+      enabledMetricGroups: ['command', 'connection-basic', 'resiliency'],
+      customAttributes: { 'orderflow.redis.role': 'application' },
+    },
+  });
+}
+
+export interface InstrumentationOptions {
+  /** OTLP endpoint; the exporter's own requests are never measured. */
+  exporterEndpoint?: string;
+}
+
+function isExporterRequest(
+  request: {
+    host?: string | null;
+    hostname?: string | null;
+    port?: number | string | null;
+  },
+  endpoint: URL | null,
+): boolean {
+  if (!endpoint) return false;
+  const host = (request.hostname ?? request.host ?? '').split(':')[0];
+  const port = String(
+    request.port ?? (endpoint.protocol === 'https:' ? 443 : 80),
+  );
+  const endpointPort =
+    endpoint.port || (endpoint.protocol === 'https:' ? '443' : '80');
+  return host === endpoint.hostname && port === endpointPort;
+}
+
+export function createInstrumentations(
+  role: TelemetryRole,
+  options: InstrumentationOptions = {},
+): Instrumentation[] {
+  let endpoint: URL | null = null;
+  try {
+    endpoint = options.exporterEndpoint
+      ? new URL(options.exporterEndpoint)
+      : null;
+  } catch {
+    endpoint = null;
+  }
   return [
+    // Event loop delay/utilization, heap and GC duration (v8js.gc.duration).
+    new RuntimeNodeInstrumentation({ monitoringPrecision: 10 }),
     new HttpInstrumentation({
       // Only the API serves HTTP; the worker only makes outbound provider calls.
       disableIncomingRequestInstrumentation: role !== 'api',
@@ -41,6 +99,11 @@ export function createInstrumentations(role: TelemetryRole): Instrumentation[] {
         TELEMETRY_IGNORED_HTTP_PATHS.has(requestPath(request)),
       // Outbound calls without a parent are SDK/exporter or library noise.
       requireParentforOutgoingSpans: true,
+      ignoreOutgoingRequestHook: (request) =>
+        isExporterRequest(
+          request as Parameters<typeof isExporterRequest>[0],
+          endpoint,
+        ),
       headersToSpanAttributes: {},
       redactedQueryParams: [],
     }),

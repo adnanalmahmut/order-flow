@@ -7,6 +7,7 @@ import { Injectable } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { z } from 'zod';
 import { MessagingRepository } from './messaging.repository.js';
+import { Metrics } from '../../infrastructure/observability/telemetry.metrics.js';
 
 const replayRequestSchema = z.object({
   deliveryId: z.uuid(),
@@ -50,6 +51,7 @@ export class DeadLetterService {
           replayed ? 'replayed' : 'not_found',
         );
         if (replayed) {
+          Metrics.messagingEvent('replayed', replayed.delivery.consumer);
           span.setAttribute(
             'orderflow.outbox.generation',
             replayed.audit.newGeneration,

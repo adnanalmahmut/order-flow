@@ -17,6 +17,7 @@ import {
   type OutboxDeliveryRow,
   type OutboxEventRow,
 } from './messaging.repository.js';
+import { Metrics } from '../../infrastructure/observability/telemetry.metrics.js';
 
 export interface InboxHandlerContext {
   tx: DatabaseTransaction;
@@ -74,6 +75,7 @@ export class InboxService {
           handler,
         );
         span.setAttribute('orderflow.inbox.outcome', result.status);
+        Metrics.messagingEvent(result.status, consumer);
         return result;
       },
       {
@@ -198,6 +200,12 @@ export class InboxService {
         ),
       );
 
+      Metrics.messagingEvent(
+        failureResult.state === 'dead_lettered'
+          ? 'dead_lettered'
+          : 'retry_scheduled',
+        consumer,
+      );
       if (failureResult.state === 'dead_lettered') {
         this.logger.warn(
           {

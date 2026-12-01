@@ -40,6 +40,10 @@ export class OrdersFacade {
     return this.repository.lockCheckout(tx, checkoutId);
   }
 
+  observeExpirationBacklog(executor: DatabaseExecutor) {
+    return this.repository.observeExpirationBacklog(executor);
+  }
+
   lockNextExpiredPending(
     tx: DatabaseTransaction,
     excludeIds: readonly string[] = [],

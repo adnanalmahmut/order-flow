@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SPAN, withSpan } from '../observability/telemetry.tracing.js';
 import type { Database } from './database.types.js';
 import {
+  afterCommit,
   registerTransactionRetryObserver,
   runTransactionWithRetry,
 } from './transaction-retry.js';
@@ -109,5 +110,97 @@ describe('runTransactionWithRetry', () => {
       exhaustedMessage: 'x',
     });
     expect(ended).toHaveLength(0);
+  });
+
+  describe('afterCommit', () => {
+    const options = { scope: 'checkout', exhaustedMessage: 'retry' };
+
+    it('runs callbacks only for the attempt that commits', async () => {
+      let attempt = 0;
+      const db = {
+        transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) => {
+          attempt += 1;
+          const result = await work({});
+          if (attempt === 1) throw { code: '40001' };
+          return result;
+        }),
+      } as unknown as Database;
+      const recorded: number[] = [];
+      await runTransactionWithRetry(
+        db,
+        async () => {
+          const current = attempt;
+          afterCommit(() => recorded.push(current));
+          return 'ok';
+        },
+        options,
+      );
+      expect(recorded).toEqual([2]);
+    });
+
+    it('drops callbacks when the transaction rolls back', async () => {
+      const db = {
+        transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) =>
+          work({}),
+        ),
+      } as unknown as Database;
+      const recorded: string[] = [];
+      await expect(
+        runTransactionWithRetry(
+          db,
+          async () => {
+            afterCommit(() => recorded.push('committed'));
+            throw new Error('business rollback');
+          },
+          options,
+        ),
+      ).rejects.toThrow('business rollback');
+      expect(recorded).toEqual([]);
+    });
+
+    it('defers nested managed transactions to the outermost commit and isolates failing callbacks', async () => {
+      const db = {
+        transaction: vi.fn(async (work: (tx: unknown) => Promise<unknown>) =>
+          work({}),
+        ),
+      } as unknown as Database;
+      const recorded: string[] = [];
+      await expect(
+        runTransactionWithRetry(
+          db,
+          async () => {
+            await runTransactionWithRetry(
+              db,
+              async () => {
+                afterCommit(() => recorded.push('inner'));
+              },
+              options,
+            );
+            expect(recorded).toEqual([]);
+            throw new Error('outer rollback');
+          },
+          options,
+        ),
+      ).rejects.toThrow('outer rollback');
+      expect(recorded).toEqual([]);
+
+      await runTransactionWithRetry(
+        db,
+        async () => {
+          afterCommit(() => {
+            throw new Error('telemetry bug');
+          });
+          afterCommit(() => recorded.push('after'));
+        },
+        options,
+      );
+      expect(recorded).toEqual(['after']);
+    });
+
+    it('runs immediately outside a managed transaction', () => {
+      const recorded: string[] = [];
+      afterCommit(() => recorded.push('now'));
+      expect(recorded).toEqual(['now']);
+    });
   });
 });

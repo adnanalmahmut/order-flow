@@ -19,6 +19,8 @@ import {
   type ClaimedOutboxDelivery,
   MessagingRepository,
 } from './messaging.repository.js';
+import { afterCommit } from '../../infrastructure/database/transaction-retry.js';
+import { Metrics } from '../../infrastructure/observability/telemetry.metrics.js';
 
 /**
  * Transport dispatch retries are durable and unbounded in count with bounded
@@ -109,6 +111,10 @@ export class OutboxRelayService {
       SPAN.outboxDispatch,
       async (span) => {
         const dispatched = await this.dispatchSingleInContext(item);
+        Metrics.messagingEvent(
+          dispatched ? 'dispatched' : 'dispatch_failed',
+          delivery.consumer,
+        );
         span.setAttribute(
           'orderflow.outbox.dispatch_outcome',
           dispatched ? 'dispatched' : 'rescheduled',
@@ -234,6 +240,15 @@ export class OutboxRelayService {
         leaseUntil,
         dbNow,
       );
+      // First-attempt latency only: retries are reported by dispatch_failed
+      // events, and future-scheduled deliveries are dispatched early (0).
+      if (delivery.dispatchAttempts <= 1) {
+        const latencyMs = Math.max(
+          0,
+          dbNow.getTime() - delivery.availableAt.getTime(),
+        );
+        afterCommit(() => Metrics.outboxDispatched(latencyMs));
+      }
     });
 
     this.logger.debug(
@@ -260,6 +275,7 @@ export class OutboxRelayService {
           this.repository.repairExpiredLeases(tx, maxBatch),
         );
         span.setAttribute('orderflow.worker.repaired', count);
+        for (let i = 0; i < count; i++) Metrics.messagingEvent('repaired');
         return count;
       },
       { attributes: { 'orderflow.worker.loop': 'outbox_repair' } },

@@ -39,6 +39,7 @@ import { PaymentsFacade } from './payments.facade.js';
 import { PaymentsRepository } from './payments.repository.js';
 import { PaymentsService } from './payments.service.js';
 import { StripeWebhookController } from './stripe-webhook.controller.js';
+import { trackCircuitState } from '../../infrastructure/observability/telemetry.metrics.js';
 
 @Module({
   imports: [OrdersCoreModule, CheckoutCoreModule, MessagingModule, QueueModule],
@@ -67,12 +68,15 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
       useFactory: (
         config: ConfigType<typeof paymentsConfig>,
         logger: PinoLogger,
-      ) =>
-        new PaymentCircuitBreaker({
+      ) => {
+        const circuitMetrics = trackCircuitState(config.provider);
+        return new PaymentCircuitBreaker({
           failureThreshold: config.breakerFailureThreshold,
           openMs: config.breakerOpenMs,
           halfOpenMaxProbes: config.breakerHalfOpenMaxProbes,
           onTransition: (from, to, reason) => {
+            // Metrics observe transitions; the state machine is untouched.
+            circuitMetrics.onTransition(config.provider, from, to);
             logger.warn({
               event: 'payment_circuit_breaker_transition',
               provider: config.provider,
@@ -81,7 +85,8 @@ import { StripeWebhookController } from './stripe-webhook.controller.js';
               reason,
             });
           },
-        }),
+        });
+      },
     },
     {
       provide: PAYMENT_GATEWAY,

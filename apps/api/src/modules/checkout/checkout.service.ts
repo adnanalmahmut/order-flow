@@ -35,6 +35,8 @@ import {
   SPAN,
   Traced,
 } from '../../infrastructure/observability/telemetry.tracing.js';
+import { afterCommit } from '../../infrastructure/database/transaction-retry.js';
+import { Metrics } from '../../infrastructure/observability/telemetry.metrics.js';
 
 type QuoteReason =
   | 'empty_cart'
@@ -97,6 +99,11 @@ export class CheckoutService {
     private readonly messaging: MessagingFacade,
     private readonly logger: PinoLogger,
   ) {}
+
+  /** Read-only expiration backlog snapshot for telemetry. */
+  observeExpirationBacklog() {
+    return this.orders.observeExpirationBacklog(this.repository.executor);
+  }
 
   async quote(customerUserId: string) {
     const account = await this.repository.readCustomerEligibility(
@@ -439,6 +446,8 @@ export class CheckoutService {
             (error.getResponse() as { code?: string }).code ===
               'INVENTORY_INSUFFICIENT_STOCK'
           ) {
+            // Business decline (not a committed transition): counted per attempt.
+            Metrics.inventoryOutcome('rejected');
             throw new CheckoutException('CHECKOUT_INSUFFICIENT_STOCK');
           }
           throw error;
@@ -512,6 +521,8 @@ export class CheckoutService {
             (error.getResponse() as { code?: string }).code ===
               'INVENTORY_INSUFFICIENT_STOCK'
           ) {
+            // Business decline (not a committed transition): counted per attempt.
+            Metrics.inventoryOutcome('rejected');
             throw new CheckoutException('CHECKOUT_INSUFFICIENT_STOCK');
           }
           throw error;
@@ -553,6 +564,9 @@ export class CheckoutService {
     });
 
     if (created) {
+      // The transaction has committed; idempotent replays are not counted.
+      Metrics.checkoutTransition('created');
+      Metrics.inventoryOutcome('reserved');
       this.logger.info({
         event: 'checkout_created',
         checkoutId: checkout.id,
@@ -639,6 +653,8 @@ export class CheckoutService {
     annotateActiveSpan({ 'orderflow.checkout.outcome': outcome });
 
     if (outcome === 'cancelled') {
+      Metrics.checkoutTransition('cancelled');
+      Metrics.inventoryOutcome('released');
       this.logger.info({
         event: 'checkout_cancelled',
         checkoutId: checkout.id,
@@ -717,12 +733,19 @@ export class CheckoutService {
         throw new CheckoutException('CHECKOUT_EXPIRED');
       }
       try {
-        return await this.orders.transitionStatus(
+        const confirmed = await this.orders.transitionStatus(
           sp,
           locked.id,
           'confirmed',
           decisionAt,
         );
+        // Consumption and confirmation commit together with the payment
+        // transaction; nothing is counted if it rolls back.
+        afterCommit(() => {
+          Metrics.checkoutTransition('confirmed');
+          Metrics.inventoryOutcome('consumed');
+        });
+        return confirmed;
       } catch (error) {
         if (
           error instanceof ApiException &&
@@ -779,6 +802,15 @@ export class CheckoutService {
       },
       { occurredAt: locked.dbNow },
     );
+    const latenessMs = Math.max(
+      0,
+      locked.dbNow.getTime() - locked.reservationExpiresAt.getTime(),
+    );
+    afterCommit(() => {
+      Metrics.checkoutTransition('expired');
+      Metrics.inventoryOutcome('released');
+      Metrics.checkoutExpired(latenessMs);
+    });
     return expired;
   }
 

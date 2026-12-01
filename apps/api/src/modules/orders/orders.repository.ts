@@ -681,4 +681,36 @@ export class OrdersRepository {
       storeOrders: mappedStores,
     };
   }
+
+  /**
+   * Pending checkouts past their reservation deadline (PostgreSQL time),
+   * served by checkout_pending_expiration_idx. Capped count; lateness is
+   * measured from the deadline of the oldest overdue checkout.
+   */
+  async observeExpirationBacklog(executor: DatabaseExecutor): Promise<{
+    overdue: number;
+    oldestOverdueAgeSeconds: number;
+  }> {
+    const result = await executor.execute<{
+      overdue: string;
+      oldest_age_s: string | null;
+    }>(sql`
+      with overdue as (
+        select reservation_expires_at
+        from checkouts
+        where status = 'pending_payment'
+          and reservation_expires_at <= clock_timestamp()
+        order by reservation_expires_at
+        limit 10000
+      )
+      select
+        (select count(*) from overdue)::text as overdue,
+        (select extract(epoch from clock_timestamp() - min(reservation_expires_at)) from overdue)::text as oldest_age_s
+    `);
+    const row = result.rows[0];
+    return {
+      overdue: Number(row?.overdue ?? 0),
+      oldestOverdueAgeSeconds: Math.max(0, Number(row?.oldest_age_s ?? 0)),
+    };
+  }
 }

@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { ConflictException } from '@nestjs/common';
 import { trace } from '@opentelemetry/api';
+import { Metrics } from '../observability/telemetry.metrics.js';
 import { SPAN, withSpan } from '../observability/telemetry.tracing.js';
 import { hasDatabaseCode } from './database-errors.js';
 import type { Database, DatabaseTransaction } from './database.types.js';
@@ -20,6 +22,32 @@ export interface TransactionRetryOptions {
 }
 
 const observers = new Set<TransactionRetryObserver>();
+
+/** Callbacks deferred until the current transaction attempt commits. */
+const commitCallbacks = new AsyncLocalStorage<Array<() => void>>();
+
+/**
+ * Runs `callback` after the enclosing `runTransactionWithRetry` attempt
+ * commits; it is dropped if the attempt rolls back or is retried. Outside a
+ * managed transaction it runs immediately. Used for telemetry that must only
+ * count committed transitions; callbacks must not throw or perform I/O.
+ */
+export function afterCommit(callback: () => void): void {
+  const pending = commitCallbacks.getStore();
+  if (pending) {
+    pending.push(callback);
+    return;
+  }
+  runSafely(callback);
+}
+
+function runSafely(callback: () => void): void {
+  try {
+    callback();
+  } catch {
+    // Post-commit telemetry never affects the committed business outcome.
+  }
+}
 
 /** Lets metrics subscribe to retry outcomes without coupling to callers. */
 export function registerTransactionRetryObserver(
@@ -70,18 +98,28 @@ export async function runTransactionWithRetry<T>(
   ): Promise<T> => {
     let lastReason: TransactionRetryReason = 'serialization_failure';
     for (let index = 0; index < maxAttempts; index++) {
+      const pending: Array<() => void> = [];
       try {
-        return await db.transaction(work, config);
+        const result = await commitCallbacks.run(pending, () =>
+          db.transaction(work, config),
+        );
+        // A nested managed transaction defers to the outermost commit.
+        const outer = commitCallbacks.getStore();
+        if (outer) outer.push(...pending);
+        else for (const callback of pending) runSafely(callback);
+        return result;
       } catch (error) {
         const reason = retryReason(error);
         if (!reason) {
           throw error;
         }
         lastReason = reason;
+        Metrics.dbTransactionRetried(options.scope, reason);
         notify('onRetry', options.scope, reason);
         onRetry(index + 1, reason);
       }
     }
+    Metrics.dbTransactionExhausted(options.scope, lastReason);
     notify('onExhausted', options.scope, lastReason);
     throw new ConflictException(options.exhaustedMessage);
   };

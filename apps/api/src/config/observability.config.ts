@@ -60,6 +60,15 @@ const schema = z
       .regex(/^[A-Za-z0-9._+-]{1,64}$/)
       .optional(),
 
+    // Durable backlog observation (worker only). Disable on replicas when a
+    // single authoritative observer per environment is preferred.
+    ORDERFLOW_BACKLOG_OBSERVER_ENABLED: z.stringbool().default(true),
+    ORDERFLOW_BACKLOG_OBSERVATION_INTERVAL_MS: positiveInt(
+      5_000,
+      300_000,
+      20_000,
+    ),
+
     // One-shot operator commands are not long-lived services; keep them dark by default.
     ORDERFLOW_TELEMETRY_CLI_ENABLED: z.stringbool().default(false),
   })
@@ -94,6 +103,7 @@ export interface ObservabilitySettings {
   };
   metrics: { exportIntervalMs: number };
   logs: { exporter: 'otlp' | 'none' };
+  backlog: { observerEnabled: boolean; intervalMs: number };
   cliEnabled: boolean;
 }
 
@@ -127,6 +137,10 @@ export function parseObservabilitySettings(
     },
     metrics: { exportIntervalMs: parsed.OTEL_METRIC_EXPORT_INTERVAL },
     logs: { exporter: parsed.OTEL_LOGS_EXPORTER },
+    backlog: {
+      observerEnabled: parsed.ORDERFLOW_BACKLOG_OBSERVER_ENABLED,
+      intervalMs: parsed.ORDERFLOW_BACKLOG_OBSERVATION_INTERVAL_MS,
+    },
     cliEnabled: parsed.ORDERFLOW_TELEMETRY_CLI_ENABLED,
   };
 }

@@ -21,6 +21,7 @@ import { OrdersCoreModule } from './modules/orders/orders.module.js';
 import { PaymentsCoreModule } from './modules/payments/payments.module.js';
 import { WorkerConsumersService } from './worker-consumers.service.js';
 import { WorkerRuntimeService } from './worker-runtime.service.js';
+import { WorkerTelemetryService } from './worker-telemetry.service.js';
 
 @Module({
   imports: [
@@ -58,6 +59,7 @@ import { WorkerRuntimeService } from './worker-runtime.service.js';
     },
     WorkerRuntimeService,
     WorkerConsumersService,
+    WorkerTelemetryService,
   ],
 })
 export class WorkerModule {}

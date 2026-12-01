@@ -23,6 +23,11 @@ export class CheckoutFacade {
     return this.service.confirmPaidCheckout(tx, input);
   }
 
+  /** Read-only expiration backlog snapshot for telemetry. */
+  observeExpirationBacklog() {
+    return this.service.observeExpirationBacklog();
+  }
+
   expireCheckoutIfPastDeadline(tx: DatabaseTransaction, checkoutId: string) {
     return this.service.expireCheckoutIfPastDeadline(tx, checkoutId);
   }

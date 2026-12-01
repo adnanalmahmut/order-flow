@@ -1,5 +1,6 @@
 import { Redis, type RedisOptions } from 'ioredis';
 import type { PinoLogger } from 'nestjs-pino';
+import { Metrics } from '../observability/telemetry.metrics.js';
 
 export function parseRedisUrlToIoRedisOptions(redisUrl: string): RedisOptions {
   const parsed = new URL(redisUrl);
@@ -32,6 +33,7 @@ export function createProducerRedisClient(
   });
 
   client.on('error', (error: Error) => {
+    Metrics.redisConnectionError('queue');
     logger.warn(
       { event: 'queue_redis_error', role: roleLabel, reason: error.message },
       'Queue Redis producer connection error',
@@ -59,6 +61,7 @@ export function createWorkerRedisClient(
   });
 
   client.on('error', (error: Error) => {
+    Metrics.redisConnectionError('queue');
     logger.warn(
       { event: 'queue_redis_error', role: roleLabel, reason: error.message },
       'Queue Redis worker connection error',

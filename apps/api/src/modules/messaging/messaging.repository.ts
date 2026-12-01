@@ -20,6 +20,9 @@ export type InboxMessageRow = typeof inboxMessages.$inferSelect;
 export type OutboxDeadLetterAuditRow =
   typeof outboxDeadLetterAudits.$inferSelect;
 
+/** Upper bound for backlog counts reported by observations. */
+export const BACKLOG_COUNT_LIMIT = 10000;
+
 export interface ClaimedOutboxDelivery {
   delivery: OutboxDeliveryRow;
   event: OutboxEventRow;
@@ -563,6 +566,46 @@ export class MessagingRepository {
         rawAge !== null && rawAge !== undefined
           ? Math.max(0, Math.round(Number(rawAge)))
           : null,
+    };
+  }
+
+  /**
+   * Read-only backlog snapshot evaluated with PostgreSQL time. Counts are
+   * capped by a LIMIT so a large backlog cannot turn observation into an
+   * unbounded scan; the partial due/DLQ indexes serve every predicate.
+   * Future-scheduled (available_at) and backing-off (next_attempt_at)
+   * deliveries are not eligible.
+   */
+  async observeBacklog(executor: DatabaseExecutor): Promise<{
+    eligible: number;
+    oldestEligibleAgeSeconds: number;
+    deadLettered: number;
+  }> {
+    const result = await executor.execute<{
+      eligible: string;
+      oldest_age_s: string | null;
+      dead_lettered: string;
+    }>(sql`
+      with eligible as (
+        select greatest(available_at, next_attempt_at) as eligible_since
+        from outbox_deliveries
+        where state = 'pending'
+          and available_at <= clock_timestamp()
+          and next_attempt_at <= clock_timestamp()
+        limit ${BACKLOG_COUNT_LIMIT}
+      )
+      select
+        (select count(*) from eligible)::text as eligible,
+        (select extract(epoch from clock_timestamp() - min(eligible_since)) from eligible)::text as oldest_age_s,
+        (select count(*) from (
+          select 1 from outbox_deliveries where state = 'dead_lettered' limit ${BACKLOG_COUNT_LIMIT}
+        ) d)::text as dead_lettered
+    `);
+    const row = result.rows[0];
+    return {
+      eligible: Number(row?.eligible ?? 0),
+      oldestEligibleAgeSeconds: Math.max(0, Number(row?.oldest_age_s ?? 0)),
+      deadLettered: Number(row?.dead_lettered ?? 0),
     };
   }
 }
