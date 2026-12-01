@@ -50,6 +50,7 @@ const exprs = [
 
 const PROMQL_WORDS = new Set([
   'sum',
+  'last_over_time',
   'max',
   'min',
   'avg',
@@ -114,7 +115,16 @@ const GLOBAL_BACKLOG_GAUGES = [
   'orderflow_payment_operations_overdue',
   'orderflow_payment_review_required',
   'orderflow_refund_pending',
-  'orderflow_refund_oldest_pending_age_seconds',
+  'orderflow_refund_oldest_unresolved_age_seconds',
+  'orderflow_refunds',
+  'orderflow_outbox_deliveries',
+  'orderflow_outbox_oldest_expired_lease_age_seconds',
+  'orderflow_payment_operations',
+  'orderflow_payment_operations_oldest_due_age_seconds',
+  'orderflow_payment_provider_events',
+  'orderflow_payment_provider_events_exhausted',
+  'orderflow_payment_provider_events_oldest_due_age_seconds',
+  'orderflow_backlog_capped',
   'orderflow_queue_jobs',
   'orderflow_invariant_unguarded',
 ];
@@ -165,7 +175,9 @@ describe('Grafana provisioning', () => {
   it('defines actionable alerts with severity, no-data handling and runbooks', () => {
     expect(rules.map((r) => r.title).sort()).toEqual(
       [
+        'API error budget fast burn',
         'API error rate high',
+        'API telemetry missing',
         'Backlog observation stale',
         'Checkout expiration overdue',
         'Checkout latency high',
@@ -198,6 +210,7 @@ describe('Grafana provisioning', () => {
     // Missing heartbeat or observation data must page rather than stay silent.
     for (const title of [
       'Worker telemetry missing',
+      'API telemetry missing',
       'Backlog observation stale',
     ]) {
       expect(rules.find((r) => r.title === title)?.noDataState).toBe(

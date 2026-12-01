@@ -127,10 +127,26 @@ function dashboard(uid, title, description, panels, extra = {}) {
 const q = (expr, legend) => ({ expr, legend });
 const p95 = (metric, selector, by = '') =>
   `histogram_quantile(0.95, sum by (le${by ? `, ${by}` : ''}) (rate(${metric}_bucket{${selector}}[$__rate_interval])))`;
-const availability = (window) =>
-  `1 - (sum(increase(http_server_request_duration_seconds_count{${API},http_response_status_code=~"5.."}[${window}])) / sum(increase(http_server_request_duration_seconds_count{${API}}[${window}])))`;
-const errorRatio = (window) =>
-  `sum(rate(http_server_request_duration_seconds_count{${API},http_response_status_code=~"5.."}[${window}])) / sum(rate(http_server_request_duration_seconds_count{${API}}[${window}]))`;
+// SLI building blocks. The 5xx numerator falls back to 0 only when request
+// series exist, which separates four cases: healthy traffic without any 5xx
+// series (ratio 0), traffic with server errors (ratio > 0), insufficient
+// traffic (guard fails: no result) and missing telemetry (no result). Missing
+// data is never turned into "100 % available".
+export const MIN_ALERT_REQUEST_RATE = 0.1; // req/s over the alert window
+export const MIN_SLO_REQUESTS = 1000; // requests in the SLO window
+const REQUESTS = `http_server_request_duration_seconds_count{${API}}`;
+const SERVER_ERRORS = `http_server_request_duration_seconds_count{${API},http_response_status_code=~"5.."}`;
+const requestTotal = (fn, window) => `sum(${fn}(${REQUESTS}[${window}]))`;
+const errorTotal = (fn, window) =>
+  `(sum(${fn}(${SERVER_ERRORS}[${window}])) or (${requestTotal(fn, window)} * 0))`;
+export const errorRatio = (window, minRate = 0) =>
+  `(${errorTotal('rate', window)} / ${requestTotal('rate', window)}) and on() (${requestTotal('rate', window)} > ${minRate})`;
+export const availability = (window, minRequests = MIN_SLO_REQUESTS) =>
+  `(1 - (${errorTotal('increase', window)} / ${requestTotal('increase', window)})) and on() (${requestTotal('increase', window)} >= ${minRequests})`;
+export const errorBudgetRemaining = (window) =>
+  `1 - ((1 - (${availability(window)})) / 0.005)`;
+export const burnRate = (window) =>
+  `(${errorRatio(window, MIN_ALERT_REQUEST_RATE)}) / 0.005`;
 const poolUtilization = `max by (instance, job) (sum by (instance, job) (db_client_connection_count{db_client_connection_state="used"}) / sum by (instance, job) (db_client_connection_max))`;
 const CHECKOUT = `${API},http_route="/api/v1/checkouts",http_request_method="POST",http_response_status_code=~"2.."`;
 
@@ -166,7 +182,7 @@ const overview = dashboard(
       { unit: 's' },
     ),
     panel(
-      'Running instances',
+      'Reporting instances (API and worker telemetry)',
       q(
         'count by (job) (target_info{service_namespace="orderflow"})',
         '{{job}}',
@@ -496,10 +512,18 @@ const workers = dashboard(
         '{{messaging_destination_name}}',
       ),
     ),
-    panel('Outbox eligible / dead-lettered', [
-      q('max(orderflow_outbox_eligible)', 'eligible'),
-      q('max(orderflow_outbox_dead_lettered)', 'dead lettered'),
-    ]),
+    panel(
+      'Outbox deliveries by state (due, backoff, scheduled, in flight, lease expired, dead lettered)',
+      q(
+        'max by (orderflow_outbox_state) (orderflow_outbox_deliveries)',
+        '{{orderflow_outbox_state}}',
+      ),
+    ),
+    panel(
+      'Oldest expired delivery lease (repair-eligible)',
+      q('max(orderflow_outbox_oldest_expired_lease_age_seconds)', 'age'),
+      { unit: 's' },
+    ),
     panel(
       'Oldest eligible outbox delivery',
       q('max(orderflow_outbox_oldest_eligible_age_seconds)', 'age'),
@@ -558,10 +582,27 @@ const workers = dashboard(
         ],
       },
     ),
-    panel('Payment operations pending / overdue', [
-      q('max(orderflow_payment_operations_pending)', 'pending'),
+    panel('Payment operations by state / overdue', [
+      q(
+        'max by (orderflow_payment_operation_state) (orderflow_payment_operations)',
+        '{{orderflow_payment_operation_state}}',
+      ),
       q('max(orderflow_payment_operations_overdue)', 'overdue'),
     ]),
+    panel('Provider events by state / exhausted', [
+      q(
+        'max by (orderflow_payment_event_state) (orderflow_payment_provider_events)',
+        '{{orderflow_payment_event_state}}',
+      ),
+      q('max(orderflow_payment_provider_events_exhausted)', 'exhausted'),
+    ]),
+    panel(
+      'Backlog counts at observation cap (lower bounds)',
+      q(
+        'max by (orderflow_backlog_source, orderflow_backlog_metric) (orderflow_backlog_capped) > 0',
+        '{{orderflow_backlog_source}} {{orderflow_backlog_metric}}',
+      ),
+    ),
     panel('Checkout expirations overdue', [
       q('max(orderflow_checkout_expiration_overdue)', 'overdue'),
       q(
@@ -610,9 +651,12 @@ const commerce = dashboard(
       ),
       { unit: 'ops' },
     ),
-    panel('Pending refunds / oldest age', [
-      q('max(orderflow_refund_pending)', 'pending'),
-      q('max(orderflow_refund_oldest_pending_age_seconds)', 'oldest (s)'),
+    panel('Unresolved refunds by state / oldest age', [
+      q(
+        'max by (orderflow_refund_state) (orderflow_refunds)',
+        '{{orderflow_refund_state}}',
+      ),
+      q('max(orderflow_refund_oldest_unresolved_age_seconds)', 'oldest (s)'),
     ]),
     panel(
       'Payments requiring review',
@@ -696,25 +740,18 @@ const slo = dashboard(
         [0.995, 'green'],
       ],
     }),
-    panel(
-      'Error budget remaining (30d)',
-      `1 - ((${availability('30d').replace(/^1 - /, '')}) / 0.005)`,
-      {
-        type: 'stat',
-        unit: 'percentunit',
-        thresholds: [
-          [null, 'red'],
-          [0.25, 'orange'],
-          [0.5, 'green'],
-        ],
-      },
-    ),
+    panel('Error budget remaining (30d)', errorBudgetRemaining('30d'), {
+      type: 'stat',
+      unit: 'percentunit',
+      thresholds: [
+        [null, 'red'],
+        [0.25, 'orange'],
+        [0.5, 'green'],
+      ],
+    }),
     panel(
       'Burn rate (1h / 6h) vs 0.5 % budget',
-      [
-        q(`(${errorRatio('1h')}) / 0.005`, '1h burn'),
-        q(`(${errorRatio('6h')}) / 0.005`, '6h burn'),
-      ],
+      [q(burnRate('1h'), '1h burn'), q(burnRate('6h'), '6h burn')],
       {
         thresholds: [
           [null, 'green'],
@@ -787,7 +824,7 @@ const slo = dashboard(
       ),
       q('max(orderflow_payment_operations_overdue)', 'overdue payment ops'),
       q(
-        'max(orderflow_refund_oldest_pending_age_seconds)',
+        'max(orderflow_refund_oldest_unresolved_age_seconds)',
         'oldest pending refund (s)',
       ),
     ]),
@@ -888,7 +925,7 @@ const alertRules = {
         rule(
           'of-api-error-rate',
           'API error rate high',
-          `(${errorRatio('5m')}) and on() (sum(rate(http_server_request_duration_seconds_count{${API}}[5m])) > 0.1)`,
+          errorRatio('5m', MIN_ALERT_REQUEST_RATE),
           {
             threshold: 0.01,
             forDuration: '5m',
@@ -897,6 +934,37 @@ const alertRules = {
             description:
               'Server errors exceed 1 % of requests with at least 0.1 req/s. Business rejections (4xx) are excluded. No traffic evaluates as OK; missing telemetry is covered by the telemetry-missing alert.',
             runbook: 'api-errors',
+          },
+        ),
+        rule(
+          'of-api-burn-fast',
+          'API error budget fast burn',
+          `(${burnRate('1h')}) and on() ((${burnRate('5m')}) > 14.4)`,
+          {
+            threshold: 14.4,
+            forDuration: '2m',
+            severity: 'critical',
+            summary:
+              'Error budget burning 14.4x faster than sustainable (1 h and 5 m)',
+            description:
+              'Multi-window burn rate against the 99.5 % availability SLO, with the traffic guard applied to both windows. At this rate 2 % of the 30-day budget is spent per hour.',
+            runbook: 'api-errors',
+          },
+        ),
+        rule(
+          'of-api-telemetry-missing',
+          'API telemetry missing',
+          `count(last_over_time(process_memory_usage_bytes{${API}}[2m]))`,
+          {
+            threshold: 1,
+            op: 'lt',
+            forDuration: '2m',
+            severity: 'critical',
+            noData: 'Alerting',
+            summary: 'No telemetry from any API instance for 2 minutes',
+            description:
+              'Independent of the worker heartbeat. Either every API instance is down or its telemetry export is failing; availability panels show no data instead of 100 %.',
+            runbook: 'telemetry-unavailable',
           },
         ),
         rule(
@@ -995,7 +1063,7 @@ const alertRules = {
         rule(
           'of-refund-overdue',
           'Refund overdue',
-          'max(orderflow_refund_oldest_pending_age_seconds)',
+          'max(orderflow_refund_oldest_unresolved_age_seconds)',
           {
             threshold: 900,
             forDuration: '5m',
@@ -1046,7 +1114,9 @@ const alertRules = {
         rule(
           'of-backlog-observation-stale',
           'Backlog observation stale',
-          'time() - min(max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds))',
+          // Every expected source needs a recent success: a source that never
+          // succeeded reports 0, and one with no series at all hits absent().
+          `max(time() - max by (orderflow_backlog_source) (orderflow_backlog_observation_last_success_seconds)${['outbox', 'checkout', 'payments', 'invariants'].map((source) => ` or (absent(orderflow_backlog_observation_last_success_seconds{orderflow_backlog_source="${source}"}) * 1e9)`).join('')})`,
           {
             threshold: 120,
             forDuration: '2m',

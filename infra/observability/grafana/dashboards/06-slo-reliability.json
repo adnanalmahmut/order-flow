@@ -56,7 +56,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "1 - (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[30d])) / sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])))",
+          "expr": "(1 - ((sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[30d])) or (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])) * 0)) / sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])))) and on() (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])) >= 1000)",
           "legendFormat": ""
         }
       ],
@@ -116,7 +116,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "1 - (((sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[30d])) / sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])))) / 0.005)",
+          "expr": "1 - ((1 - ((1 - ((sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[30d])) or (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])) * 0)) / sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])))) and on() (sum(increase(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[30d])) >= 1000))) / 0.005)",
           "legendFormat": ""
         }
       ],
@@ -180,7 +180,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "(sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[1h])) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[1h]))) / 0.005",
+          "expr": "(((sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[1h])) or (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[1h])) * 0)) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[1h]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[1h])) > 0.1)) / 0.005",
           "legendFormat": "1h burn"
         },
         {
@@ -189,7 +189,7 @@
             "uid": "prometheus"
           },
           "refId": "B",
-          "expr": "(sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[6h])) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[6h]))) / 0.005",
+          "expr": "(((sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\",http_response_status_code=~\"5..\"}[6h])) or (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[6h])) * 0)) / sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[6h]))) and on() (sum(rate(http_server_request_duration_seconds_count{job=\"orderflow/orderflow-api\"}[6h])) > 0.1)) / 0.005",
           "legendFormat": "6h burn"
         }
       ],
@@ -528,7 +528,7 @@
             "uid": "prometheus"
           },
           "refId": "D",
-          "expr": "max(orderflow_refund_oldest_pending_age_seconds)",
+          "expr": "max(orderflow_refund_oldest_unresolved_age_seconds)",
           "legendFormat": "oldest pending refund (s)"
         }
       ],

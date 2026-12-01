@@ -135,6 +135,7 @@ interface Instruments {
   inventoryOutcomes: Counter;
   paymentTransitions: Counter;
   paymentReconciliations: Counter;
+  paymentEventsEscalated: Counter;
   refundTransitions: Counter;
   gatewayCalls: Counter;
   gatewayCallDuration: Histogram;
@@ -237,6 +238,14 @@ function createInstruments(meter: Meter): Instruments {
       {
         description: 'Payment reconciliation attempts by outcome.',
         unit: '{attempt}',
+      },
+    ),
+    paymentEventsEscalated: meter.createCounter(
+      'orderflow.payment.provider_events.escalated',
+      {
+        description:
+          'Provider events escalated to review after exhausting their attempt budget.',
+        unit: '{event}',
       },
     ),
     refundTransitions: meter.createCounter('orderflow.refund.transitions', {
@@ -491,6 +500,10 @@ export const Metrics = {
         ]),
       }),
     );
+  },
+
+  paymentEventEscalated(): void {
+    safely(() => instruments().paymentEventsEscalated.add(1));
   },
 
   refundTransition(transition: RefundTransition): void {

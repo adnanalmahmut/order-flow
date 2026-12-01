@@ -164,6 +164,10 @@ export const outboxDeliveries = pgTable(
       .where(
         sql`${t.state} in ('pending', 'dispatching', 'dispatched', 'processing')`,
       ),
+    // Bounded backlog observation of repair-eligible (expired-lease) work.
+    index('outbox_delivery_lease_idx')
+      .on(t.leaseUntil, t.id)
+      .where(sql`${t.state} in ('dispatching', 'dispatched', 'processing')`),
     index('outbox_delivery_dlq_idx')
       .on(t.deadLetteredAt.desc(), t.id.desc())
       .where(sql`${t.state} = 'dead_lettered'`),

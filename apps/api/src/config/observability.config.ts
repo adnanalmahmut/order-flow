@@ -68,6 +68,8 @@ const schema = z
       300_000,
       20_000,
     ),
+    // Upper bound on rows counted per backlog state per observation.
+    ORDERFLOW_BACKLOG_COUNT_CAP: positiveInt(1, 100_000, 10_000),
 
     // One-shot operator commands are not long-lived services; keep them dark by default.
     ORDERFLOW_TELEMETRY_CLI_ENABLED: z.stringbool().default(false),
@@ -103,7 +105,7 @@ export interface ObservabilitySettings {
   };
   metrics: { exportIntervalMs: number };
   logs: { exporter: 'otlp' | 'none' };
-  backlog: { observerEnabled: boolean; intervalMs: number };
+  backlog: { observerEnabled: boolean; intervalMs: number; countCap: number };
   cliEnabled: boolean;
 }
 
@@ -140,6 +142,7 @@ export function parseObservabilitySettings(
     backlog: {
       observerEnabled: parsed.ORDERFLOW_BACKLOG_OBSERVER_ENABLED,
       intervalMs: parsed.ORDERFLOW_BACKLOG_OBSERVATION_INTERVAL_MS,
+      countCap: parsed.ORDERFLOW_BACKLOG_COUNT_CAP,
     },
     cliEnabled: parsed.ORDERFLOW_TELEMETRY_CLI_ENABLED,
   };

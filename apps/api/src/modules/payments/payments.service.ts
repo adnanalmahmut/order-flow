@@ -131,10 +131,12 @@ export class PaymentsService {
    * covers two scheduler passes so work waiting for the next pass is not
    * reported as overdue.
    */
-  observeBacklog() {
+  observeBacklog(cap: number) {
     return this.repository.observeBacklog(
       this.repository.executor,
       Math.ceil((this.config.reconciliationIntervalMs * 2) / 1_000),
+      cap,
+      this.config.maxRetryAttempts,
     );
   }
 

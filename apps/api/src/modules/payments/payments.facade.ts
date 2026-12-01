@@ -39,8 +39,8 @@ export class PaymentsFacade {
   }
 
   /** Read-only payment backlog snapshot for telemetry. */
-  observeBacklog() {
-    return this.payments.observeBacklog();
+  observeBacklog(cap: number) {
+    return this.payments.observeBacklog(cap);
   }
 
   /** Validated database guards for financial uniqueness invariants. */

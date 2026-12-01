@@ -31,7 +31,7 @@ Always aggregate backlog gauges with `max` (every worker reports the same global
 | Eligible high, dispatch succeeding | relay batch too small for load (`OUTBOX_RELAY_BATCH_SIZE`, `OUTBOX_RELAY_INTERVAL_MS`) |
 | Dead letters | consumer raised an unrecoverable error or exhausted `OUTBOX_MAX_PROCESS_ATTEMPTS` |
 
-Future-scheduled deliveries (e.g. checkout expiration at the deadline) and deliveries in retry backoff are not eligible and never trigger this alert.
+`orderflow_outbox_deliveries{orderflow_outbox_state}` separates `due`, `backoff`, `scheduled` (delayed job waiting for `available_at`), `in_flight`, `lease_expired` and `dead_lettered`. Only `due` work ages the alert; backoff and scheduled work never do. `lease_expired` with a growing `orderflow_outbox_oldest_expired_lease_age_seconds` means the repair loop is not running.
 
 ## Recover safely
 

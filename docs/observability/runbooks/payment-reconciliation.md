@@ -17,7 +17,15 @@ sum by (orderflow_gateway_outcome) (rate(orderflow_gateway_calls_total[5m]))
 max by (orderflow_circuit_state) (orderflow_gateway_circuit_state)
 sum by (orderflow_outcome) (rate(orderflow_payment_reconciliations_total[5m]))
 max by (orderflow_invariant) (orderflow_invariant_unguarded)
+max by (orderflow_payment_event_state) (orderflow_payment_provider_events)
+max(orderflow_payment_provider_events_exhausted)
 ```
+
+Provider events whose attempt budget is exhausted (for example after a worker
+crash on the final attempt) are escalated to `review_required` with
+`last_error_code = PROVIDER_EVENT_ATTEMPTS_EXHAUSTED` on their next claim. The
+receipt, attempt count and verified evidence are kept; no money moves.
+Resolve them through operator review.
 
 - Tempo: `{ name = "payment.gateway.execute" }` — `orderflow.gateway.outcome` (`timeout`, `failure`), `payment.gateway.circuit_rejected` events; `payment.operation.execute` and `payment.reconcile` for the worker side.
 - Correlate a payment by attribute: `{ span.orderflow.payment.id = "<uuid>" }`.

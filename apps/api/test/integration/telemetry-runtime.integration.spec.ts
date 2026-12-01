@@ -210,6 +210,89 @@ describe('telemetry in compiled runtimes', () => {
     expect(receiver.rawBodies.join('\n')).not.toContain(SENSITIVE_MARKER);
   });
 
+  it('exports no user-controlled text from encoded paths, database errors or unrouted requests', async () => {
+    const { baseUrl } = await startApi(telemetryEnv(endpoint));
+    // Opaque marker: matches no secret pattern, so only structural policy stops it.
+    const marker = 'zqOpaqueMarker7Kd9';
+    const requests = [
+      // NUL in a path parameter: PostgreSQL rejects it, producing a driver error.
+      { path: `/api/v1/stores/${marker}%00x`, status: 500 },
+      // Encoded separators and an embedded "email" in a matched route.
+      { path: `/api/v1/stores/%2F${marker}%40mail.test`, status: 404 },
+      // Validation failure carrying the marker in the query string.
+      { path: `/api/v1/stores?cursor=${marker}`, status: 400 },
+      // No route at all.
+      { path: `/api/v1/${marker}/%2e%2e/unknown`, status: 404 },
+    ];
+    for (const { path, status } of requests) {
+      const response = await fetch(`${baseUrl}${path}`, {
+        headers: { 'x-forwarded-for': marker, 'user-agent': marker },
+      });
+      expect(response.status, path).toBe(status);
+    }
+
+    await waitUntil(
+      () =>
+        receiver.spans.filter((s) => s.kind === 2).length >= requests.length &&
+        receiver.spans.some(
+          (s) =>
+            s.attributes['db.system.name'] === 'postgresql' &&
+            s.status.code === 2,
+        ) &&
+        receiver.logs.filter((l) => l.body.startsWith('request ')).length >=
+          requests.length,
+      20_000,
+      'request spans, failed pg span and request logs',
+    ).catch((error: unknown) => {
+      throw new Error(
+        `${String(error)} spans=${JSON.stringify(receiver.spans.map((x) => [x.name, x.kind, x.status, x.attributes['db.system.name']]))} logs=${JSON.stringify(receiver.logs.map((l) => l.body))}`,
+      );
+    });
+
+    const exported = receiver.rawBodies.join('\n');
+    expect(exported).not.toContain(marker);
+    expect(exported).not.toContain('%2F');
+    expect(exported).not.toContain('invalid byte sequence');
+
+    const routes = receiver.spans
+      .filter((s) => s.kind === 2)
+      .map((s) => s.attributes['http.route']);
+    expect(routes).toContain('/api/v1/stores/:slug');
+    expect(routes).toContain('/api/v1/stores');
+    expect(routes).toContain('(unrouted)');
+    const logRoutes = receiver.logs
+      .filter((l) => l.body.startsWith('request '))
+      .map((l) => l.attributes['http.route']);
+    expect(logRoutes).toContain('(unrouted)');
+    for (const log of receiver.logs) {
+      expect(Object.keys(log.attributes)).not.toContain('req.url');
+    }
+
+    const failedDb = receiver.spans.find(
+      (s) =>
+        s.attributes['db.system.name'] === 'postgresql' && s.status.code === 2,
+    )!;
+    expect(failedDb.status.message ?? '').toBe('');
+    for (const event of failedDb.events) {
+      expect(Object.keys(event.attributes)).not.toContain('exception.message');
+    }
+
+    // Metric label values come only from route templates and bounded classes.
+    const routeLabels = new Set(
+      receiver.metrics
+        .filter((m) => m.name === 'http.server.request.duration')
+        .map((m) => m.attributes['http.route']),
+    );
+    for (const label of routeLabels) {
+      expect([
+        '/api/v1/stores/:slug',
+        '/api/v1/stores',
+        '(unrouted)',
+        undefined,
+      ]).toContain(label);
+    }
+  });
+
   it('keeps API and worker telemetry independently identifiable', async () => {
     const api = await startApi(telemetryEnv(endpoint));
     const worker = spawnManagedNode(

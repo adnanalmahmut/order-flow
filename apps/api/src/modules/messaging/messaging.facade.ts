@@ -68,8 +68,8 @@ export class MessagingFacade {
   }
 
   /** Read-only durable backlog snapshot for telemetry. */
-  observeBacklog() {
-    return this.repository.observeBacklog(this.repository.executor);
+  observeBacklog(cap: number) {
+    return this.repository.observeBacklog(this.repository.executor, cap);
   }
 
   getDiagnosticsSummary() {

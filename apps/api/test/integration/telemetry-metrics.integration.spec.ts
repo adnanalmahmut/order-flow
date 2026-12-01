@@ -12,6 +12,7 @@ import { CheckoutService } from '../../src/modules/checkout/checkout.service.js'
 import { InventoryService } from '../../src/modules/inventory/inventory.service.js';
 import { MessagingFacade } from '../../src/modules/messaging/messaging.facade.js';
 import { OrdersFacade } from '../../src/modules/orders/orders.facade.js';
+import { PaymentsFacade } from '../../src/modules/payments/payments.facade.js';
 import {
   outboxDeliveries,
   outboxEvents,
@@ -165,6 +166,7 @@ describe('metrics semantics against PostgreSQL', () => {
   });
 
   describe('durable backlog observation', () => {
+    const CAP = 3;
     const workers: TestingModule[] = [];
 
     beforeAll(async () => {
@@ -173,6 +175,7 @@ describe('metrics semantics against PostgreSQL', () => {
         QUEUE_PREFIX: `orderflow_metrics_${randomUUID().slice(0, 8)}`,
         // Observation is driven explicitly by the test.
         ORDERFLOW_BACKLOG_OBSERVATION_INTERVAL_MS: '300000',
+        ORDERFLOW_BACKLOG_COUNT_CAP: String(CAP),
       };
       for (let i = 0; i < 2; i++) {
         const worker = await Test.createTestingModule({
@@ -193,9 +196,18 @@ describe('metrics semantics against PostgreSQL', () => {
       for (const worker of workers.splice(0)) await worker.close();
     });
 
-    async function insertDelivery(availableInSeconds: number) {
+    type DeliveryShape = {
+      state: 'pending' | 'dispatched' | 'processing' | 'dead_lettered';
+      availableIn: number;
+      nextAttemptIn?: number;
+      leaseIn?: number;
+    };
+
+    async function insertDelivery(shape: DeliveryShape) {
       const eventId = randomUUID();
       const aggregateId = randomUUID();
+      const at = (seconds: number) =>
+        sql`clock_timestamp() + make_interval(secs => ${seconds})`;
       await db.transaction(async (tx) => {
         await tx.insert(outboxEvents).values({
           id: eventId,
@@ -209,19 +221,121 @@ describe('metrics semantics against PostgreSQL', () => {
           eventId,
           consumer: 'checkout.expiration',
           queueName: CHECKOUT_PROCESSING_QUEUE,
-          state: 'pending',
-          availableAt: sql`clock_timestamp() + make_interval(secs => ${availableInSeconds})`,
-          nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${Math.min(availableInSeconds, 0)})`,
+          state: shape.state,
+          availableAt: at(shape.availableIn),
+          nextAttemptAt: at(shape.nextAttemptIn ?? 0),
+          leaseOwner: shape.state === 'processing' ? 'w' : null,
+          leaseUntil: shape.leaseIn === undefined ? null : at(shape.leaseIn),
+          lastDispatchedAt: shape.state === 'dispatched' ? at(-1) : null,
+          deadLetteredAt: shape.state === 'dead_lettered' ? at(-1) : null,
         });
       });
     }
 
-    it('reports eligible and overdue work from PostgreSQL time, excluding future-scheduled work, without double counting', async () => {
-      await insertDelivery(-45); // eligible for ~45 s
-      await insertDelivery(900); // delayed checkout expiration: not eligible
-      const checkout = api.get(CheckoutService);
-      // Checkouts are immutable apart from status transitions, so the overdue
-      // fixture is created with a past deadline directly.
+    const observeAll = () =>
+      Promise.all(
+        workers.map((w) => w.get(WorkerTelemetryService).observeOnce()),
+      );
+    const outboxState = async (state: string) =>
+      telemetry.gauge('orderflow.outbox.deliveries', {
+        'orderflow.outbox.state': state,
+      });
+
+    it('classifies outbox work like the relay and repair loops, using PostgreSQL time', async () => {
+      // Claimable now: past-due retry, and a future-scheduled expiration that
+      // the relay dispatches early as a delayed job.
+      await insertDelivery({
+        state: 'pending',
+        availableIn: -40,
+        nextAttemptIn: -40,
+      });
+      await insertDelivery({
+        state: 'pending',
+        availableIn: 900,
+        nextAttemptIn: -5,
+      });
+      // Retry backoff: not claimable yet.
+      await insertDelivery({
+        state: 'pending',
+        availableIn: -10,
+        nextAttemptIn: 60,
+      });
+      // Delayed job waiting in BullMQ with a live lease.
+      await insertDelivery({
+        state: 'dispatched',
+        availableIn: 900,
+        leaseIn: 960,
+      });
+      // Live and expired leases.
+      await insertDelivery({
+        state: 'processing',
+        availableIn: -5,
+        leaseIn: 30,
+      });
+      await insertDelivery({
+        state: 'dispatched',
+        availableIn: -100,
+        leaseIn: -70,
+      });
+      await insertDelivery({ state: 'dead_lettered', availableIn: -100 });
+
+      await observeAll();
+
+      expect(await outboxState('due')).toEqual([2]);
+      expect(await outboxState('backoff')).toEqual([1]);
+      expect(await outboxState('scheduled')).toEqual([1]);
+      expect(await outboxState('in_flight')).toEqual([1]);
+      expect(await outboxState('lease_expired')).toEqual([1]);
+      expect(await outboxState('dead_lettered')).toEqual([1]);
+      // Both workers report the same global value; the series is not doubled.
+      expect(await telemetry.gauge('orderflow.outbox.eligible')).toEqual([2]);
+      const [dueAge] = await telemetry.gauge(
+        'orderflow.outbox.oldest_eligible_age',
+      );
+      expect(dueAge).toBeGreaterThanOrEqual(39);
+      expect(dueAge).toBeLessThan(120);
+      const [leaseAge] = await telemetry.gauge(
+        'orderflow.outbox.oldest_expired_lease_age',
+      );
+      expect(leaseAge).toBeGreaterThanOrEqual(69);
+    });
+
+    it('reports counts above the cap as capped lower bounds without hiding the oldest item', async () => {
+      // CAP + 2 additional due deliveries; the oldest is far older than the rest.
+      await insertDelivery({
+        state: 'pending',
+        availableIn: -3_600,
+        nextAttemptIn: -3_600,
+      });
+      for (let i = 0; i < CAP + 1; i++) {
+        await insertDelivery({
+          state: 'pending',
+          availableIn: -1,
+          nextAttemptIn: -1,
+        });
+      }
+      await observeAll();
+
+      expect(await outboxState('due')).toEqual([CAP]);
+      expect(
+        await telemetry.gauge('orderflow.backlog.capped', {
+          'orderflow.backlog.source': 'outbox',
+          'orderflow.backlog.metric': 'due',
+        }),
+      ).toEqual([1]);
+      expect(
+        await telemetry.gauge('orderflow.backlog.capped', {
+          'orderflow.backlog.source': 'outbox',
+          'orderflow.backlog.metric': 'backoff',
+        }),
+      ).toEqual([0]);
+      const [dueAge] = await telemetry.gauge(
+        'orderflow.outbox.oldest_eligible_age',
+      );
+      expect(dueAge).toBeGreaterThanOrEqual(3_599);
+    });
+
+    it('reports overdue expirations, exhausted provider events and unresolved failed refunds', async () => {
       const overdue = await seedCart(5, 1);
       await db.transaction(async (tx) => {
         const dbNow = await api.get(OrdersFacade).readDatabaseTime(tx);
@@ -256,27 +370,18 @@ describe('metrics semantics against PostgreSQL', () => {
           ],
         });
       });
+      // A future deadline is not overdue.
       const future = await seedCart(5, 1);
-      await checkout.create(
-        future.customer,
-        randomUUID(),
-        future.quote.quoteToken!,
-      );
+      await api
+        .get(CheckoutService)
+        .create(future.customer, randomUUID(), future.quote.quoteToken!);
 
-      const observers = workers.map((w) => w.get(WorkerTelemetryService));
-      await Promise.all(observers.map((o) => o.observeOnce()));
+      const exhaustedId = randomUUID();
+      await db.execute(sql`
+        INSERT INTO payment_provider_events (id, provider, provider_scope, provider_event_id, event_type, provider_object_type, provider_object_id, processing_status, attempt_count, next_attempt_at)
+        VALUES (${exhaustedId}, 'simulated', 'sim_default', ${`evt_${exhaustedId}`}, 'payment_intent.succeeded', 'payment_intent', 'pi_x', 'failed', 10, clock_timestamp() - interval '30 seconds')`);
 
-      // Both workers observe the same global scope; series are identical and
-      // the exported value is the backlog itself, not a sum across workers.
-      const eligible = await telemetry.gauge('orderflow.outbox.eligible', {
-        'orderflow.observation.scope': 'global',
-      });
-      expect(eligible).toEqual([1]);
-      const [age] = await telemetry.gauge(
-        'orderflow.outbox.oldest_eligible_age',
-      );
-      expect(age).toBeGreaterThanOrEqual(44);
-      expect(age).toBeLessThan(120);
+      await observeAll();
 
       expect(
         await telemetry.gauge('orderflow.checkout.expiration.overdue'),
@@ -285,8 +390,25 @@ describe('metrics semantics against PostgreSQL', () => {
         'orderflow.checkout.expiration.oldest_overdue_age',
       );
       expect(lateness).toBeGreaterThanOrEqual(89);
+      expect(
+        await telemetry.gauge('orderflow.payment.provider_events', {
+          'orderflow.payment.event_state': 'due',
+        }),
+      ).toEqual([1]);
+      expect(
+        await telemetry.gauge('orderflow.payment.provider_events.exhausted'),
+      ).toEqual([1]);
+      const [eventAge] = await telemetry.gauge(
+        'orderflow.payment.provider_events.oldest_due_age',
+      );
+      expect(eventAge).toBeGreaterThanOrEqual(29);
+      // Refund states are reported separately; failed refunds are unresolved.
+      expect(
+        await telemetry.gauge('orderflow.refunds', {
+          'orderflow.refund.state': 'failed',
+        }),
+      ).toEqual([0]);
 
-      // Financial uniqueness guards are present and validated.
       expect(
         (await telemetry.points('orderflow.invariant.unguarded'))
           .map((p) => [String(p.attributes['orderflow.invariant']), p.value])
@@ -296,15 +418,16 @@ describe('metrics semantics against PostgreSQL', () => {
         ['duplicate_payment', 0],
         ['duplicate_refund', 0],
       ]);
-
-      expect(
-        await telemetry.gauge('orderflow.backlog.observation.last_success', {
-          'orderflow.backlog.source': 'outbox',
-        }),
-      ).toHaveLength(1);
+      for (const source of ['outbox', 'checkout', 'payments', 'invariants']) {
+        const [lastSuccess] = await telemetry.gauge(
+          'orderflow.backlog.observation.last_success',
+          { 'orderflow.backlog.source': source },
+        );
+        expect(lastSuccess, source).toBeGreaterThan(0);
+      }
     });
 
-    it('reports a failed observation as missing data, never as zero', async () => {
+    it('reports a failed observation as missing data, never as zero, and never-successful sources as 0', async () => {
       const observer = workers[0]!.get(WorkerTelemetryService);
       const messaging = workers[0]!.get(MessagingFacade);
       const errorsBefore = await telemetry.sum(
@@ -322,6 +445,7 @@ describe('metrics semantics against PostgreSQL', () => {
       spy.mockRestore();
 
       expect(await telemetry.gauge('orderflow.outbox.eligible')).toEqual([]);
+      expect(await outboxState('due')).toEqual([]);
       expect(
         await telemetry.sum('orderflow.backlog.observation.errors', {
           'orderflow.backlog.source': 'outbox',
@@ -331,6 +455,24 @@ describe('metrics semantics against PostgreSQL', () => {
       expect(
         await telemetry.gauge('orderflow.checkout.expiration.overdue'),
       ).toEqual([1]);
+
+      // A fresh observer whose source never succeeds reports last_success = 0.
+      await workers[0]!.close();
+      const fresh = await Test.createTestingModule({
+        imports: [WorkerModule],
+      }).compile();
+      vi.spyOn(
+        fresh.get(PaymentsFacade),
+        'observeInvariantGuards',
+      ).mockRejectedValue(new Error('permission denied'));
+      await fresh.init();
+      workers.splice(0, 1, fresh);
+      await fresh.get(WorkerTelemetryService).observeOnce();
+      expect(
+        await telemetry.gauge('orderflow.backlog.observation.last_success', {
+          'orderflow.backlog.source': 'invariants',
+        }),
+      ).toEqual([0]);
     });
   });
 });

@@ -49,7 +49,7 @@
 - **Telemetry Foundation:** Pinned OpenTelemetry SDK with OTLP HTTP exporters, telemetry-first entrypoints compatible with the Rspack ESM bundle, typed `OTEL_*` configuration (disabled by default, CLI off), per-runtime resource identity, trace-correlated Pino logs with a single OTLP log path, in-process attribute policy and redaction, and bounded shutdown flushing.
 - **Distributed Tracing:** HTTP (route-normalized), PostgreSQL, application Redis and BullMQ Redis instrumentation, transaction retry spans, domain orchestration spans, durable W3C context on `outbox_events`, BullMQ native telemetry propagation, and untrusted-context handling for signed Stripe webhooks.
 - **Metrics & Service Indicators:** Central metrics registry with bounded labels, HTTP/runtime/PostgreSQL/Redis/BullMQ metrics, PostgreSQL-authoritative backlog observations, committed-only business counters, circuit breaker metrics, and documented SLIs/SLOs with PromQL.
-- **Dashboards & Operational Verification:** Pinned local Grafana LGTM stack, six provisioned dashboards, twelve alert rules, trace↔log navigation, runbooks, deterministic telemetry verification suite, and a real-stack smoke test.
+- **Dashboards & Operational Verification:** Pinned local Grafana LGTM stack, six provisioned dashboards, fourteen alert rules, trace↔log navigation, runbooks, deterministic telemetry verification suite, and a real-stack smoke test.
 
 ## Planned
 

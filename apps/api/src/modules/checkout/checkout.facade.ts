@@ -24,8 +24,8 @@ export class CheckoutFacade {
   }
 
   /** Read-only expiration backlog snapshot for telemetry. */
-  observeExpirationBacklog() {
-    return this.service.observeExpirationBacklog();
+  observeExpirationBacklog(cap: number) {
+    return this.service.observeExpirationBacklog(cap);
   }
 
   expireCheckoutIfPastDeadline(tx: DatabaseTransaction, checkoutId: string) {

@@ -22,32 +22,41 @@ Conventions: `API = job="orderflow/orderflow-api"`,
 - **Good / valid:** valid = all measured requests; bad = `http_response_status_code=~"5.."`.
 - **Included:** every routed and unrouted API request. **Excluded:** health
   probes (not measured), business rejections (4xx are not failures).
-- **Insufficient traffic:** compliance is reported only when the window holds
-  ≥ 1 000 requests; alerts require ≥ 0.1 req/s over the short window.
-- **Missing telemetry:** no data means *unknown*, never compliant; covered by
-  the `Worker/API telemetry missing` alert.
+
+The expressions distinguish four cases:
+
+| Case | Result |
+| --- | --- |
+| Healthy traffic, no 5xx series exists | error ratio 0, availability 1 (the 5xx term falls back to 0 only when request series exist) |
+| Traffic with server errors | ratio > 0 |
+| Insufficient traffic | no result (guard: ≥ 1 000 requests per SLO window; ≥ 0.1 req/s for alerts) |
+| Missing telemetry | no result — never reported as available; `API telemetry missing` pages |
 
 ```promql
-# 30-day availability
-1 - (
-  sum(increase(http_server_request_duration_seconds_count{job="orderflow/orderflow-api",http_response_status_code=~"5.."}[30d]))
-  /
-  sum(increase(http_server_request_duration_seconds_count{job="orderflow/orderflow-api"}[30d]))
-)
-
-# Error budget remaining (fraction of 0.5 %)
-1 - (
-  (1 - <availability>) / 0.005
-)
-
-# Fast burn (page): 14.4x over 1h and 5m
+# Error ratio over window W (W = 5m for alerts; MIN = 0.1 req/s)
 (
-  sum(rate(http_server_request_duration_seconds_count{job="orderflow/orderflow-api",http_response_status_code=~"5.."}[1h]))
-  / sum(rate(http_server_request_duration_seconds_count{job="orderflow/orderflow-api"}[1h]))
-) > (14.4 * 0.005)
+  (sum(rate(http_server_request_duration_seconds_count{job="orderflow/orderflow-api",http_response_status_code=~"5.."}[W]))
+    or (sum(rate(http_server_request_duration_seconds_count{job="orderflow/orderflow-api"}[W])) * 0))
+  / sum(rate(http_server_request_duration_seconds_count{job="orderflow/orderflow-api"}[W]))
+) and on() (sum(rate(http_server_request_duration_seconds_count{job="orderflow/orderflow-api"}[W])) > MIN)
+
+# 30-day availability (same shape with increase(), guard >= 1000 requests)
+(1 - (<5xx increase or total*0> / <total increase>)) and on() (<total increase> >= 1000)
+
+# Error budget remaining (fraction of the 0.5 % budget; negative = overspent)
+1 - ((1 - <availability 30d>) / 0.005)
+
+# Burn rate over W
+<error ratio W with traffic guard> / 0.005
 ```
 
-Dashboards: `01 System Overview`, `06 SLO & Reliability`. Alert: `API error rate high`.
+Alerts: `API error rate high` (5 m ratio > 1 % with ≥ 0.1 req/s, for 5 m) and
+`API error budget fast burn` (1 h and 5 m burn > 14.4, for 2 m). The generated
+expressions are in `infra/observability/grafana/`; their numeric behaviour for
+every case above is verified with `promtool` in
+`alert-rules-promql.integration.spec.ts`.
+
+Dashboards: `01 System Overview`, `06 SLO & Reliability`.
 
 ## 2. Checkout creation latency p95
 

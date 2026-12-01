@@ -8,6 +8,7 @@ import {
 } from '@opentelemetry/sdk-logs';
 import { AlwaysOnSampler, TracerProvider } from '@opentelemetry/sdk-trace';
 import { pinoHttp } from 'pino-http';
+import { type RPCMetadata, RPCType, setRPCMetadata } from '@opentelemetry/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { getActiveTraceFields } from '../telemetry.context.js';
 import { createPinoLogBridge } from '../telemetry.log-bridge.js';
@@ -66,7 +67,7 @@ describe('trace context in structured logs', () => {
     expect(lines.at(-1)?.trace_id).toBeUndefined();
   });
 
-  it('bridges already-redacted Pino lines with matching trace context', async () => {
+  it('bridges only allowlisted, shape-conforming fields with matching trace context', async () => {
     const records: ReadableLogRecord[] = [];
     const capture: LogRecordProcessor = {
       onEmit: (record) => records.push(record),
@@ -88,26 +89,36 @@ describe('trace context in structured logs', () => {
       },
       { write: () => undefined },
     );
+    // Opaque: matches no secret pattern, so only the allowlist can stop it.
+    const marker = 'zqOpaqueMarker7Kd9';
 
     const spanContext = tracer.startActiveSpan('request', (span) => {
       logger.warn(
         {
           event: 'outbox_delivery_dispatched',
           requestId: 'req-1',
+          deliveryId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+          attempts: 2,
           password: 'hunter2',
-          sessionToken: 'tok',
-          customerEmail: 'customer@example.com',
-          note: 'contact customer@example.com',
-          service: 'orderflow-worker',
-          err: { type: 'Error', message: 'failed for a@b.test', stack: 'x' },
+          note: marker,
+          customerUserId: marker,
+          reason: `provider said ${marker}`,
+          errorCode: 'PROVIDER_TIMEOUT',
+          err: {
+            type: 'Error',
+            message: marker,
+            code: 'ECONNRESET',
+            stack: marker,
+          },
         },
         'Dispatched',
       );
+      logger.error({ context: 'ExceptionsHandler' }, `boom ${marker}`);
       span.end();
       return span.spanContext();
     });
 
-    const [record] = records;
+    const [record, frameworkError] = records;
     expect(record?.spanContext?.traceId).toBe(spanContext.traceId);
     expect(record?.spanContext?.spanId).toBe(spanContext.spanId);
     expect(record?.severityText).toBe('WARN');
@@ -115,11 +126,63 @@ describe('trace context in structured logs', () => {
     expect(record?.attributes).toEqual({
       event: 'outbox_delivery_dispatched',
       requestId: 'req-1',
-      note: 'contact [redacted-email]',
-      'err.type': 'Object',
-      'err.message': 'failed for [redacted-email]',
+      deliveryId: '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+      attempts: 2,
+      errorCode: 'PROVIDER_TIMEOUT',
+      'error.type': 'ECONNRESET',
     });
+    // Framework error lines embed exception text: body is not exported.
+    expect(frameworkError?.body).toBe('');
+    expect(JSON.stringify(records)).not.toContain(marker);
     await loggerProvider.shutdown();
+  });
+
+  it('exports the route template from the request context, never the raw path', () => {
+    const records: ReadableLogRecord[] = [];
+    const loggerProvider = new LoggerProvider({
+      processors: [
+        {
+          onEmit: (record) => records.push(record),
+          forceFlush: () => Promise.resolve(),
+          shutdown: () => Promise.resolve(),
+        },
+      ],
+    });
+    const bridge = createPinoLogBridge(loggerProvider.getLogger('test'));
+    const line = (url: string) =>
+      JSON.stringify({
+        level: 30,
+        msg: 'request completed',
+        req: { method: 'GET', url },
+        res: { statusCode: 404 },
+      });
+    const metadata = {
+      type: RPCType.HTTP,
+      span: trace.wrapSpanContext({
+        traceId: '0af7651916cd43dd8448eb211c80319c',
+        spanId: 'b7ad6b7169203331',
+        traceFlags: 1,
+      }),
+    } as RPCMetadata;
+    context.with(setRPCMetadata(context.active(), metadata), () => {
+      metadata.route = '/api/v1/stores/:slug';
+      bridge(line('/api/v1/stores/%2Fzq%40Opaque%3Ftoken%3Dabc'));
+      metadata.route = undefined;
+      bridge(line('/zqOpaque/unknown/%2e%2e'));
+    });
+    expect(records.map((r) => r.attributes)).toEqual([
+      {
+        'http.request.method': 'GET',
+        'http.route': '/api/v1/stores/:slug',
+        'http.response.status_code': 404,
+      },
+      {
+        'http.request.method': 'GET',
+        'http.route': '(unrouted)',
+        'http.response.status_code': 404,
+      },
+    ]);
+    expect(JSON.stringify(records)).not.toContain('Opaque');
   });
 
   it('isolates trace context per span even without a parent', () => {
