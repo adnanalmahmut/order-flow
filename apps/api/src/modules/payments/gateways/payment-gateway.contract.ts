@@ -21,7 +21,28 @@ export class PaymentGatewayError extends Error {
   }
 }
 
-export interface CreatePaymentIntentInput {
+export interface GatewayIdentity {
+  provider: PaymentProvider;
+  providerScope: string;
+}
+
+export function assertGatewayIdentity(
+  expected: GatewayIdentity,
+  active: GatewayIdentity,
+): void {
+  if (
+    expected.provider !== active.provider ||
+    expected.providerScope !== active.providerScope
+  ) {
+    throw new PaymentGatewayError(
+      'PAYMENT_PROVIDER_SCOPE_MISMATCH',
+      false,
+      false,
+    );
+  }
+}
+
+export interface CreatePaymentIntentInput extends GatewayIdentity {
   paymentId: string;
   checkoutId: string;
   customerUserId: string;
@@ -31,18 +52,18 @@ export interface CreatePaymentIntentInput {
   requestFingerprint: string;
 }
 
-export interface RetrievePaymentIntentInput {
+export interface RetrievePaymentIntentInput extends GatewayIdentity {
   providerPaymentId: string;
 }
 
-export interface CancelPaymentIntentInput {
+export interface CancelPaymentIntentInput extends GatewayIdentity {
   paymentId: string;
   checkoutId: string;
   providerPaymentId: string;
   idempotencyKey: string;
 }
 
-export interface CreateCompensatingRefundInput {
+export interface CreateCompensatingRefundInput extends GatewayIdentity {
   paymentId: string;
   checkoutId: string;
   refundId: string;
@@ -53,7 +74,7 @@ export interface CreateCompensatingRefundInput {
   idempotencyKey: string;
 }
 
-export interface RetrieveRefundInput {
+export interface RetrieveRefundInput extends GatewayIdentity {
   providerRefundId: string;
 }
 
@@ -79,6 +100,7 @@ export interface GatewayRefundObservation {
   provider: PaymentProvider;
   providerScope: string;
   providerRefundId: string;
+  providerChargeId?: string | null;
   providerPaymentId: string;
   status: PaymentRefundStatus;
   amountMinor: number;
@@ -86,6 +108,8 @@ export interface GatewayRefundObservation {
   liveMode: boolean;
   correlationPaymentId: string | null;
   correlationRefundId: string | null;
+  correlationCheckoutId: string | null;
+  compensationReason: string | null;
   observedAt: Date;
   failureCode: string | null;
 }
@@ -99,6 +123,10 @@ export interface VerifiedWebhookEvent {
   providerObjectId: string;
   correlationPaymentId: string | null;
   correlationCheckoutId: string | null;
+  chargeIdForRefundLookup: string | null;
+  chargeRefundId: string | null;
+  chargeRefundAmountMinor: number | null;
+  chargeRefundCurrency: string | null;
   requiresReview: boolean;
   reviewReasonCode: string | null;
 }

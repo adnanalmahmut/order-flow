@@ -6,6 +6,7 @@ import type {
   PaymentRefundStatus,
 } from '../payments.contract.js';
 import {
+  assertGatewayIdentity,
   type CancelPaymentIntentInput,
   type CreateCompensatingRefundInput,
   type CreatePaymentIntentInput,
@@ -49,6 +50,8 @@ interface SimulatedRefundRecord {
   liveMode: boolean;
   correlationPaymentId: string | null;
   correlationRefundId: string | null;
+  correlationCheckoutId: string | null;
+  compensationReason: string | null;
   failureCode: string | null;
   observedAt: Date;
 }
@@ -310,6 +313,8 @@ export class SimulatedGatewayStore {
       liveMode: rec.liveMode,
       correlationPaymentId: rec.correlationPaymentId,
       correlationRefundId: rec.correlationRefundId,
+      correlationCheckoutId: rec.correlationCheckoutId,
+      compensationReason: rec.compensationReason,
       observedAt: rec.observedAt,
       failureCode: rec.failureCode,
     };
@@ -328,6 +333,7 @@ export class SimulatedPaymentGateway implements PaymentGateway {
   async createPaymentIntent(
     input: CreatePaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
+    assertGatewayIdentity(input, this);
     this.store.createIntentCalls += 1;
     const preFailure = this.consumeFailureBefore(
       this.store.nextCreateIntentFailures,
@@ -384,6 +390,7 @@ export class SimulatedPaymentGateway implements PaymentGateway {
   async retrievePaymentIntent(
     input: RetrievePaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
+    assertGatewayIdentity(input, this);
     this.store.retrieveIntentCalls += 1;
     this.consumeFailureBefore(this.store.nextRetrieveIntentFailures);
     return this.store.toPaymentObservation(
@@ -394,6 +401,7 @@ export class SimulatedPaymentGateway implements PaymentGateway {
   async cancelPaymentIntent(
     input: CancelPaymentIntentInput,
   ): Promise<GatewayPaymentObservation> {
+    assertGatewayIdentity(input, this);
     this.store.cancelIntentCalls += 1;
     const preFailure = this.consumeFailureBefore(
       this.store.nextCancelIntentFailures,
@@ -436,6 +444,7 @@ export class SimulatedPaymentGateway implements PaymentGateway {
   async createCompensatingRefund(
     input: CreateCompensatingRefundInput,
   ): Promise<GatewayRefundObservation> {
+    assertGatewayIdentity(input, this);
     this.store.createRefundCalls += 1;
     const preFailure = this.consumeFailureBefore(
       this.store.nextCreateRefundFailures,
@@ -472,6 +481,8 @@ export class SimulatedPaymentGateway implements PaymentGateway {
         liveMode: false,
         correlationPaymentId: input.paymentId,
         correlationRefundId: input.refundId,
+        correlationCheckoutId: input.checkoutId,
+        compensationReason: input.reason,
         failureCode: null,
         observedAt: new Date(),
       };
@@ -492,6 +503,7 @@ export class SimulatedPaymentGateway implements PaymentGateway {
   async retrieveRefund(
     input: RetrieveRefundInput,
   ): Promise<GatewayRefundObservation> {
+    assertGatewayIdentity(input, this);
     this.store.retrieveRefundCalls += 1;
     this.consumeFailureBefore(this.store.nextRetrieveRefundFailures);
     return this.store.toRefundObservation(

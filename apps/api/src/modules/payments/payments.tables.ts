@@ -58,6 +58,17 @@ export const payments = pgTable(
     reconciliationRequestedAt: timestamp('reconciliation_requested_at', {
       withTimezone: true,
     }),
+    verificationStatus: text('verification_status', {
+      enum: ['queued', 'running', 'verified', 'review_required'],
+    }),
+    verificationReason: text('verification_reason'),
+    verificationAttempts: integer('verification_attempts').notNull().default(0),
+    verificationDueAt: timestamp('verification_due_at', { withTimezone: true }),
+    verificationCompletedAt: timestamp('verification_completed_at', {
+      withTimezone: true,
+    }),
+    observedCollectionStatus: text('observed_collection_status'),
+    observedRefundStatus: text('observed_refund_status'),
     nextReconcileAt: timestamp('next_reconcile_at', { withTimezone: true }),
     reconcileClaimOwner: text('reconcile_claim_owner'),
     reconcileClaimUntil: timestamp('reconcile_claim_until', {
@@ -188,6 +199,9 @@ export const payments = pgTable(
       'payment_reconcile_fence_non_negative',
       sql`${t.reconcileFenceToken} >= 0`,
     ),
+    index('payment_verification_due_idx')
+      .on(t.verificationDueAt, t.id)
+      .where(sql`${t.verificationDueAt} is not null`),
     index('payment_created_page').on(t.createdAt.desc(), t.id.desc()),
     index('payment_collection_status_page').on(
       t.collectionStatus,
@@ -398,6 +412,15 @@ export const paymentProviderEvents = pgTable(
     paymentId: uuid('payment_id').references(() => payments.id, {
       onDelete: 'restrict',
     }),
+    // A charge without an expanded refund list needs an authoritative refund lookup.
+    chargeIdForRefundLookup: text('charge_id_for_refund_lookup'),
+    chargeRefundId: text('charge_refund_id'),
+    chargeRefundAmountMinor: bigint('charge_refund_amount_minor', {
+      mode: 'number',
+    }),
+    chargeRefundCurrency: text('charge_refund_currency'),
+    eventClaimUntil: timestamp('event_claim_until', { withTimezone: true }),
+    eventFenceToken: integer('event_fence_token').notNull().default(0),
     correlationPaymentId: uuid('correlation_payment_id'),
     correlationCheckoutId: uuid('correlation_checkout_id'),
     processingStatus: text('processing_status', {

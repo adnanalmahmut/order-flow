@@ -104,6 +104,12 @@ export interface AdminPaymentDetail {
   reviewRequired: boolean;
   reviewReasonCode: string | null;
   reconciliationRequestedAt: string | null;
+  verificationStatus:
+    'queued' | 'running' | 'verified' | 'review_required' | null;
+  verificationReason: string | null;
+  verificationCompletedAt: string | null;
+  observedCollectionStatus: string | null;
+  observedRefundStatus: string | null;
   nextReconcileAt: string | null;
   createdAt: string;
   updatedAt: string;
