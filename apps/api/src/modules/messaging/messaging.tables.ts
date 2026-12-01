@@ -23,11 +23,23 @@ export const outboxEvents = pgTable(
     payload: jsonb().$type<Record<string, unknown>>().notNull(),
     correlationId: text('correlation_id'),
     causationId: uuid('causation_id'),
+    // Optional W3C trace context of the publishing operation. Telemetry only:
+    // never part of the domain payload, routing or idempotency keys.
+    traceparent: text(),
+    tracestate: text(),
     occurredAt: timestamp('occurred_at', { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
   (t) => [
+    check(
+      'outbox_event_traceparent_format',
+      sql`${t.traceparent} is null or ${t.traceparent} ~ '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'`,
+    ),
+    check(
+      'outbox_event_tracestate_bounded',
+      sql`${t.tracestate} is null or (${t.traceparent} is not null and length(${t.tracestate}) <= 512)`,
+    ),
     check(
       'outbox_event_strings_non_empty',
       sql`length(trim(${t.eventType})) > 0 and length(trim(${t.aggregateType})) > 0`,

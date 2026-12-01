@@ -1,7 +1,7 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { eq, sql } from 'drizzle-orm';
-import { hasDatabaseCode } from '../../infrastructure/database/database-errors.js';
+import { runTransactionWithRetry } from '../../infrastructure/database/transaction-retry.js';
 import type {
   Database,
   DatabaseExecutor,
@@ -31,22 +31,13 @@ export class CheckoutRepository {
     return this.db.transaction(work);
   }
 
-  async transactionWithRetry<T>(
+  transactionWithRetry<T>(
     work: (tx: DatabaseTransaction) => Promise<T>,
   ): Promise<T> {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        return await this.db.transaction(work);
-      } catch (error) {
-        if (
-          !hasDatabaseCode(error, '40001') &&
-          !hasDatabaseCode(error, '40P01')
-        ) {
-          throw error;
-        }
-      }
-    }
-    throw new ConflictException('Concurrent change; retry the request');
+    return runTransactionWithRetry(this.db, work, {
+      scope: 'checkout',
+      exhaustedMessage: 'Concurrent change; retry the request',
+    });
   }
 
   private async readDatabaseTime(executor: DatabaseExecutor): Promise<Date> {

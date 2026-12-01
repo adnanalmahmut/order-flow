@@ -9,6 +9,12 @@ import {
   COMMERCE_EVENTS_QUEUE,
 } from '../../infrastructure/queue/queue.constants.js';
 import { buildDeterministicJobId } from '../../infrastructure/queue/queue.contracts.js';
+import { type Link, SpanKind, SpanStatusCode } from '@opentelemetry/api';
+import {
+  restoreDurableTraceContext,
+  SPAN,
+  withSpan,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 import {
   type ClaimedOutboxDelivery,
   MessagingRepository,
@@ -59,22 +65,86 @@ export class OutboxRelayService {
       return { claimed: 0, dispatched: 0, failed: 0 };
     }
 
-    let dispatched = 0;
-    let failed = 0;
+    // Idle passes (nothing claimed) stay untraced; a pass with work gets one
+    // relay span that each dispatch links to.
+    return withSpan(
+      SPAN.outboxRelay,
+      async (relaySpan) => {
+        let dispatched = 0;
+        let failed = 0;
+        const relayLink = { context: relaySpan.spanContext() };
 
-    for (const item of claimedItems) {
-      const ok = await this.dispatchSingle(item);
-      if (ok) {
-        dispatched += 1;
-      } else {
-        failed += 1;
-      }
-    }
+        for (const item of claimedItems) {
+          const ok = await this.dispatchSingle(item, relayLink);
+          if (ok) {
+            dispatched += 1;
+          } else {
+            failed += 1;
+          }
+        }
 
-    return { claimed: claimedItems.length, dispatched, failed };
+        relaySpan.setAttributes({
+          'orderflow.outbox.claimed': claimedItems.length,
+          'orderflow.outbox.dispatched': dispatched,
+          'orderflow.outbox.failed': failed,
+        });
+        return { claimed: claimedItems.length, dispatched, failed };
+      },
+      { attributes: { 'orderflow.worker.loop': 'outbox_relay' } },
+    );
   }
 
-  private async dispatchSingle(item: ClaimedOutboxDelivery): Promise<boolean> {
+  /**
+   * Each dispatch continues the trace of the operation that published the
+   * event, restored from PostgreSQL. Records without (or with invalid) stored
+   * context start a new trace; dispatch behavior is identical either way.
+   */
+  private dispatchSingle(
+    item: ClaimedOutboxDelivery,
+    relayLink: Link,
+  ): Promise<boolean> {
+    const { delivery, event } = item;
+    const restored = restoreDurableTraceContext(event);
+    return withSpan(
+      SPAN.outboxDispatch,
+      async (span) => {
+        const dispatched = await this.dispatchSingleInContext(item);
+        span.setAttribute(
+          'orderflow.outbox.dispatch_outcome',
+          dispatched ? 'dispatched' : 'rescheduled',
+        );
+        if (!dispatched) {
+          span.setStatus({
+            code: SpanStatusCode.ERROR,
+            message: 'QUEUE_DISPATCH_FAILED',
+          });
+          span.setAttribute('error.type', 'QUEUE_DISPATCH_FAILED');
+        }
+        return dispatched;
+      },
+      {
+        kind: SpanKind.PRODUCER,
+        parent: restored.context,
+        links: [relayLink],
+        attributes: {
+          'messaging.system': 'bullmq',
+          'messaging.operation.type': 'send',
+          'messaging.destination.name': delivery.queueName,
+          'orderflow.outbox.event_type': event.eventType,
+          'orderflow.outbox.consumer': delivery.consumer,
+          'orderflow.outbox.generation': delivery.generation,
+          'orderflow.outbox.dispatch_attempt': delivery.dispatchAttempts,
+          'orderflow.outbox.delivery_id': delivery.id,
+          'orderflow.outbox.event_id': event.id,
+          'orderflow.messaging.trace_context': restored.status,
+        },
+      },
+    );
+  }
+
+  private async dispatchSingleInContext(
+    item: ClaimedOutboxDelivery,
+  ): Promise<boolean> {
     const { delivery, event } = item;
     const jobId = buildDeterministicJobId(
       'del',
@@ -183,8 +253,16 @@ export class OutboxRelayService {
   async repairStuckDeliveries(
     maxBatch = this.config.outbox.relayBatchSize,
   ): Promise<number> {
-    const repaired = await this.repository.transactionWithRetry((tx) =>
-      this.repository.repairExpiredLeases(tx, maxBatch),
+    const repaired = await withSpan(
+      SPAN.workerRepair,
+      async (span) => {
+        const count = await this.repository.transactionWithRetry((tx) =>
+          this.repository.repairExpiredLeases(tx, maxBatch),
+        );
+        span.setAttribute('orderflow.worker.repaired', count);
+        return count;
+      },
+      { attributes: { 'orderflow.worker.loop': 'outbox_repair' } },
     );
     if (repaired > 0) {
       this.logger.warn(

@@ -39,6 +39,22 @@ export async function checkUpgrade(
   }
 }
 
+/**
+ * Applies every migration after `target`, so tests that boot the current
+ * application after an upgrade run against the current schema.
+ */
+export async function applyMigrationsAfter(pool: Pool, target: string) {
+  const migrations = (await readdir('drizzle', { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+  for (const migration of migrations.filter((name) => name > target)) {
+    await pool.query(
+      await readFile('drizzle/' + migration + '/migration.sql', 'utf8'),
+    );
+  }
+}
+
 export async function seedUpgradeProduct(pool: Pool) {
   await pool.query(`
  INSERT INTO auth."user"(id,name,email) VALUES ('upgrade-owner','Owner','owner@upgrade.test');

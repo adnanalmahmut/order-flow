@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
+import { trace } from '@opentelemetry/api';
 import type { Request, Response } from 'express';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -76,6 +77,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       code,
       requestId,
     };
+
+    // Keeps expected business rejections (4xx with a registered problem code)
+    // distinguishable from unexpected system failures in traces.
+    trace.getActiveSpan()?.setAttributes({
+      'orderflow.http.problem_code': code,
+      'orderflow.http.failure_class': isServerError
+        ? 'system'
+        : applicationCode
+          ? 'business'
+          : 'client',
+    });
 
     if (applicationCode && Array.isArray(payload?.errors)) {
       body.errors = payload.errors;

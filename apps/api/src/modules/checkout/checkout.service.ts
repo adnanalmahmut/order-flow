@@ -30,6 +30,11 @@ import {
   CheckoutRepository,
   type CustomerEligibility,
 } from './checkout.repository.js';
+import {
+  annotateActiveSpan,
+  SPAN,
+  Traced,
+} from '../../infrastructure/observability/telemetry.tracing.js';
 
 type QuoteReason =
   | 'empty_cart'
@@ -248,6 +253,7 @@ export class CheckoutService {
     };
   }
 
+  @Traced(SPAN.checkoutCreate)
   async create(
     customerUserId: string,
     idempotencyKey: string,
@@ -540,6 +546,12 @@ export class CheckoutService {
       },
     );
 
+    annotateActiveSpan({
+      'orderflow.checkout.id': checkout.id,
+      // Idempotent replays return the original checkout without a new transition.
+      'orderflow.checkout.outcome': created ? 'created' : 'replayed',
+    });
+
     if (created) {
       this.logger.info({
         event: 'checkout_created',
@@ -556,6 +568,12 @@ export class CheckoutService {
     return checkout;
   }
 
+  @Traced(
+    SPAN.checkoutCancel,
+    (_customerUserId: string, checkoutId: string) => ({
+      'orderflow.checkout.id': checkoutId,
+    }),
+  )
   async cancel(
     customerUserId: string,
     checkoutId: string,
@@ -618,6 +636,8 @@ export class CheckoutService {
       },
     );
 
+    annotateActiveSpan({ 'orderflow.checkout.outcome': outcome });
+
     if (outcome === 'cancelled') {
       this.logger.info({
         event: 'checkout_cancelled',
@@ -641,6 +661,12 @@ export class CheckoutService {
     return checkout;
   }
 
+  @Traced(
+    SPAN.checkoutConfirm,
+    (_tx: DatabaseTransaction, input: ConfirmPaidCheckoutInput) => ({
+      'orderflow.checkout.id': input.checkoutId,
+    }),
+  )
   async confirmPaidCheckout(
     tx: DatabaseTransaction,
     input: ConfirmPaidCheckoutInput,
@@ -756,6 +782,12 @@ export class CheckoutService {
     return expired;
   }
 
+  @Traced(
+    SPAN.checkoutExpire,
+    (_tx: DatabaseTransaction, checkoutId: string) => ({
+      'orderflow.checkout.id': checkoutId,
+    }),
+  )
   async expireCheckoutInTx(
     tx: DatabaseTransaction,
     checkoutId: string,

@@ -163,6 +163,53 @@ describe('telemetry in compiled runtimes', () => {
     expect(exported).not.toContain(SENSITIVE_EMAIL);
   });
 
+  it('traces PostgreSQL and Redis under normalized route spans in the production build', async () => {
+    const { baseUrl } = await startApi(telemetryEnv(endpoint));
+    const response = await fetch(
+      `${baseUrl}/api/v1/stores/missing-store?token=${SENSITIVE_MARKER}`,
+    );
+    expect(response.status).toBe(404);
+
+    await waitUntil(
+      () => receiver.spans.some((s) => s.name === 'GET /api/v1/stores/:slug'),
+      15_000,
+      'route span',
+    );
+    const server = receiver.spans.find(
+      (s) => s.name === 'GET /api/v1/stores/:slug',
+    )!;
+    expect(server.attributes['http.route']).toBe('/api/v1/stores/:slug');
+    expect(server.attributes['orderflow.http.failure_class']).toBe('business');
+    // Expected business rejections do not mark the server span as an error.
+    expect(server.status.code ?? 0).not.toBe(2);
+
+    await waitUntil(
+      () =>
+        receiver.spans.some(
+          (s) =>
+            s.traceId === server.traceId &&
+            s.attributes['db.system.name'] === 'postgresql',
+        ),
+      10_000,
+      'pg spans in request trace',
+    );
+    const dbSpans = receiver.spans.filter(
+      (s) =>
+        s.traceId === server.traceId &&
+        s.attributes['db.system.name'] === 'postgresql',
+    );
+    for (const span of dbSpans) {
+      expect(span.attributes['db.query.text']).toBeUndefined();
+      expect(span.attributes['db.statement']).toBeUndefined();
+    }
+    expect(
+      dbSpans.some((s) =>
+        String(s.attributes['db.query.summary']).startsWith('SELECT'),
+      ),
+    ).toBe(true);
+    expect(receiver.rawBodies.join('\n')).not.toContain(SENSITIVE_MARKER);
+  });
+
   it('keeps API and worker telemetry independently identifiable', async () => {
     const api = await startApi(telemetryEnv(endpoint));
     const worker = spawnManagedNode(

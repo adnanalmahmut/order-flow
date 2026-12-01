@@ -4,7 +4,10 @@ import { type Job, UnrecoverableError, Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 import { queueConfig } from '../../config/index.js';
+import { SpanKind } from '@opentelemetry/api';
+import { getTracer, SPAN } from '../observability/telemetry.tracing.js';
 import { createWorkerRedisClient } from './queue-connection.factory.js';
+import { createQueueTelemetry } from './queue-telemetry.js';
 import type { QueueName } from './queue.constants.js';
 import {
   QUEUE_PAYLOAD_SCHEMAS,
@@ -57,6 +60,7 @@ export class QueueWorkerFactory implements OnApplicationShutdown {
     );
 
     const schema = QUEUE_PAYLOAD_SCHEMAS[queueName];
+    const telemetry = createQueueTelemetry();
     const worker = new Worker<QueueJobPayloadMap[Q]>(
       queueName,
       async (job) => {
@@ -86,6 +90,7 @@ export class QueueWorkerFactory implements OnApplicationShutdown {
         skipStalledCheck: options.skipStalledCheck ?? false,
         skipLockRenewal: options.skipLockRenewal ?? false,
         autorun: options.autorun ?? true,
+        ...(telemetry ? { telemetry } : {}),
       },
     );
 
@@ -115,6 +120,18 @@ export class QueueWorkerFactory implements OnApplicationShutdown {
     });
 
     worker.on('stalled', (jobId) => {
+      // Stalls are detected by a background scan with no request context, so
+      // they get their own short span rather than reviving the job's trace.
+      getTracer()
+        .startSpan(SPAN.queueJobStalled, {
+          kind: SpanKind.INTERNAL,
+          attributes: {
+            'messaging.system': 'bullmq',
+            'messaging.destination.name': queueName,
+            'messaging.message.id': String(jobId),
+          },
+        })
+        .end();
       this.logger.warn(
         {
           event: 'queue_job_stalled',
