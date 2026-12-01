@@ -1,0 +1,31 @@
+import { Injectable } from '@nestjs/common';
+import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
+import type { ConfirmPaidCheckoutInput } from './checkout.contract.js';
+import { CheckoutService } from './checkout.service.js';
+
+@Injectable()
+export class CheckoutFacade {
+  constructor(private readonly service: CheckoutService) {}
+
+  /**
+   * Internal boundary for future verified payment confirmation.
+   * Callers must execute payment verification before invoking this method
+   * and share the same PostgreSQL transaction executor.
+   */
+  confirmPaidCheckout(
+    tx: DatabaseTransaction,
+    input: ConfirmPaidCheckoutInput,
+  ) {
+    return this.service.confirmPaidCheckout(tx, input);
+  }
+
+  logCheckoutConfirmed(context: {
+    checkoutId: string;
+    requestId?: string;
+    actorUserId?: string | null;
+    totalAmountMinor: number;
+    durationMs?: number;
+  }) {
+    this.service.logCheckoutConfirmed(context);
+  }
+}

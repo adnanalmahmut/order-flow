@@ -26,6 +26,158 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'checkout-empty-cart': {
+    slug: 'checkout-empty-cart',
+    title: 'Checkout Empty Cart',
+    status: 409,
+    description: 'The cart is empty. Add items before creating a checkout.',
+    possibleCauses: ['The cart contains no items or was already checked out.'],
+    howToFix: ['Add available products to the cart and request a new quote.'],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-empty-cart',
+      title: 'Checkout Empty Cart',
+      status: 409,
+      detail: 'The cart is empty. Add items before creating a checkout.',
+      code: 'CHECKOUT_EMPTY_CART',
+      requestId: 'example-request',
+    },
+  },
+  'checkout-quote-changed': {
+    slug: 'checkout-quote-changed',
+    title: 'Checkout Quote Changed',
+    status: 409,
+    description:
+      'Cart contents, prices, or store metadata changed since the quote was generated. Request a fresh quote before retrying.',
+    possibleCauses: [
+      'A product price, cart quantity, or store profile changed after the quote.',
+    ],
+    howToFix: [
+      'Call POST /api/v1/checkout/quote to obtain a current quoteToken.',
+    ],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-quote-changed',
+      title: 'Checkout Quote Changed',
+      status: 409,
+      detail:
+        'Cart contents, prices, or store metadata changed since the quote was generated. Request a fresh quote before retrying.',
+      code: 'CHECKOUT_QUOTE_CHANGED',
+      requestId: 'example-request',
+    },
+  },
+  'checkout-product-unavailable': {
+    slug: 'checkout-product-unavailable',
+    title: 'Checkout Product Unavailable',
+    status: 409,
+    description:
+      'One or more products or stores in the cart are unavailable for sale. Refresh your quote and remove unavailable items.',
+    possibleCauses: ['A product was archived or a store was suspended.'],
+    howToFix: ['Refresh the quote and remove unavailable items from the cart.'],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-product-unavailable',
+      title: 'Checkout Product Unavailable',
+      status: 409,
+      detail:
+        'One or more products or stores in the cart are unavailable for sale. Refresh your quote and remove unavailable items.',
+      code: 'CHECKOUT_PRODUCT_UNAVAILABLE',
+      requestId: 'example-request',
+    },
+  },
+  'checkout-insufficient-stock': {
+    slug: 'checkout-insufficient-stock',
+    title: 'Checkout Insufficient Stock',
+    status: 409,
+    description:
+      'Insufficient stock available for one or more cart items. Refresh your quote and adjust quantities.',
+    possibleCauses: [
+      'Another customer reserved or purchased the remaining units.',
+    ],
+    howToFix: ['Refresh the quote and lower quantities for low-stock items.'],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-insufficient-stock',
+      title: 'Checkout Insufficient Stock',
+      status: 409,
+      detail:
+        'Insufficient stock available for one or more cart items. Refresh your quote and adjust quantities.',
+      code: 'CHECKOUT_INSUFFICIENT_STOCK',
+      requestId: 'example-request',
+    },
+  },
+  'checkout-idempotency-conflict': {
+    slug: 'checkout-idempotency-conflict',
+    title: 'Checkout Idempotency Conflict',
+    status: 409,
+    description:
+      'The Idempotency-Key was already used with a different checkout request.',
+    possibleCauses: [
+      'An Idempotency-Key was reused with a different quoteToken.',
+    ],
+    howToFix: [
+      'Retry with the original payload or generate a new UUID Idempotency-Key.',
+    ],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-idempotency-conflict',
+      title: 'Checkout Idempotency Conflict',
+      status: 409,
+      detail:
+        'The Idempotency-Key was already used with a different checkout request.',
+      code: 'CHECKOUT_IDEMPOTENCY_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
+  'checkout-invalid-state': {
+    slug: 'checkout-invalid-state',
+    title: 'Checkout Invalid State',
+    status: 409,
+    description: 'The current checkout state does not permit this operation.',
+    possibleCauses: [
+      'The checkout is already confirmed or in an incompatible state.',
+    ],
+    howToFix: ['Read the current checkout status before retrying.'],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-invalid-state',
+      title: 'Checkout Invalid State',
+      status: 409,
+      detail: 'The current checkout state does not permit this operation.',
+      code: 'CHECKOUT_INVALID_STATE',
+      requestId: 'example-request',
+    },
+  },
+  'checkout-expired': {
+    slug: 'checkout-expired',
+    title: 'Checkout Expired',
+    status: 409,
+    description: 'The checkout reservation deadline has expired.',
+    possibleCauses: [
+      'The 15-minute reservation window elapsed before payment confirmation.',
+    ],
+    howToFix: ['Re-add desired items to the cart and create a new checkout.'],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-expired',
+      title: 'Checkout Expired',
+      status: 409,
+      detail: 'The checkout reservation deadline has expired.',
+      code: 'CHECKOUT_EXPIRED',
+      requestId: 'example-request',
+    },
+  },
+  'checkout-customer-ineligible': {
+    slug: 'checkout-customer-ineligible',
+    title: 'Checkout Customer Ineligible',
+    status: 403,
+    description: 'Account is not eligible to create a checkout.',
+    possibleCauses: [
+      'The customer email is unverified or the account is banned.',
+    ],
+    howToFix: ['Verify account email and standing before checking out.'],
+    exampleResponse: {
+      type: '/api/v1/problems/checkout-customer-ineligible',
+      title: 'Checkout Customer Ineligible',
+      status: 403,
+      detail: 'Account is not eligible to create a checkout.',
+      code: 'CHECKOUT_CUSTOMER_INELIGIBLE',
+      requestId: 'example-request',
+    },
+  },
   'checkout-not-found': {
     slug: 'checkout-not-found',
     title: 'Checkout Not Found',

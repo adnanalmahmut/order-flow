@@ -24,6 +24,7 @@ import { RedisThrottlerStorage } from './infrastructure/throttling/redis-throttl
 import { InventoryModule } from './modules/inventory/inventory.module.js';
 import { CartModule } from './modules/cart/cart.module.js';
 import { CatalogModule } from './modules/catalog/catalog.module.js';
+import { CheckoutModule } from './modules/checkout/checkout.module.js';
 import { OnboardingModule } from './modules/onboarding/onboarding.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { ProblemsModule } from './modules/problems/problems.module.js';
@@ -75,6 +76,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
     CartModule,
     InventoryModule,
     OrdersModule,
+    CheckoutModule,
   ],
   controllers: [AppController],
   providers: [

@@ -113,9 +113,9 @@ describe('Orders HTTP read endpoints & tenant isolation (E2E)', () => {
       (s) => s.storeId === storeB.id,
     )!;
 
-    // Checkout creation is not exposed in Stage 01.
+    // No public payment confirmation endpoint is exposed.
     await http
-      .post('/api/v1/checkouts')
+      .post(`/api/v1/checkouts/${created.id}/confirm`)
       .set('Origin', TRUSTED_ORIGIN)
       .set('Cookie', customer.cookies)
       .send({})
