@@ -95,3 +95,20 @@ stripe listen --forward-to http://localhost:4000/api/webhooks/stripe
 4. Exercise the flow using authenticated API calls:
    - Initiate payment (`POST /api/v1/checkouts/:checkoutId/payment`) and confirm using a Stripe test card (e.g., `pm_card_visa` for capture, `pm_card_chargeDeclined` for retryable decline) or `stripe trigger payment_intent.succeeded`.
    - Reconcile manually via `POST /api/v1/admin/payments/:paymentId/reconcile` and test late-capture compensation by cancelling a checkout before confirming a provisioned PaymentIntent.
+
+## 5. Local Distributed Simulation Workflow
+
+When running separate API and worker processes in `development` (`pnpm dev`, `pnpm dev:api`, `pnpm dev:worker`), in-memory payment simulation is disabled because API and worker processes would otherwise maintain isolated state.
+
+- Start a shared remote simulated gateway HTTP server (such as the test support `SimulatedGatewayServer` or a local simulator process) and set:
+
+```bash
+NODE_ENV=development
+PAYMENTS_PROVIDER=simulated
+PAYMENTS_SIMULATED_URL=http://127.0.0.1:4010
+PAYMENTS_SIMULATED_SCOPE=sim_default
+```
+
+- `PAYMENTS_SIMULATED_URL` is required whenever `PAYMENTS_PROVIDER=simulated` in `development`, and may only be set when `PAYMENTS_PROVIDER=simulated`.
+- Isolated in-memory simulation remains available only when `NODE_ENV=test` with `PAYMENTS_SIMULATED_URL` unset.
+- `PAYMENTS_PROVIDER=simulated` and `PAYMENTS_SIMULATED_URL` are prohibited in `staging` and `production`.

@@ -120,12 +120,6 @@ const schema = z.object({
     .min(1)
     .max(50)
     .default(5),
-  OUTBOX_MAX_DISPATCH_ATTEMPTS: z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(100)
-    .default(20),
 });
 
 export default registerAs('queue', () => {
@@ -158,7 +152,6 @@ export default registerAs('queue', () => {
       dispatchedTimeoutMs: env.OUTBOX_DISPATCHED_TIMEOUT_MS,
       repairIntervalMs: env.OUTBOX_REPAIR_INTERVAL_MS,
       maxProcessAttempts: env.OUTBOX_MAX_PROCESS_ATTEMPTS,
-      maxDispatchAttempts: env.OUTBOX_MAX_DISPATCH_ATTEMPTS,
     },
   };
 });

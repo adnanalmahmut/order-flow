@@ -114,7 +114,7 @@ it('recovers historical pending checkouts, payment retries, events, refunds, and
   try {
     await checkUpgrade(
       'distributed_processing_upgrade',
-      '20261201182517_transactional_messaging',
+      '20261201195438_distributed_processing_hardening',
       async (pool) => {
         await seedUpgradeProduct(pool);
         await pool.query(`

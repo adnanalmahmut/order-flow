@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -91,6 +92,7 @@ export const outboxDeliveries = pgTable(
   },
   (t) => [
     unique('outbox_delivery_event_consumer_unique').on(t.eventId, t.consumer),
+    unique('outbox_delivery_identity_key').on(t.id, t.eventId, t.consumer),
     check(
       'outbox_delivery_consumer_non_empty',
       sql`length(trim(${t.consumer})) > 0`,
@@ -126,6 +128,25 @@ export const outboxDeliveries = pgTable(
         and ${t.deadLetteredAt} is null
       )`,
     ),
+    check(
+      'outbox_delivery_lease_invariants',
+      sql`
+      (
+        ${t.state} in ('pending', 'completed', 'dead_lettered')
+        and ${t.leaseOwner} is null
+        and ${t.leaseUntil} is null
+      )
+      or (
+        ${t.state} in ('dispatching', 'processing')
+        and ${t.leaseOwner} is not null
+        and ${t.leaseUntil} is not null
+      )
+      or (
+        ${t.state} = 'dispatched'
+        and ${t.leaseUntil} is not null
+        and ${t.lastDispatchedAt} is not null
+      )`,
+    ),
     index('outbox_delivery_due_idx')
       .on(t.state, t.nextAttemptAt, t.availableAt, t.id)
       .where(
@@ -159,6 +180,17 @@ export const inboxMessages = pgTable(
   },
   (t) => [
     primaryKey({ name: 'inbox_messages_pk', columns: [t.consumer, t.eventId] }),
+    foreignKey({
+      name: 'inbox_message_delivery_identity_fk',
+      columns: [t.deliveryId, t.eventId, t.consumer],
+      foreignColumns: [
+        outboxDeliveries.id,
+        outboxDeliveries.eventId,
+        outboxDeliveries.consumer,
+      ],
+    })
+      .onDelete('restrict')
+      .onUpdate('restrict'),
     check(
       'inbox_message_consumer_non_empty',
       sql`length(trim(${t.consumer})) > 0`,
