@@ -57,6 +57,13 @@ export const checkouts = pgTable(
       t.sourceCartId,
       t.sourceCartRevision,
     ),
+    // Composite target referenced by payments to enforce matching customer, amount, and currency.
+    unique('checkout_payment_key').on(
+      t.id,
+      t.customerUserId,
+      t.totalAmountMinor,
+      t.currency,
+    ),
     check(
       'checkout_source_cart_revision_positive',
       sql`${t.sourceCartRevision} >= 1`,
