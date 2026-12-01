@@ -5,6 +5,7 @@ import { AuthorizationFailedException } from '../../infrastructure/authorization
 import { GlobalForbiddenException } from '../../infrastructure/authorization/exceptions/global-forbidden.exception.js';
 import { OrganizationForbiddenException } from '../../infrastructure/authorization/exceptions/organization-forbidden.exception.js';
 import { OrganizationScopeInvalidException } from '../../infrastructure/authorization/exceptions/organization-scope-invalid.exception.js';
+import { CheckoutException } from '../checkout/checkout.exception.js';
 import { InventoryException } from '../inventory/inventory.exception.js';
 import { OrdersException } from '../orders/orders.exception.js';
 import { KNOWN_PROBLEMS } from './problem-registry.js';
@@ -33,6 +34,26 @@ describe('KNOWN_PROBLEMS registry alignment', () => {
     [
       'inventory-reservation-conflict',
       new InventoryException('INVENTORY_RESERVATION_CONFLICT'),
+    ],
+    ['checkout-empty-cart', new CheckoutException('CHECKOUT_EMPTY_CART')],
+    ['checkout-quote-changed', new CheckoutException('CHECKOUT_QUOTE_CHANGED')],
+    [
+      'checkout-product-unavailable',
+      new CheckoutException('CHECKOUT_PRODUCT_UNAVAILABLE'),
+    ],
+    [
+      'checkout-insufficient-stock',
+      new CheckoutException('CHECKOUT_INSUFFICIENT_STOCK'),
+    ],
+    [
+      'checkout-idempotency-conflict',
+      new CheckoutException('CHECKOUT_IDEMPOTENCY_CONFLICT'),
+    ],
+    ['checkout-invalid-state', new CheckoutException('CHECKOUT_INVALID_STATE')],
+    ['checkout-expired', new CheckoutException('CHECKOUT_EXPIRED')],
+    [
+      'checkout-customer-ineligible',
+      new CheckoutException('CHECKOUT_CUSTOMER_INELIGIBLE'),
     ],
   ])(
     'matches status and code for public 4xx problem "%s"',

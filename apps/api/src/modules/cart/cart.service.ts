@@ -9,7 +9,10 @@ import { CartException } from './cart.exception.js';
 import type { cartGroupSchema } from './cart.schemas.js';
 
 type Lines = Awaited<ReturnType<CartRepository['lines']>>;
-type SaleProduct = Awaited<ReturnType<CatalogFacade['saleProducts']>>[number];
+type SaleProduct = Omit<
+  Awaited<ReturnType<CatalogFacade['saleProducts']>>[number],
+  'organizationId'
+>;
 type CartData = {
   products: Map<string, SaleProduct>;
   stock: Map<string, number>;

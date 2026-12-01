@@ -1,0 +1,76 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "71e7b2d7-15d0-4f3b-b853-4e6198328b60",
+  "prevIds": [
+    "3ae1411a-fd03-458d-8ab8-2096c277924a"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "carts",
+        "revision"
+      ],
+      "writes": [
+        "s|col|public.carts.revision",
+        "n|col|public.carts.revision",
+        "e|col|public.carts.revision"
+      ],
+      "reads": [
+        "n|tbl|public.carts",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "carts"
+      ],
+      "writes": [
+        "s|ck|public.carts.cart_revision_bounds",
+        "n|ck|public.carts.cart_revision_bounds",
+        "e|ck|public.carts.cart_revision_bounds",
+        "n|con|public.carts.cart_revision_bounds"
+      ],
+      "reads": [
+        "n|tbl|public.carts",
+        "n|sch|public",
+        "n|col|public.carts.revision"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "carts",
+        "name": "revision",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "carts",
+        "name": "cart_revision_bounds",
+        "value": "\"revision\" >= 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}

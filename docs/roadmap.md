@@ -25,6 +25,12 @@
 - **Inventory:** Organization-scoped stock adjustments, quantity checks, operation retries, and immutable movement history.
 - **Multi-Store Cart:** Persistent customer carts with server-calculated USD totals and explicit availability for every line.
 
+## Phase 3 — Checkout & Orders (Post-Core Commerce)
+
+- **Orders Domain:** Immutable multi-store order snapshots (`checkouts`, `store_orders`, `order_items`), exact `bigint` USD minor-unit totals, database-enforced lifecycle transitions (`pending_payment -> confirmed | cancelled | expired`), and tenant-isolated customer, merchant, and admin read endpoints.
+- **Inventory Reservations:** Transactional `inventory_reservations` and immutable `inventory_reservation_events` ledger with deterministic `product_id` lock ordering, all-or-nothing batch holds, and idempotent release/consumption.
+- **Checkout Orchestration:** Cart revision tracking, SHA-256 quote validation (`POST /api/v1/checkout/quote`), atomic multi-store checkout creation (`POST /api/v1/checkouts`) with `Idempotency-Key` replay, customer cancellation (`POST /api/v1/checkouts/:checkoutId/cancel`), configurable `FOR UPDATE SKIP LOCKED` reservation expiration sweep (to be replaced/extended in Distributed Processing), and internal `CheckoutFacade` payment confirmation boundary.
+
 ## Planned
 
-Checkout, orders, reservations, payments, fulfillment, and client applications remain future work.
+Payments, distributed event processing, fulfillment, shipping, taxes, promotions, and client applications remain future work.

@@ -1,5 +1,6 @@
 import appConfig from './app.config.js';
 import authConfig from './auth.config.js';
+import checkoutConfig from './checkout.config.js';
 import databaseConfig from './database.config.js';
 import httpConfig from './http.config.js';
 import loggingConfig from './logging.config.js';
@@ -11,6 +12,7 @@ import throttlingConfig from './throttling.config.js';
 export const configs = {
   appConfig,
   authConfig,
+  checkoutConfig,
   databaseConfig,
   httpConfig,
   loggingConfig,
@@ -25,6 +27,7 @@ export const configurations = Object.values(configs);
 export {
   appConfig,
   authConfig,
+  checkoutConfig,
   databaseConfig,
   httpConfig,
   loggingConfig,
