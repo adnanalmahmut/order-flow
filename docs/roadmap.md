@@ -20,6 +20,7 @@
 ## Phase 2 — Core Commerce Domain (Post-Foundation)
 
 - **Merchant Onboarding:** Application submission and administrative review provision a draft store, organization, and owner membership in one transaction.
-- **Catalog & Stores:** Multi-store storefront isolation, product catalog, inventory reservations.
+- **Store Management:** Owners publish draft stores. Organization administrators can edit profiles. Platform administrators can suspend and reactivate stores. Public browsing shows active stores.
+- **Catalog and Inventory:** Planned.
 - **Multi-Store Cart & Checkout:** Single checkout splitting sub-orders per store atomically inside serializable/transactional boundaries.
 - **Payments, Fulfillment & Client Apps:** Payment gateway integration, `packages/api-client` (Orval), storefront, merchant dashboard, and admin portal.

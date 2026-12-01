@@ -9,6 +9,7 @@ import type {
  * Minimal baseline for tenant settings, members, and invitations.
  */
 export const organizationStatements = {
+  store: ['read', 'update', 'publish'],
   organization: ['update'],
   member: ['create', 'update', 'delete', 'read'],
   invitation: ['create', 'cancel', 'read'],
@@ -42,6 +43,7 @@ export const organizationRoleDefinitions: Record<
     description:
       'Full authority over organization configuration and lifecycle.',
     permissions: {
+      store: ['read', 'update', 'publish'],
       organization: ['update'],
       member: ['create', 'update', 'delete', 'read'],
       invitation: ['create', 'cancel', 'read'],
@@ -52,6 +54,7 @@ export const organizationRoleDefinitions: Record<
     description:
       'Manages members and organization settings without destructive lifecycle control.',
     permissions: {
+      store: ['read', 'update'],
       organization: ['update'],
       member: ['create', 'update', 'delete', 'read'],
       invitation: ['create', 'cancel', 'read'],
@@ -62,6 +65,7 @@ export const organizationRoleDefinitions: Record<
     description:
       'Standard tenant collaborator with read-only directory access.',
     permissions: {
+      store: ['read'],
       member: ['read'],
     },
   },
