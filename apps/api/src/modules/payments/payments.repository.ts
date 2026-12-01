@@ -517,6 +517,8 @@ export class PaymentsRepository {
   async recordOperationAttemptStart(
     operationId: string,
     expectedFenceToken: number,
+    maxRetryAttempts: number,
+    replayWindowMs: number,
   ): Promise<PaymentOperationRow | null> {
     const [row] = await this.db
       .update(paymentGatewayOperations)
@@ -530,6 +532,13 @@ export class PaymentsRepository {
           eq(paymentGatewayOperations.id, operationId),
           eq(paymentGatewayOperations.status, 'in_progress'),
           eq(paymentGatewayOperations.fenceToken, expectedFenceToken),
+          isNotNull(paymentGatewayOperations.claimUntil),
+          sql`${paymentGatewayOperations.claimUntil} > clock_timestamp()`,
+          sql`${paymentGatewayOperations.attemptCount} < ${maxRetryAttempts}`,
+          or(
+            isNull(paymentGatewayOperations.firstAttemptAt),
+            sql`clock_timestamp() - ${paymentGatewayOperations.firstAttemptAt} <= ${replayWindowMs} * interval '1 millisecond'`,
+          ),
         ),
       )
       .returning();
@@ -599,11 +608,30 @@ export class PaymentsRepository {
       .set({
         eventFenceToken: sql`${e.eventFenceToken} + 1`,
         eventClaimUntil: sql`clock_timestamp() + ${leaseMs} * interval '1 millisecond'`,
-        attemptCount: sql`${e.attemptCount} + 1`,
       })
       .where(and(eq(e.id, eventId), this.eventDueCondition()))
       .returning();
     return row;
+  }
+
+  async recordEventAttemptStart(
+    claim: EventClaim,
+    maxRetryAttempts: number,
+  ): Promise<PaymentProviderEventRow | null> {
+    const e = paymentProviderEvents;
+    const [row] = await this.executor
+      .update(e)
+      .set({
+        attemptCount: sql`${e.attemptCount} + 1`,
+      })
+      .where(
+        and(
+          this.currentEventClaim(claim),
+          sql`${e.attemptCount} < ${maxRetryAttempts}`,
+        ),
+      )
+      .returning();
+    return row ?? null;
   }
 
   async deferProviderEventForCircuit(

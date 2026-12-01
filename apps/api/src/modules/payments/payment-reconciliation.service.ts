@@ -733,15 +733,38 @@ export class PaymentReconciliationService
             lookup.checkoutId,
           );
           if (
-            p &&
-            (p.reconcileFenceToken === prep.reconcileFenceToken ||
-              prep.version ===
-                (await this.repository.readPaymentVersion(tx, paymentId)))
+            !p ||
+            p.id !== paymentId ||
+            p.reconcileFenceToken !== prep.reconcileFenceToken ||
+            p.reconcileClaimOwner !== this.workerId
           ) {
+            return;
+          }
+          const leaseValid =
+            p.reconcileClaimUntil !== null && p.reconcileClaimUntil > dbNow;
+          const versionMatches =
+            prep.version ===
+            (await this.repository.readPaymentVersion(tx, paymentId));
+          const stillEligible =
+            !p.reviewRequired &&
+            !(
+              p.collectionStatus === 'captured' &&
+              p.applicationStatus !== 'pending'
+            ) &&
+            p.collectionStatus !== 'cancelled' &&
+            p.providerPaymentId === prep.providerPaymentId;
+
+          if (leaseValid && versionMatches && stillEligible) {
             await this.repository.updatePayment(tx, p.id, {
               reviewRequired: true,
               reviewReasonCode: error.code,
               nextReconcileAt: null,
+              reconcileClaimOwner: null,
+              reconcileClaimUntil: null,
+              updatedAt: dbNow,
+            });
+          } else {
+            await this.repository.updatePayment(tx, p.id, {
               reconcileClaimOwner: null,
               reconcileClaimUntil: null,
               updatedAt: dbNow,
@@ -761,13 +784,36 @@ export class PaymentReconciliationService
             lookup.checkoutId,
           );
           if (
-            p &&
-            (p.reconcileFenceToken === prep.reconcileFenceToken ||
-              prep.version ===
-                (await this.repository.readPaymentVersion(tx, paymentId)))
+            !p ||
+            p.id !== paymentId ||
+            p.reconcileFenceToken !== prep.reconcileFenceToken ||
+            p.reconcileClaimOwner !== this.workerId
           ) {
+            return;
+          }
+          const leaseValid =
+            p.reconcileClaimUntil !== null && p.reconcileClaimUntil > dbNow;
+          const versionMatches =
+            prep.version ===
+            (await this.repository.readPaymentVersion(tx, paymentId));
+          const stillEligible =
+            !p.reviewRequired &&
+            !(
+              p.collectionStatus === 'captured' &&
+              p.applicationStatus !== 'pending'
+            ) &&
+            p.collectionStatus !== 'cancelled' &&
+            p.providerPaymentId === prep.providerPaymentId;
+
+          if (leaseValid && versionMatches && stillEligible) {
             await this.repository.updatePayment(tx, p.id, {
               nextReconcileAt: new Date(dbNow.getTime() + delayMs),
+              reconcileClaimOwner: null,
+              reconcileClaimUntil: null,
+              updatedAt: dbNow,
+            });
+          } else {
+            await this.repository.updatePayment(tx, p.id, {
               reconcileClaimOwner: null,
               reconcileClaimUntil: null,
               updatedAt: dbNow,
@@ -791,7 +837,8 @@ export class PaymentReconciliationService
       if (
         p &&
         p.id === paymentId &&
-        p.reconcileFenceToken === expectedFenceToken
+        p.reconcileFenceToken === expectedFenceToken &&
+        p.reconcileClaimOwner === this.workerId
       ) {
         await this.repository.updatePayment(tx, p.id, {
           reconcileClaimOwner: null,

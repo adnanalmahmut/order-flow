@@ -478,7 +478,10 @@ export class PaymentsService {
     return { received: true };
   }
 
-  private async processFinancialReviewEvent(event: PaymentProviderEventRow) {
+  private async processFinancialReviewEvent(
+    initialEvent: PaymentProviderEventRow,
+  ) {
+    let event = initialEvent;
     const chargeRefund = event.eventType === 'charge.refunded';
     const reason = chargeRefund
       ? 'unexpected_external_refund'
@@ -505,6 +508,7 @@ export class PaymentsService {
       return false;
     }
 
+    let attemptRecorded = false;
     let verifiedRefundId = event.chargeRefundId;
     if (chargeRefund && event.chargeIdForRefundLookup) {
       const local = await this.repository.readRefundByPaymentId(
@@ -513,13 +517,21 @@ export class PaymentsService {
       );
       if (local?.providerRefundId) {
         try {
-          const obs = await this.operations.runReadWithTimeout((gw) =>
-            gw.retrieveRefund({
-              provider: event.provider,
-              providerScope: event.providerScope,
-              providerRefundId: local.providerRefundId!,
-            }),
+          const readRes = await this.operations.runEventReadWithAdmission(
+            event,
+            (gw) =>
+              gw.retrieveRefund({
+                provider: event.provider,
+                providerScope: event.providerScope,
+                providerRefundId: local.providerRefundId!,
+              }),
+            (started) => {
+              event = started;
+              attemptRecorded = true;
+            },
           );
+          if (readRes.kind === 'stale') return false;
+          const obs = readRes.value;
           if (
             obs.provider === event.provider &&
             obs.providerScope === event.providerScope &&
@@ -557,6 +569,7 @@ export class PaymentsService {
                 failure.code,
                 true,
                 lookup.id,
+                true,
               );
               return false;
             }
@@ -568,6 +581,7 @@ export class PaymentsService {
               failure.code,
               false,
               lookup.id,
+              true,
             );
             return false;
           }
@@ -605,15 +619,17 @@ export class PaymentsService {
         : awaitingIdentity
           ? 'failed'
           : 'review_required';
+      const nextAttempts = attemptRecorded
+        ? event.attemptCount
+        : event.attemptCount + 1;
       const finished = await this.repository.finishEventClaim(tx, event, {
         processingStatus: status,
+        attemptCount: nextAttempts,
         lastErrorCode: matchesRefund ? null : reason,
         paymentId: payment.id,
         processedAt: matchesRefund ? now : null,
         nextAttemptAt: awaitingIdentity
-          ? new Date(
-              now.getTime() + computeJitteredBackoffMs(event.attemptCount),
-            )
+          ? new Date(now.getTime() + computeJitteredBackoffMs(nextAttempts))
           : null,
       });
       if (!finished) return false;
@@ -688,7 +704,7 @@ export class PaymentsService {
       }
     }
 
-    const event = await this.repository.claimProviderEvent(
+    let event = await this.repository.claimProviderEvent(
       eventId,
       this.config.claimLeaseMs,
     );
@@ -718,17 +734,28 @@ export class PaymentsService {
       return true;
     }
 
+    const claimedEvent = event;
+    let attemptRecorded = false;
     try {
-      if (event.providerObjectType === 'payment_intent') {
-        const obs =
-          preverifiedPaymentObs ??
-          (await this.operations.runReadWithTimeout((gw) =>
-            gw.retrievePaymentIntent({
-              provider: event.provider,
-              providerScope: event.providerScope,
-              providerPaymentId: event.providerObjectId,
-            }),
-          ));
+      if (claimedEvent.providerObjectType === 'payment_intent') {
+        let obs = preverifiedPaymentObs;
+        if (!obs) {
+          const readRes = await this.operations.runEventReadWithAdmission(
+            claimedEvent,
+            (gw) =>
+              gw.retrievePaymentIntent({
+                provider: claimedEvent.provider,
+                providerScope: claimedEvent.providerScope,
+                providerPaymentId: claimedEvent.providerObjectId,
+              }),
+            (started) => {
+              event = started;
+              attemptRecorded = true;
+            },
+          );
+          if (readRes.kind === 'stale') return false;
+          obs = readRes.value;
+        }
         if (
           obs.providerPaymentId !== event.providerObjectId ||
           obs.provider !== event.provider ||
@@ -738,6 +765,9 @@ export class PaymentsService {
             event,
             'review_required',
             'provider_identity_mismatch',
+            false,
+            event.paymentId,
+            attemptRecorded,
           );
           return false;
         }
@@ -750,6 +780,8 @@ export class PaymentsService {
             'failed',
             'unmatched_payment_object',
             true,
+            event.paymentId,
+            attemptRecorded,
           );
           return false;
         }
@@ -759,19 +791,29 @@ export class PaymentsService {
           applied.reviewReasonCode ?? null,
           false,
           applied.paymentId,
+          attemptRecorded,
         );
         return !applied.reviewRequired;
       }
 
-      const refundObs =
-        preverifiedRefundObs ??
-        (await this.operations.runReadWithTimeout((gw) =>
-          gw.retrieveRefund({
-            provider: event.provider,
-            providerScope: event.providerScope,
-            providerRefundId: event.providerObjectId,
-          }),
-        ));
+      let refundObs = preverifiedRefundObs;
+      if (!refundObs) {
+        const readRes = await this.operations.runEventReadWithAdmission(
+          claimedEvent,
+          (gw) =>
+            gw.retrieveRefund({
+              provider: claimedEvent.provider,
+              providerScope: claimedEvent.providerScope,
+              providerRefundId: claimedEvent.providerObjectId,
+            }),
+          (started) => {
+            event = started;
+            attemptRecorded = true;
+          },
+        );
+        if (readRes.kind === 'stale') return false;
+        refundObs = readRes.value;
+      }
       if (
         refundObs.providerRefundId !== event.providerObjectId ||
         refundObs.provider !== event.provider ||
@@ -781,6 +823,9 @@ export class PaymentsService {
           event,
           'review_required',
           'provider_identity_mismatch',
+          false,
+          event.paymentId,
+          attemptRecorded,
         );
         return false;
       }
@@ -800,6 +845,8 @@ export class PaymentsService {
           'failed',
           'unmatched_refund_object',
           true,
+          null,
+          attemptRecorded,
         );
         return false;
       }
@@ -809,11 +856,19 @@ export class PaymentsService {
         null,
         false,
         lookup?.id ?? null,
+        attemptRecorded,
       );
       return true;
     } catch (error) {
       const code = this.operations.classifyError(error).code;
-      await this.markEventStatus(event, 'failed', code, true);
+      await this.markEventStatus(
+        event,
+        'failed',
+        code,
+        true,
+        event.paymentId,
+        attemptRecorded,
+      );
       return false;
     }
   }
@@ -1738,6 +1793,7 @@ export class PaymentsService {
     lastErrorCode: string | null,
     scheduleRetry = false,
     paymentId: string | null = event.paymentId,
+    attemptAlreadyRecorded = false,
   ) {
     const isCircuitRejected =
       status === 'failed' && lastErrorCode === 'PROVIDER_CIRCUIT_OPEN';
@@ -1756,7 +1812,9 @@ export class PaymentsService {
         });
       }
 
-      const nextAttempts = event.attemptCount;
+      const nextAttempts = !attemptAlreadyRecorded
+        ? event.attemptCount + 1
+        : event.attemptCount;
       const terminalFailure =
         status === 'failed' && nextAttempts >= this.config.maxRetryAttempts;
       const effectiveStatus = terminalFailure ? 'review_required' : status;
