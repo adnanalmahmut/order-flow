@@ -10773,6 +10773,77 @@
           }
         }
       }
+    },
+    "/api/webhooks/stripe": {
+      "post": {
+        "operationId": "StripeWebhookController_receiveStripeWebhook",
+        "parameters": [
+          {
+            "name": "stripe-signature",
+            "in": "header",
+            "description": "HMAC-SHA256 webhook signature header sent by Stripe.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StripeWebhookAckDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid webhook signature or payload",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting webhook environment or account",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Unexpected server error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Stripe webhooks unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Webhooks"
+        ]
+      }
     }
   },
   "info": {
@@ -11482,6 +11553,21 @@
           "paymentId",
           "status",
           "requestedAt"
+        ],
+        "additionalProperties": false
+      },
+      "StripeWebhookAckDto": {
+        "type": "object",
+        "properties": {
+          "received": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "received"
         ],
         "additionalProperties": false
       },

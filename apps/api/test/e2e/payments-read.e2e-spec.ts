@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { getDrizzleToken } from '@nestjs/drizzle';
+import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
@@ -34,6 +35,9 @@ describe('Payments read APIs & authorization (E2E)', () => {
   it('enforces customer isolation, blocks merchants, supports admin cursor pagination & filters, redacts internals, and fails closed when disabled', async () => {
     const { app } = context;
     const db = app.get<Database>(getDrizzleToken());
+    await db.execute(
+      sql`TRUNCATE TABLE payment_provider_events, payment_gateway_operations, payment_refunds, payments`,
+    );
     const ordersFacade = app.get(OrdersFacade);
     const inventoryService = app.get(InventoryService);
     const http = request(app.getHttpServer());
