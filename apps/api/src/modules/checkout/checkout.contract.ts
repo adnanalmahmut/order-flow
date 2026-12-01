@@ -13,3 +13,9 @@ export interface ConfirmPaidCheckoutResult {
   currency: 'USD';
   confirmedAt: string;
 }
+
+export interface ExpireCheckoutResult {
+  checkoutId: string;
+  status: 'pending_payment' | 'confirmed' | 'cancelled' | 'expired';
+  expiredNow: boolean;
+}

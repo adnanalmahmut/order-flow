@@ -31,7 +31,7 @@ afterAll(async () => {
 });
 
 describe('Payments read APIs & authorization (E2E)', () => {
-  it('enforces customer isolation, blocks merchants, supports admin cursor pagination & filters, redacts internals, and exposes no charge route yet', async () => {
+  it('enforces customer isolation, blocks merchants, supports admin cursor pagination & filters, redacts internals, and fails closed when disabled', async () => {
     const { app } = context;
     const db = app.get<Database>(getDrizzleToken());
     const ordersFacade = app.get(OrdersFacade);
@@ -216,13 +216,14 @@ describe('Payments read APIs & authorization (E2E)', () => {
       .set('Cookie', customerA.cookies)
       .expect(403);
 
-    // No payment initiation endpoint is exposed in Stage 01.
-    await http
+    // Payment initiation fails closed with 503 when PAYMENTS_PROVIDER=disabled.
+    const disabledInit = await http
       .post(`/api/v1/checkouts/${co1.id}/payment`)
       .set('Origin', TRUSTED_ORIGIN)
       .set('Cookie', customerA.cookies)
       .send({})
-      .expect(404);
+      .expect(503);
+    expect(disabledInit.body.code).toBe('SERVICE_UNAVAILABLE');
 
     // Customer A reads own payment cleanly without sensitive internals.
     const custRead = await http
