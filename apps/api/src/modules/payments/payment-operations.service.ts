@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
 import { paymentsConfig } from '../../config/index.js';
+import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import {
   PAYMENT_GATEWAY,
@@ -103,75 +104,63 @@ export class PaymentOperationsService {
     );
   }
 
-  async claimForExecution(
-    operationId: string,
+  /** The caller holds the checkout, payment and operation locks, in that order. */
+  async claimInTx(
+    tx: DatabaseTransaction,
+    op: PaymentOperationRow,
     workerId: string,
+    options: { invalidReason?: string; retrieveOnly?: boolean } = {},
   ): Promise<PaymentOperationRow | null> {
-    return this.repository.transactionWithRetry((tx) =>
-      this.repository.claimOperationById(
-        tx,
-        operationId,
-        workerId,
-        this.config.claimLeaseMs,
-        this.config.maxRetryAttempts,
-      ),
-    );
-  }
+    const now = await this.repository.readDatabaseTime(tx);
+    const due =
+      op.status === 'in_progress'
+        ? op.claimUntil !== null && op.claimUntil <= now
+        : (op.status === 'pending' || op.status === 'uncertain') &&
+          (op.nextAttemptAt === null || op.nextAttemptAt <= now);
+    if (!due) return null;
 
-  async escalateOperationReview(
-    checkoutId: string,
-    paymentId: string,
-    operationId: string,
-    expectedFence: number,
-    reviewReasonCode: string,
-  ): Promise<boolean> {
-    const updated = await this.repository.transactionWithRetry(async (tx) => {
-      await this.orders.lockCheckout(tx, checkoutId);
-      const lockedPayment = await this.repository.lockPaymentByCheckoutId(
+    const exhausted = op.attemptCount >= this.config.maxRetryAttempts;
+    const reason =
+      options.invalidReason ??
+      (exhausted
+        ? 'operation_attempts_exhausted'
+        : !options.retrieveOnly && !this.canReplayOperation(op, now)
+          ? op.operationType + '_replay_window_expired'
+          : null);
+    if (reason) {
+      const updated = await this.repository.updateOperationWithFence(
         tx,
-        checkoutId,
-      );
-      if (!lockedPayment || lockedPayment.id !== paymentId) {
-        return false;
-      }
-
-      const dbNow = await this.repository.readDatabaseTime(tx);
-      const patchedOp = await this.repository.updateOperationWithFence(
-        tx,
-        operationId,
-        expectedFence,
+        op.id,
+        op.fenceToken,
         {
           status: 'review_required',
+          fenceToken: op.fenceToken + 1,
           claimOwner: null,
           claimUntil: null,
           nextAttemptAt: null,
-          lastErrorCode: reviewReasonCode,
-          updatedAt: dbNow,
+          lastErrorCode: reason,
+          updatedAt: now,
         },
       );
-      if (!patchedOp) {
-        return false;
+      if (updated) {
+        await this.repository.updatePayment(tx, op.paymentId, {
+          reviewRequired: true,
+          reviewReasonCode: reason,
+          nextReconcileAt: null,
+          updatedAt: now,
+        });
       }
-
-      await this.repository.updatePayment(tx, paymentId, {
-        reviewRequired: true,
-        reviewReasonCode,
-        nextReconcileAt: null,
-        updatedAt: dbNow,
-      });
-      return true;
-    });
-
-    if (updated) {
-      this.logger.warn({
-        event: 'payment_review_required',
-        paymentId,
-        checkoutId,
-        provider: this.gateway.provider,
-        outcome: reviewReasonCode,
-      });
+      return null;
     }
-    return updated;
+    return this.repository.updateOperationWithFence(tx, op.id, op.fenceToken, {
+      status: 'in_progress',
+      attemptCount: op.attemptCount + 1,
+      firstAttemptAt: op.firstAttemptAt ?? now,
+      claimOwner: workerId,
+      claimUntil: new Date(now.getTime() + this.config.claimLeaseMs),
+      fenceToken: op.fenceToken + 1,
+      updatedAt: now,
+    });
   }
 
   async recordOperationFailure(
@@ -193,8 +182,13 @@ export class PaymentOperationsService {
         return { stale: true, escalated: false };
       }
 
-      const op = await this.repository.readOperationById(tx, operationId);
-      if (!op || op.fenceToken !== expectedFence) {
+      const op = await this.repository.lockOperationById(tx, operationId);
+      if (
+        !op ||
+        op.paymentId !== paymentId ||
+        op.status !== 'in_progress' ||
+        op.fenceToken !== expectedFence
+      ) {
         return { stale: true, escalated: false };
       }
 
@@ -203,9 +197,12 @@ export class PaymentOperationsService {
         classified.retryable && this.canReplayOperation(op, dbNow);
 
       if (!canRetry) {
-        const nextStatus = classified.uncertain
-          ? 'review_required'
-          : 'failed_terminal';
+        const nextStatus =
+          classified.uncertain ||
+          classified.retryable ||
+          op.operationType === 'create_compensating_refund'
+            ? 'review_required'
+            : 'failed_terminal';
         const patched = await this.repository.updateOperationWithFence(
           tx,
           operationId,

@@ -12,7 +12,6 @@ import { ApiHeader, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
 import type { Request } from 'express';
-import { getRequestId } from '../../common/http/request-id.js';
 import { ApiProblemResponses } from '../../openapi/problem-responses.js';
 import { PaymentsException } from './payments.exception.js';
 import { stripeWebhookAckSchema } from './payments.schemas.js';
@@ -47,10 +46,6 @@ export class StripeWebhookController {
       throw new PaymentsException('PAYMENT_WEBHOOK_SIGNATURE_INVALID');
     }
 
-    return this.service.handleStripeWebhook(
-      req.rawBody,
-      signature,
-      getRequestId(req),
-    );
+    return this.service.handleStripeWebhook(req.rawBody, signature);
   }
 }

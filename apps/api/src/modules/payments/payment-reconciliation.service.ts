@@ -12,6 +12,8 @@ import { paymentsConfig } from '../../config/index.js';
 import { OrdersFacade } from '../orders/orders.facade.js';
 import {
   PAYMENT_GATEWAY,
+  type GatewayPaymentObservation,
+  type GatewayRefundObservation,
   type PaymentGateway,
   PaymentGatewayError,
 } from './gateways/payment-gateway.contract.js';
@@ -100,11 +102,12 @@ export class PaymentReconciliationService
   }
 
   private async executeSweep(maxBatch: number): Promise<number> {
-    if (this.config.provider === 'disabled') {
-      return 0;
-    }
-
     let workCount = 0;
+    for (const { id } of await this.repository.listDueVerifications(maxBatch)) {
+      if (this.stopped) break;
+      if (await this.verifyAdminRequest(id)) workCount++;
+    }
+    if (this.config.provider === 'disabled') return workCount;
 
     // 1. Drain unprocessed provider events first.
     const eventIds = await this.repository.listDuePendingEventIds(
@@ -151,11 +154,119 @@ export class PaymentReconciliationService
       const progressed = await this.refunds.reconcileKnownRefund(
         item.paymentId,
         item.providerRefundId,
+        item.provider,
+        item.providerScope,
       );
       if (progressed) workCount += 1;
     }
 
     return workCount;
+  }
+
+  private async verifyAdminRequest(paymentId: string): Promise<boolean> {
+    const claim = await this.repository.claimVerification(
+      paymentId,
+      this.workerId,
+      this.config.claimLeaseMs,
+    );
+    if (!claim) return false;
+
+    let intent: GatewayPaymentObservation | null = null;
+    let refund: GatewayRefundObservation | null = null;
+    let reason: string | null = null;
+    let retry = false;
+    const scope = {
+      provider: claim.provider,
+      providerScope: claim.providerScope,
+    };
+    if (claim.verificationAttempts > this.config.maxRetryAttempts) {
+      reason = 'verification_attempts_exhausted';
+    } else if (
+      claim.provider !== this.gateway.provider ||
+      claim.providerScope !== this.gateway.providerScope
+    ) {
+      reason = 'provider_scope_mismatch';
+    } else if (!claim.providerPaymentId) {
+      reason = 'provider_payment_unbound';
+    } else {
+      const providerPaymentId = claim.providerPaymentId;
+      try {
+        intent = await this.operations.runWithTimeout(() =>
+          this.gateway.retrievePaymentIntent({
+            ...scope,
+            providerPaymentId,
+          }),
+        );
+        reason = this.payments.detectPaymentMismatch(claim, intent);
+        const local = await this.repository.readRefundByPaymentId(
+          this.repository.executor,
+          paymentId,
+        );
+        if (!reason && local?.providerRefundId) {
+          const providerRefundId = local.providerRefundId;
+          refund = await this.operations.runWithTimeout(() =>
+            this.gateway.retrieveRefund({ ...scope, providerRefundId }),
+          );
+        }
+      } catch (error) {
+        const failure = this.operations.classifyError(error);
+        reason = failure.code;
+        retry =
+          (failure.retryable || failure.uncertain) &&
+          claim.verificationAttempts < this.config.maxRetryAttempts;
+      }
+    }
+
+    return this.repository.transactionWithRetry(async (tx) => {
+      const current = await this.repository.lockPaymentByCheckoutId(
+        tx,
+        claim.checkoutId,
+      );
+      if (
+        !current ||
+        current.verificationStatus !== 'running' ||
+        current.reconcileFenceToken !== claim.reconcileFenceToken
+      )
+        return false;
+      const local = await this.repository.lockRefundByPaymentId(tx, current.id);
+      const now = await this.repository.readDatabaseTime(tx);
+      if (!reason && intent) {
+        reason = this.payments.detectPaymentMismatch(current, intent);
+        if (!reason && current.collectionStatus !== intent.collectionStatus)
+          reason = 'collection_status_mismatch';
+        if (!reason && local) {
+          reason = refund
+            ? this.refunds.detectRefundMismatch(current, local, refund)
+            : 'provider_refund_unverified';
+          if (!reason && refund?.status !== local.status)
+            reason = 'refund_status_mismatch';
+        }
+      }
+      // The request records read-only findings. Only ordinary orchestration may change financial state.
+      await this.repository.updatePayment(tx, current.id, {
+        verificationStatus: retry
+          ? 'queued'
+          : reason
+            ? 'review_required'
+            : 'verified',
+        verificationDueAt: retry
+          ? new Date(
+              now.getTime() + computeBackoffMs(current.verificationAttempts),
+            )
+          : null,
+        verificationReason: reason,
+        verificationCompletedAt: retry ? null : now,
+        reconcileClaimOwner: null,
+        observedCollectionStatus:
+          intent?.collectionStatus ?? current.observedCollectionStatus,
+        observedRefundStatus: refund?.status ?? current.observedRefundStatus,
+        ...(!retry && reason && !current.reviewRequired
+          ? { reviewRequired: true, reviewReasonCode: reason }
+          : {}),
+        updatedAt: now,
+      });
+      return true;
+    });
   }
 
   private async drainDueOperations(
@@ -213,10 +324,6 @@ export class PaymentReconciliationService
     );
     if (!lookup) return false;
 
-    const currentDbNow = await this.repository.readDatabaseTime(
-      this.repository.executor,
-    );
-
     const prep = await this.repository.transactionWithRetry(async (tx) => {
       const checkout = await this.orders.lockCheckout(tx, lookup.checkoutId);
       const payment = await this.repository.lockPaymentByCheckoutId(
@@ -236,7 +343,38 @@ export class PaymentReconciliationService
         return { kind: 'skip' as const };
       }
 
+      const dbNow = await this.repository.readDatabaseTime(tx);
+      const neverSent = op.attemptCount === 0 && op.status === 'pending';
+      if (
+        neverSent &&
+        !payment.providerPaymentId &&
+        (checkout.status === 'cancelled' ||
+          checkout.status === 'expired' ||
+          (checkout.status === 'pending_payment' &&
+            checkout.reservationExpiresAt <= dbNow))
+      ) {
+        const completed = await this.repository.updateOperationWithFence(
+          tx,
+          op.id,
+          op.fenceToken,
+          {
+            status: 'failed_terminal',
+            lastErrorCode: 'checkout_not_payable',
+            nextAttemptAt: null,
+            updatedAt: dbNow,
+          },
+        );
+        if (!completed) return { kind: 'skip' as const };
+        await this.repository.updatePayment(tx, payment.id, {
+          collectionStatus: 'cancelled',
+          cancelledAt: dbNow,
+          nextReconcileAt: null,
+          updatedAt: dbNow,
+        });
+        return { kind: 'skip' as const };
+      }
       if (payment.providerPaymentId) {
+        // The durable binding proves create succeeded even when its worker lost the response.
         await this.repository.updateOperationWithFence(
           tx,
           op.id,
@@ -247,55 +385,32 @@ export class PaymentReconciliationService
             claimUntil: null,
             nextAttemptAt: null,
             lastErrorCode: null,
-            updatedAt: currentDbNow,
+            updatedAt: dbNow,
           },
         );
         return { kind: 'skip' as const };
       }
-
-      if (
-        payment.provider !== this.gateway.provider ||
-        payment.providerScope !== this.gateway.providerScope
-      ) {
-        return {
-          kind: 'review' as const,
-          fenceToken: op.fenceToken,
-          reason: 'provider_scope_mismatch',
-        };
-      }
-
-      if (!this.operations.canReplayOperation(op, currentDbNow)) {
-        return {
-          kind: 'review' as const,
-          fenceToken: op.fenceToken,
-          reason: 'create_intent_replay_window_expired',
-        };
-      }
-
-      return { kind: 'claim' as const, payment };
+      const claimed = await this.operations.claimInTx(tx, op, this.workerId, {
+        invalidReason:
+          payment.provider !== this.gateway.provider ||
+          payment.providerScope !== this.gateway.providerScope
+            ? 'provider_scope_mismatch'
+            : payment.reviewRequired
+              ? 'payment_review_required'
+              : undefined,
+      });
+      return claimed
+        ? { kind: 'claim' as const, payment, claimed }
+        : { kind: 'skip' as const };
     });
 
     if (prep.kind === 'skip') return false;
-    if (prep.kind === 'review') {
-      await this.operations.escalateOperationReview(
-        lookup.checkoutId,
-        lookup.id,
-        operationId,
-        prep.fenceToken,
-        prep.reason,
-      );
-      return false;
-    }
-
-    const claimed = await this.operations.claimForExecution(
-      operationId,
-      this.workerId,
-    );
-    if (!claimed) return false;
-
+    const { claimed } = prep;
     try {
       const obs = await this.operations.runWithTimeout(() =>
         this.gateway.createPaymentIntent({
+          provider: prep.payment.provider,
+          providerScope: prep.payment.providerScope,
           paymentId: prep.payment.id,
           checkoutId: prep.payment.checkoutId,
           customerUserId: prep.payment.customerUserId,
@@ -391,13 +506,16 @@ export class PaymentReconciliationService
 
       if (
         payment.collectionStatus === 'captured' &&
-        payment.applicationStatus === 'applied'
+        payment.applicationStatus !== 'pending'
       ) {
         return { kind: 'skip' as const };
       }
 
       return {
+        version: await this.repository.readPaymentVersion(tx, paymentId),
         kind: 'poll' as const,
+        provider: payment.provider,
+        providerScope: payment.providerScope,
         providerPaymentId: payment.providerPaymentId,
         checkoutNonPayable,
       };
@@ -409,15 +527,19 @@ export class PaymentReconciliationService
     try {
       const obs = await this.operations.runWithTimeout(() =>
         this.gateway.retrievePaymentIntent({
+          provider: prep.provider,
+          providerScope: prep.providerScope,
           providerPaymentId: prep.providerPaymentId,
         }),
       );
-      await this.payments.applyVerifiedPaymentObservation(obs, {
+      const applied = await this.payments.applyVerifiedPaymentObservation(obs, {
         expectedPaymentId: paymentId,
+        expectedPaymentVersion: prep.version,
         scheduleCancelIfNonPayable: true,
       });
 
       if (
+        applied.matched &&
         prep.checkoutNonPayable &&
         obs.collectionStatus !== 'captured' &&
         obs.collectionStatus !== 'cancelled'
@@ -439,7 +561,11 @@ export class PaymentReconciliationService
             tx,
             lookup.checkoutId,
           );
-          if (p) {
+          if (
+            p &&
+            prep.version ===
+              (await this.repository.readPaymentVersion(tx, paymentId))
+          ) {
             await this.repository.updatePayment(tx, p.id, {
               reviewRequired: true,
               reviewReasonCode: error.code,
@@ -456,7 +582,11 @@ export class PaymentReconciliationService
             tx,
             lookup.checkoutId,
           );
-          if (p) {
+          if (
+            p &&
+            prep.version ===
+              (await this.repository.readPaymentVersion(tx, paymentId))
+          ) {
             await this.repository.updatePayment(tx, p.id, {
               nextReconcileAt: new Date(dbNow.getTime() + computeBackoffMs(1)),
               updatedAt: dbNow,
