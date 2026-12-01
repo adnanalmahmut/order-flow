@@ -10,19 +10,24 @@ import {
 } from 'drizzle-orm/pg-core';
 import { user } from '../../infrastructure/database/schema/auth.schema.js';
 import { products } from '../catalog/catalog.tables.js';
-export const carts = pgTable('carts', {
-  id: uuid().primaryKey(),
-  userId: text('user_id')
-    .notNull()
-    .unique()
-    .references(() => user.id, { onDelete: 'cascade' }),
-  createdAt: timestamp('created_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
+export const carts = pgTable(
+  'carts',
+  {
+    id: uuid().primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .unique()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    revision: integer().notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [check('cart_revision_bounds', sql`${t.revision} >= 0`)],
+);
 export const cartItems = pgTable(
   'cart_items',
   {
