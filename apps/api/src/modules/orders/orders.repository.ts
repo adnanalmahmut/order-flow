@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
-import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, notInArray, sql } from 'drizzle-orm';
 import type { z } from 'zod';
 import type {
   Database,
@@ -170,7 +170,7 @@ export class OrdersRepository {
 
   async readDatabaseTime(executor: DatabaseExecutor): Promise<Date> {
     const [row] = await executor
-      .select({ dbNow: sql<Date | string>`now()` })
+      .select({ dbNow: sql<Date | string>`clock_timestamp()` })
       .from(sql`(select 1) as _clock`);
     if (!row) throw new Error('Failed to read database timestamp');
     return toDate(row.dbNow);
@@ -289,28 +289,13 @@ export class OrdersRepository {
     checkoutId: string,
   ): Promise<LockedCheckout | null> {
     const [row] = await tx
-      .select({
-        id: checkouts.id,
-        customerUserId: checkouts.customerUserId,
-        sourceCartId: checkouts.sourceCartId,
-        sourceCartRevision: checkouts.sourceCartRevision,
-        idempotencyKey: checkouts.idempotencyKey,
-        requestFingerprint: checkouts.requestFingerprint,
-        status: checkouts.status,
-        totalAmountMinor: checkouts.totalAmountMinor,
-        currency: checkouts.currency,
-        reservationExpiresAt: checkouts.reservationExpiresAt,
-        confirmedAt: checkouts.confirmedAt,
-        cancelledAt: checkouts.cancelledAt,
-        expiredAt: checkouts.expiredAt,
-        createdAt: checkouts.createdAt,
-        updatedAt: checkouts.updatedAt,
-        dbNow: sql<Date>`now()`,
-      })
+      .select()
       .from(checkouts)
       .where(eq(checkouts.id, checkoutId))
       .for('update');
-    return row ? mapLockedCheckout(row) : null;
+    if (!row) return null;
+    const dbNow = await this.readDatabaseTime(tx);
+    return mapLockedCheckout({ ...row, dbNow });
   }
 
   async lockNextExpiredPending(
@@ -318,29 +303,12 @@ export class OrdersRepository {
     excludeIds: readonly string[] = [],
   ): Promise<LockedCheckout | null> {
     const [row] = await tx
-      .select({
-        id: checkouts.id,
-        customerUserId: checkouts.customerUserId,
-        sourceCartId: checkouts.sourceCartId,
-        sourceCartRevision: checkouts.sourceCartRevision,
-        idempotencyKey: checkouts.idempotencyKey,
-        requestFingerprint: checkouts.requestFingerprint,
-        status: checkouts.status,
-        totalAmountMinor: checkouts.totalAmountMinor,
-        currency: checkouts.currency,
-        reservationExpiresAt: checkouts.reservationExpiresAt,
-        confirmedAt: checkouts.confirmedAt,
-        cancelledAt: checkouts.cancelledAt,
-        expiredAt: checkouts.expiredAt,
-        createdAt: checkouts.createdAt,
-        updatedAt: checkouts.updatedAt,
-        dbNow: sql<Date>`now()`,
-      })
+      .select()
       .from(checkouts)
       .where(
         and(
           eq(checkouts.status, 'pending_payment'),
-          sql`${checkouts.reservationExpiresAt} <= now()`,
+          sql`${checkouts.reservationExpiresAt} <= clock_timestamp()`,
           excludeIds.length
             ? notInArray(checkouts.id, [...excludeIds])
             : undefined,
@@ -349,7 +317,9 @@ export class OrdersRepository {
       .orderBy(asc(checkouts.reservationExpiresAt), asc(checkouts.id))
       .limit(1)
       .for('update', { skipLocked: true });
-    return row ? mapLockedCheckout(row) : null;
+    if (!row) return null;
+    const dbNow = await this.readDatabaseTime(tx);
+    return mapLockedCheckout({ ...row, dbNow });
   }
 
   async readOrderItems(
@@ -400,6 +370,12 @@ export class OrdersRepository {
         and(
           eq(checkouts.id, checkoutId),
           eq(checkouts.status, 'pending_payment'),
+          ...(toStatus === 'confirmed'
+            ? [
+                gt(checkouts.reservationExpiresAt, at),
+                sql`${checkouts.reservationExpiresAt} > clock_timestamp()`,
+              ]
+            : []),
         ),
       )
       .returning();

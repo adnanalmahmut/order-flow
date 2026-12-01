@@ -4,6 +4,11 @@ import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
+import {
+  account,
+  session,
+  user,
+} from '../../src/infrastructure/database/schema/auth.schema.js';
 import { cartItems, carts } from '../../src/modules/cart/cart.tables.js';
 import {
   inventoryItems,
@@ -167,7 +172,14 @@ describe('Multi-store checkout lifecycle & security (E2E)', () => {
     );
 
     // 8. Register customers.
-    const customer = await signup('Customer One');
+    const customerCreds = {
+      email: `customer-one-${randomUUID()}@checkout-e2e.test`,
+      password: 'Password123!',
+    };
+    const customer = await signUp(app, {
+      name: 'Customer One',
+      ...customerCreds,
+    });
     const otherCustomer = await signup('Customer Two');
 
     // Security checks before cart population.
@@ -406,5 +418,59 @@ describe('Multi-store checkout lifecycle & security (E2E)', () => {
       .set('Cookie', customer.cookies)
       .expect(200);
     expect(getAfterCancel.body.status).toBe('cancelled');
+
+    // 15. Native admin account deletion must preserve regular customers with checkout history.
+    const sessionsBeforeDelete = await db.$count(
+      session,
+      eq(session.userId, customer.userId),
+    );
+    expect(sessionsBeforeDelete).toBeGreaterThanOrEqual(1);
+
+    await http
+      .post('/api/auth/admin/remove-user')
+      .set('Origin', TRUSTED_ORIGIN)
+      .set('Cookie', adminCookies)
+      .send({ userId: customer.userId })
+      .expect(403);
+
+    await setGlobalRole(db, admin.userId, 'super_admin');
+    const superAdminCookies = await signIn(app, adminCreds);
+    const superAdminDeleteRes = await http
+      .post('/api/auth/admin/remove-user')
+      .set('Origin', TRUSTED_ORIGIN)
+      .set('Cookie', superAdminCookies)
+      .send({ userId: customer.userId });
+    expect(superAdminDeleteRes.status).toBeGreaterThanOrEqual(400);
+
+    expect(await db.$count(user, eq(user.id, customer.userId))).toBe(1);
+    expect(await db.$count(account, eq(account.userId, customer.userId))).toBe(
+      1,
+    );
+    expect(await db.$count(session, eq(session.userId, customer.userId))).toBe(
+      sessionsBeforeDelete,
+    );
+    expect(await db.$count(checkouts, eq(checkouts.id, checkoutId))).toBe(1);
+    expect(
+      await db.$count(storeOrders, eq(storeOrders.checkoutId, checkoutId)),
+    ).toBe(2);
+    expect(
+      await db.$count(orderItems, eq(orderItems.checkoutId, checkoutId)),
+    ).toBe(2);
+    expect(
+      await db.$count(
+        inventoryReservations,
+        eq(inventoryReservations.checkoutId, checkoutId),
+      ),
+    ).toBe(2);
+
+    await http
+      .get('/api/v1/checkouts')
+      .set('Cookie', customer.cookies)
+      .expect(200);
+    const freshCustomerCookies = await signIn(app, customerCreds);
+    await http
+      .get('/api/v1/checkouts')
+      .set('Cookie', freshCustomerCookies)
+      .expect(200);
   });
 });
