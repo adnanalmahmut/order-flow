@@ -161,13 +161,19 @@ module.exports = {
       },
     },
     {
+      name: 'table-cross-module-foreign-keys',
+      severity: 'error',
+      from: {path: '^apps/api/src/modules/([^/]+)/.*\\.tables\\.ts$'},
+      to: {path: '^apps/api/src/modules/(?!$1/)[^/]+/',pathNot: '\\.tables\\.ts$'},
+    },
+    {
       name: 'no-cross-module-internals',
       severity: 'error',
       comment:
         'Cross-module imports are restricted to public entrypoints (index, *.module, *.facade, *.contract, public/, contracts/, events/).',
       from: {
         path: '^apps/api/src/modules/([^/]+)/',
-        pathNot: TEST_FILE_OR_DIR,
+        pathNot: [...TEST_FILE_OR_DIR, '\\.tables\\.ts$'],
       },
       to: {
         path: '^apps/api/src/modules/(?!$1/)[^/]+/',

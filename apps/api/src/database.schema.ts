@@ -1,6 +1,9 @@
 import { defineRelations } from 'drizzle-orm';
 import * as authSchema from './infrastructure/database/schema/auth.schema.js';
 
+import { merchantApplications } from './modules/onboarding/onboarding.tables.js';
+import { stores } from './modules/stores/stores.tables.js';
+
 /**
  * Single source of truth for Drizzle schemas and relations across the application.
  *
@@ -9,6 +12,8 @@ import * as authSchema from './infrastructure/database/schema/auth.schema.js';
  */
 export const databaseSchema = {
   ...authSchema,
+  merchantApplications,
+  stores,
 };
 
 export const appRelations = defineRelations(databaseSchema, (r) => ({

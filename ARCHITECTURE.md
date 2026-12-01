@@ -45,7 +45,7 @@ OrderFlow does not mandate DDD, CQRS, or Hexagonal Architecture across every mod
 
 - Simple modules use a straightforward **Controller -> Service -> Repository** (or Registry) flow.
 - Complex modules (such as Multi-Store Checkout, Orders, or Payments) may introduce domain helpers or internal sublayers behind the same public boundary.
-- **Database Ownership:** Better Auth tables stay under `apps/api/src/infrastructure/database/schema/`. Each business module owns its own `<module>.tables.ts` file inside `apps/api/src/modules/<name>/`, while `apps/api/src/database.schema.ts` and `apps/api/drizzle.config.ts` compose schemas and relations centrally. Other modules cannot import another module's `*.tables.ts` directly.
+- **Database Ownership:** Better Auth tables stay under `apps/api/src/infrastructure/database/schema/`. Each business module owns its own `<module>.tables.ts` file inside `apps/api/src/modules/<name>/`, while `apps/api/src/database.schema.ts` and `apps/api/drizzle.config.ts` compose schemas and relations centrally. A module's table declaration may import another module's table solely to declare a foreign key. Services and repositories access other modules through their public contracts.
 - Cross-module communication goes only through explicit public entrypoints:
   - `index.ts`
   - `<module>.module.ts`

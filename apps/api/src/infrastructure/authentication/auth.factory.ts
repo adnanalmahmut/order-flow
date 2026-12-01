@@ -5,6 +5,7 @@ import {
   DEFAULT_ORG_CREATOR_ROLE,
   GLOBAL_ADMIN_ROLES,
 } from '@repo/authz-policy';
+import { APIError } from 'better-auth/api';
 import { betterAuth } from 'better-auth';
 import { admin, openAPI, organization } from 'better-auth/plugins';
 import type { PinoLogger } from 'nestjs-pino';
@@ -52,6 +53,18 @@ export function canCreateOrganization(user: {
         organization: ['create'],
       }).success,
   );
+}
+
+export function rejectOwnerChange(roles: string | string[] | null) {
+  if (
+    [roles]
+      .flat()
+      .some((role) => role?.split(',').some((name) => name.trim() === 'owner'))
+  ) {
+    throw new APIError('FORBIDDEN', {
+      message: 'Merchant ownership is immutable.',
+    });
+  }
 }
 
 export const createAuth = (
@@ -124,6 +137,24 @@ export const createAuth = (
         roles: organizationRoles,
         creatorRole: DEFAULT_ORG_CREATOR_ROLE,
         disableOrganizationDeletion: true,
+        organizationHooks: {
+          beforeCreateOrganization: async () => {
+            throw new APIError('FORBIDDEN', {
+              message: 'Merchant approval is required.',
+            });
+          },
+          beforeAddMember: async ({ member }) => rejectOwnerChange(member.role),
+          beforeRemoveMember: async ({ member }) =>
+            rejectOwnerChange(member.role),
+          beforeUpdateMemberRole: async ({ member, newRole }) => {
+            rejectOwnerChange(member.role);
+            rejectOwnerChange(newRole);
+          },
+          beforeCreateInvitation: async ({ invitation }) =>
+            rejectOwnerChange(invitation.role),
+          beforeAcceptInvitation: async ({ invitation }) =>
+            rejectOwnerChange(invitation.role),
+        },
         allowUserToCreateOrganization: (user) => canCreateOrganization(user),
       }),
 

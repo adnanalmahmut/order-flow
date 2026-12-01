@@ -130,6 +130,21 @@ describe('Architecture boundaries (dependency-cruiser)', () => {
     expect(rules).toContain('no-controller-direct-database');
   });
 
+  it('allows table declarations to reference foreign keys while blocking cross-module repository reads', () => {
+    const root = createFixtureWorkspace({
+      'apps/api/src/modules/stores/stores.tables.ts':
+        'export const stores = {};',
+      'apps/api/src/modules/onboarding/onboarding.tables.ts':
+        "import '../stores/stores.tables.js';",
+      'apps/api/src/modules/onboarding/onboarding.repository.ts':
+        "import '../stores/stores.tables.js';",
+    });
+    const result = runDepcruise(root, ['apps/api/src']);
+    expect(result.summary.violations.map((v) => v.from)).toEqual([
+      'apps/api/src/modules/onboarding/onboarding.repository.ts',
+    ]);
+  });
+
   it('blocks cross-module repository, tables, event handlers, and internal imports while allowing public facades and event contracts', () => {
     const root = createFixtureWorkspace({
       'apps/api/src/modules/catalog/catalog.repository.ts':

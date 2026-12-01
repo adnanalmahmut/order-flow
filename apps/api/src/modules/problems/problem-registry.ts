@@ -26,6 +26,58 @@ export type ProblemDirectoryResponseDto = z.infer<
 >;
 
 export const KNOWN_PROBLEMS: Record<string, ProblemDoc> = {
+  'application-not-found': {
+    slug: 'application-not-found',
+    title: 'Application Not Found',
+    status: 404,
+    description: 'Merchant application not found.',
+    possibleCauses: ['Merchant application not found.'],
+    howToFix: ['Check the application identifier or submit an application.'],
+    exampleResponse: {
+      type: '/api/v1/problems/application-not-found',
+      title: 'Application Not Found',
+      status: 404,
+      detail: 'Merchant application not found.',
+      code: 'APPLICATION_NOT_FOUND',
+      requestId: 'example-request',
+    },
+  },
+  'application-conflict': {
+    slug: 'application-conflict',
+    title: 'Application Conflict',
+    status: 409,
+    description:
+      'The application conflicts with an existing application or decision.',
+    possibleCauses: [
+      'The application conflicts with an existing application or decision.',
+    ],
+    howToFix: ['Read the current application before retrying.'],
+    exampleResponse: {
+      type: '/api/v1/problems/application-conflict',
+      title: 'Application Conflict',
+      status: 409,
+      detail:
+        'The application conflicts with an existing application or decision.',
+      code: 'APPLICATION_CONFLICT',
+      requestId: 'example-request',
+    },
+  },
+  'merchant-ineligible': {
+    slug: 'merchant-ineligible',
+    title: 'Merchant Ineligible',
+    status: 403,
+    description: 'Account is ineligible for this action.',
+    possibleCauses: ['Account is ineligible for this action.'],
+    howToFix: ['Check account eligibility and reviewer permissions.'],
+    exampleResponse: {
+      type: '/api/v1/problems/merchant-ineligible',
+      title: 'Merchant Ineligible',
+      status: 403,
+      detail: 'Account is ineligible for this action.',
+      code: 'MERCHANT_INELIGIBLE',
+      requestId: 'example-request',
+    },
+  },
   'validation-error': {
     slug: 'validation-error',
     title: 'Validation Error',

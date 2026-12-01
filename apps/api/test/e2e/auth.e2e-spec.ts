@@ -271,7 +271,7 @@ describe('Authentication & Authorization Integration (E2E)', () => {
         .expect(413);
     });
 
-    it('denies organization creation for standard users and allows only authorized platform roles', async () => {
+    it('denies native organization creation to customers and platform administrators', async () => {
       const denied = await request(app.getHttpServer())
         .post('/api/auth/organization/create')
         .set('Origin', TRUSTED_ORIGIN)
@@ -286,27 +286,12 @@ describe('Authentication & Authorization Integration (E2E)', () => {
       await setGlobalRole(db, userId, 'admin');
       const adminCookies = await signIn(app, testUser);
 
-      const created = await request(app.getHttpServer())
+      await request(app.getHttpServer())
         .post('/api/auth/organization/create')
         .set('Origin', TRUSTED_ORIGIN)
         .set('Cookie', adminCookies)
         .send({ name: 'Auth E2E organization', slug: 'auth-e2e-organization' })
-        .expect(200);
-
-      const response = await request(app.getHttpServer())
-        .get('/api/auth/organization/get-full-organization')
-        .query({ organizationId: created.body.id })
-        .set('Cookie', adminCookies)
-        .expect(200);
-
-      expect(response.body.members).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            role: 'owner',
-            user: expect.objectContaining({ email: testUser.email }),
-          }),
-        ]),
-      );
+        .expect(403);
 
       await setGlobalRole(db, userId, 'user');
     });

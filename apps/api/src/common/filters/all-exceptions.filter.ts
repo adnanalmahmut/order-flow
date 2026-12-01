@@ -118,7 +118,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
     this.logger.error(
       {
         err:
-          exception instanceof Error ? exception : new Error(String(exception)),
+          exception instanceof Error && 'query' in exception
+            ? new Error('Database operation failed')
+            : exception instanceof Error
+              ? exception
+              : new Error(String(exception)),
         requestId,
         method: request.method,
         path: request.path,
