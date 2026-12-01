@@ -1,0 +1,2658 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "d9285464-63e6-423f-89da-65383b78effd",
+  "prevIds": [
+    "927fdb0e-918b-48a8-b69d-cf3ab54240bd"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "payment_gateway_operations"
+      ],
+      "writes": [
+        "s|tbl|public.payment_gateway_operations",
+        "n|tbl|public.payment_gateway_operations",
+        "e|tbl|public.payment_gateway_operations",
+        "n|rel|public.payment_gateway_operations",
+        "n|type|public.payment_gateway_operations",
+        "n|rel|public.payment_gateway_operations_pkey",
+        "n|rel|public.payment_gateway_op_logical_unique",
+        "n|rel|public.payment_gateway_op_idempotency_key_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "payment_provider_events"
+      ],
+      "writes": [
+        "s|tbl|public.payment_provider_events",
+        "n|tbl|public.payment_provider_events",
+        "e|tbl|public.payment_provider_events",
+        "n|rel|public.payment_provider_events",
+        "n|type|public.payment_provider_events",
+        "n|rel|public.payment_provider_events_pkey",
+        "n|rel|public.payment_provider_event_identity_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "payment_refunds"
+      ],
+      "writes": [
+        "s|tbl|public.payment_refunds",
+        "n|tbl|public.payment_refunds",
+        "e|tbl|public.payment_refunds",
+        "n|rel|public.payment_refunds",
+        "n|type|public.payment_refunds",
+        "n|rel|public.payment_refunds_pkey",
+        "n|rel|public.payment_refund_payment_unique",
+        "n|rel|public.payment_refund_payment_pair_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "payments"
+      ],
+      "writes": [
+        "s|tbl|public.payments",
+        "n|tbl|public.payments",
+        "e|tbl|public.payments",
+        "n|rel|public.payments",
+        "n|type|public.payments",
+        "n|rel|public.payments_pkey",
+        "n|rel|public.payment_checkout_unique",
+        "n|rel|public.payment_refund_key"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_unique",
+      "statementTarget": [
+        "table",
+        "public",
+        "checkouts"
+      ],
+      "writes": [
+        "s|uq|public.checkouts.checkout_payment_key",
+        "n|uq|public.checkouts.checkout_payment_key",
+        "e|uq|public.checkouts.checkout_payment_key",
+        "n|con|public.checkouts.checkout_payment_key",
+        "n|rel|public.checkout_payment_key"
+      ],
+      "reads": [
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.checkouts.id",
+        "n|col|public.checkouts.customer_user_id",
+        "n|col|public.checkouts.total_amount_minor",
+        "n|col|public.checkouts.currency"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payment_gateway_operations",
+        "payment_gateway_op_due_idx"
+      ],
+      "writes": [
+        "s|idx|public.payment_gateway_op_due_idx",
+        "n|idx|public.payment_gateway_op_due_idx",
+        "e|idx|public.payment_gateway_op_due_idx",
+        "n|rel|public.payment_gateway_op_due_idx"
+      ],
+      "reads": [
+        "n|tbl|public.payment_gateway_operations",
+        "n|sch|public",
+        "n|col|public.payment_gateway_operations.status",
+        "n|col|public.payment_gateway_operations.next_attempt_at",
+        "n|col|public.payment_gateway_operations.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payment_provider_events",
+        "payment_provider_event_pending_idx"
+      ],
+      "writes": [
+        "s|idx|public.payment_provider_event_pending_idx",
+        "n|idx|public.payment_provider_event_pending_idx",
+        "e|idx|public.payment_provider_event_pending_idx",
+        "n|rel|public.payment_provider_event_pending_idx"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public",
+        "n|col|public.payment_provider_events.processing_status",
+        "n|col|public.payment_provider_events.next_attempt_at",
+        "n|col|public.payment_provider_events.received_at",
+        "n|col|public.payment_provider_events.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payment_provider_events",
+        "payment_provider_event_payment_idx"
+      ],
+      "writes": [
+        "s|idx|public.payment_provider_event_payment_idx",
+        "n|idx|public.payment_provider_event_payment_idx",
+        "e|idx|public.payment_provider_event_payment_idx",
+        "n|rel|public.payment_provider_event_payment_idx"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public",
+        "n|col|public.payment_provider_events.payment_id",
+        "n|col|public.payment_provider_events.received_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payment_provider_events",
+        "payment_provider_event_object_idx"
+      ],
+      "writes": [
+        "s|idx|public.payment_provider_event_object_idx",
+        "n|idx|public.payment_provider_event_object_idx",
+        "e|idx|public.payment_provider_event_object_idx",
+        "n|rel|public.payment_provider_event_object_idx"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public",
+        "n|col|public.payment_provider_events.provider",
+        "n|col|public.payment_provider_events.provider_scope",
+        "n|col|public.payment_provider_events.provider_object_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payment_refunds",
+        "payment_refund_provider_id_unique"
+      ],
+      "writes": [
+        "s|idx|public.payment_refund_provider_id_unique",
+        "n|idx|public.payment_refund_provider_id_unique",
+        "e|idx|public.payment_refund_provider_id_unique",
+        "n|rel|public.payment_refund_provider_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.payment_refunds",
+        "n|sch|public",
+        "n|col|public.payment_refunds.provider",
+        "n|col|public.payment_refunds.provider_scope",
+        "n|col|public.payment_refunds.provider_refund_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payments",
+        "payment_provider_payment_id_unique"
+      ],
+      "writes": [
+        "s|idx|public.payment_provider_payment_id_unique",
+        "n|idx|public.payment_provider_payment_id_unique",
+        "e|idx|public.payment_provider_payment_id_unique",
+        "n|rel|public.payment_provider_payment_id_unique"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payments.provider",
+        "n|col|public.payments.provider_scope",
+        "n|col|public.payments.provider_payment_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payments",
+        "payment_created_page"
+      ],
+      "writes": [
+        "s|idx|public.payment_created_page",
+        "n|idx|public.payment_created_page",
+        "e|idx|public.payment_created_page",
+        "n|rel|public.payment_created_page"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payments.created_at",
+        "n|col|public.payments.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payments",
+        "payment_collection_status_page"
+      ],
+      "writes": [
+        "s|idx|public.payment_collection_status_page",
+        "n|idx|public.payment_collection_status_page",
+        "e|idx|public.payment_collection_status_page",
+        "n|rel|public.payment_collection_status_page"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payments.collection_status",
+        "n|col|public.payments.created_at",
+        "n|col|public.payments.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payments",
+        "payment_application_status_page"
+      ],
+      "writes": [
+        "s|idx|public.payment_application_status_page",
+        "n|idx|public.payment_application_status_page",
+        "e|idx|public.payment_application_status_page",
+        "n|rel|public.payment_application_status_page"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payments.application_status",
+        "n|col|public.payments.created_at",
+        "n|col|public.payments.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payments",
+        "payment_review_required_page"
+      ],
+      "writes": [
+        "s|idx|public.payment_review_required_page",
+        "n|idx|public.payment_review_required_page",
+        "e|idx|public.payment_review_required_page",
+        "n|rel|public.payment_review_required_page"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payments.review_required",
+        "n|col|public.payments.created_at",
+        "n|col|public.payments.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "payments",
+        "payment_reconcile_due_idx"
+      ],
+      "writes": [
+        "s|idx|public.payment_reconcile_due_idx",
+        "n|idx|public.payment_reconcile_due_idx",
+        "e|idx|public.payment_reconcile_due_idx",
+        "n|rel|public.payment_reconcile_due_idx"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payments.next_reconcile_at",
+        "n|col|public.payments.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "payment_gateway_operations"
+      ],
+      "writes": [
+        "s|fk|public.payment_gateway_operations.payment_gateway_operations_payment_id_payments_id_fkey",
+        "n|fk|public.payment_gateway_operations.payment_gateway_operations_payment_id_payments_id_fkey",
+        "e|fk|public.payment_gateway_operations.payment_gateway_operations_payment_id_payments_id_fkey",
+        "n|con|public.payment_gateway_operations.payment_gateway_operations_payment_id_payments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.payment_gateway_operations",
+        "n|sch|public",
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payment_gateway_operations.payment_id",
+        "n|col|public.payments.id",
+        "e|uniqueness|public.payments.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "payment_gateway_operations"
+      ],
+      "writes": [
+        "s|fk|public.payment_gateway_operations.payment_gateway_op_refund_fk",
+        "n|fk|public.payment_gateway_operations.payment_gateway_op_refund_fk",
+        "e|fk|public.payment_gateway_operations.payment_gateway_op_refund_fk",
+        "n|con|public.payment_gateway_operations.payment_gateway_op_refund_fk"
+      ],
+      "reads": [
+        "n|tbl|public.payment_gateway_operations",
+        "n|sch|public",
+        "n|tbl|public.payment_refunds",
+        "n|sch|public",
+        "n|col|public.payment_gateway_operations.refund_id",
+        "n|col|public.payment_gateway_operations.payment_id",
+        "n|col|public.payment_refunds.id",
+        "n|col|public.payment_refunds.payment_id",
+        "e|uniqueness|public.payment_refunds.id.payment_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "payment_provider_events"
+      ],
+      "writes": [
+        "s|fk|public.payment_provider_events.payment_provider_events_payment_id_payments_id_fkey",
+        "n|fk|public.payment_provider_events.payment_provider_events_payment_id_payments_id_fkey",
+        "e|fk|public.payment_provider_events.payment_provider_events_payment_id_payments_id_fkey",
+        "n|con|public.payment_provider_events.payment_provider_events_payment_id_payments_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.payment_provider_events",
+        "n|sch|public",
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payment_provider_events.payment_id",
+        "n|col|public.payments.id",
+        "e|uniqueness|public.payments.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "payment_refunds"
+      ],
+      "writes": [
+        "s|fk|public.payment_refunds.payment_refund_payment_fk",
+        "n|fk|public.payment_refunds.payment_refund_payment_fk",
+        "e|fk|public.payment_refunds.payment_refund_payment_fk",
+        "n|con|public.payment_refunds.payment_refund_payment_fk"
+      ],
+      "reads": [
+        "n|tbl|public.payment_refunds",
+        "n|sch|public",
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|col|public.payment_refunds.payment_id",
+        "n|col|public.payment_refunds.provider",
+        "n|col|public.payment_refunds.provider_scope",
+        "n|col|public.payment_refunds.amount_minor",
+        "n|col|public.payment_refunds.currency",
+        "n|col|public.payments.id",
+        "n|col|public.payments.provider",
+        "n|col|public.payments.provider_scope",
+        "n|col|public.payments.expected_amount_minor",
+        "n|col|public.payments.currency",
+        "e|uniqueness|public.payments.currency.expected_amount_minor.id.provider.provider_scope"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "payments"
+      ],
+      "writes": [
+        "s|fk|public.payments.payments_customer_user_id_user_id_fkey",
+        "n|fk|public.payments.payments_customer_user_id_user_id_fkey",
+        "e|fk|public.payments.payments_customer_user_id_user_id_fkey",
+        "n|con|public.payments.payments_customer_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|tbl|auth.user",
+        "n|sch|auth",
+        "n|col|public.payments.customer_user_id",
+        "n|col|auth.user.id",
+        "e|uniqueness|auth.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "payments"
+      ],
+      "writes": [
+        "s|fk|public.payments.payment_checkout_fk",
+        "n|fk|public.payments.payment_checkout_fk",
+        "e|fk|public.payments.payment_checkout_fk",
+        "n|con|public.payments.payment_checkout_fk"
+      ],
+      "reads": [
+        "n|tbl|public.payments",
+        "n|sch|public",
+        "n|tbl|public.checkouts",
+        "n|sch|public",
+        "n|col|public.payments.checkout_id",
+        "n|col|public.payments.customer_user_id",
+        "n|col|public.payments.expected_amount_minor",
+        "n|col|public.payments.currency",
+        "n|col|public.checkouts.id",
+        "n|col|public.checkouts.customer_user_id",
+        "n|col|public.checkouts.total_amount_minor",
+        "n|col|public.checkouts.currency",
+        "e|uniqueness|public.checkouts.currency.customer_user_id.id.total_amount_minor"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "payment_gateway_operations",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "payment_provider_events",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "payment_refunds",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "payments",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "operation_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "refund_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "idempotency_key",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "request_fingerprint",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'pending'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "attempt_count",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "first_attempt_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "next_attempt_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "claim_owner",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "claim_until",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "fence_token",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "last_error_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "provider_scope",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "provider_event_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "event_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "provider_object_type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "provider_object_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "correlation_payment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "correlation_checkout_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "processing_status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'received'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "attempt_count",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "next_attempt_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "last_error_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "received_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "processed_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "provider_scope",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "provider_refund_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "amount_minor",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "currency",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'USD'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "compensation_reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'requested'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "failure_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "succeeded_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "checkout_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "customer_user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "provider",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "provider_scope",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "provider_payment_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "expected_amount_minor",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "currency",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'USD'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "collection_status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'provisioning'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "application_status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'pending'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "captured_amount_minor",
+        "type": "bigint",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "captured_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "applied_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "cancelled_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "rejection_reason_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "review_required",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "false",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "review_reason_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "reconciliation_requested_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "next_reconcile_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "reconcile_claim_owner",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "reconcile_claim_until",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "reconcile_fence_token",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_due_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "next_attempt_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"status\" in ('pending', 'in_progress', 'uncertain')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_pending_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "processing_status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "next_attempt_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "received_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"processing_status\" in ('received', 'failed')",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_payment_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "payment_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "received_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"payment_id\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_object_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "provider",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "provider_scope",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "provider_object_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_provider_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "provider",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "provider_scope",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "provider_refund_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"provider_refund_id\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_provider_payment_id_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "provider",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "provider_scope",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "provider_payment_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"provider_payment_id\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_created_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_collection_status_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "collection_status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_application_status_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "application_status",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_review_required_page",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "review_required",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": false,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_reconcile_due_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "next_reconcile_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"next_reconcile_at\" is not null",
+        "with": "",
+        "method": "btree",
+        "concurrently": false,
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_operations_payment_id_payments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "payment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "payments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_refund_fk",
+        "nameExplicit": true,
+        "columns": [
+          "refund_id",
+          "payment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "payment_refunds",
+        "columnsTo": [
+          "id",
+          "payment_id"
+        ],
+        "onUpdate": "RESTRICT",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_events_payment_id_payments_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "payment_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "payments",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_payment_fk",
+        "nameExplicit": true,
+        "columns": [
+          "payment_id",
+          "provider",
+          "provider_scope",
+          "amount_minor",
+          "currency"
+        ],
+        "schemaTo": "public",
+        "tableTo": "payments",
+        "columnsTo": [
+          "id",
+          "provider",
+          "provider_scope",
+          "expected_amount_minor",
+          "currency"
+        ],
+        "onUpdate": "RESTRICT",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payments_customer_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "customer_user_id"
+        ],
+        "schemaTo": "auth",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_checkout_fk",
+        "nameExplicit": true,
+        "columns": [
+          "checkout_id",
+          "customer_user_id",
+          "expected_amount_minor",
+          "currency"
+        ],
+        "schemaTo": "public",
+        "tableTo": "checkouts",
+        "columnsTo": [
+          "id",
+          "customer_user_id",
+          "total_amount_minor",
+          "currency"
+        ],
+        "onUpdate": "RESTRICT",
+        "onDelete": "RESTRICT",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_operations_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_events_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refunds_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payments_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "checkouts",
+        "name": "checkout_payment_key",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "customer_user_id",
+          "total_amount_minor",
+          "currency"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_logical_unique",
+        "nameExplicit": true,
+        "columns": [
+          "payment_id",
+          "operation_type"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_idempotency_key_unique",
+        "nameExplicit": true,
+        "columns": [
+          "idempotency_key"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_identity_unique",
+        "nameExplicit": true,
+        "columns": [
+          "provider",
+          "provider_scope",
+          "provider_event_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_payment_unique",
+        "nameExplicit": true,
+        "columns": [
+          "payment_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_payment_pair_key",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "payment_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_checkout_unique",
+        "nameExplicit": true,
+        "columns": [
+          "checkout_id"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_refund_key",
+        "nameExplicit": true,
+        "columns": [
+          "id",
+          "provider",
+          "provider_scope",
+          "expected_amount_minor",
+          "currency"
+        ],
+        "nullsNotDistinct": false,
+        "entityType": "uniques"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_type_valid",
+        "value": "\"operation_type\" in ('create_intent', 'cancel_intent', 'create_compensating_refund')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_status_valid",
+        "value": "\"status\" in ('pending', 'in_progress', 'succeeded', 'uncertain', 'failed_terminal', 'review_required')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_refund_link",
+        "value": "(\"operation_type\" = 'create_compensating_refund' and \"refund_id\" is not null) or (\"operation_type\" <> 'create_compensating_refund' and \"refund_id\" is null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_keys_non_empty",
+        "value": "length(trim(\"idempotency_key\")) > 0 and length(trim(\"request_fingerprint\")) > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_counts_valid",
+        "value": "\"attempt_count\" >= 0 and \"fence_token\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_gateway_operations",
+        "name": "payment_gateway_op_first_attempt_consistent",
+        "value": "(\"attempt_count\" = 0 and \"first_attempt_at\" is null) or (\"attempt_count\" > 0 and \"first_attempt_at\" is not null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_provider_valid",
+        "value": "\"provider\" in ('simulated', 'stripe_test')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_object_type_valid",
+        "value": "\"provider_object_type\" in ('payment_intent', 'refund', 'other')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_status_valid",
+        "value": "\"processing_status\" in ('received', 'processed', 'ignored', 'failed', 'review_required')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_strings_non_empty",
+        "value": "length(trim(\"provider_scope\")) > 0 and length(trim(\"provider_event_id\")) > 0 and length(trim(\"event_type\")) > 0 and length(trim(\"provider_object_id\")) > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_attempt_non_negative",
+        "value": "\"attempt_count\" >= 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_provider_events",
+        "name": "payment_provider_event_processed_at_consistent",
+        "value": "(\"processing_status\" in ('processed', 'ignored') and \"processed_at\" is not null) or (\"processing_status\" in ('received', 'failed', 'review_required') and \"processed_at\" is null)",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_amount_bounds",
+        "value": "\"amount_minor\" between 50 and 99999999",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_currency_usd",
+        "value": "\"currency\" = 'USD'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_reason_valid",
+        "value": "\"compensation_reason\" in ('checkout_expired', 'checkout_cancelled')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_status_valid",
+        "value": "\"status\" in ('requested', 'processing', 'succeeded', 'failed')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_provider_id_non_empty",
+        "value": "\"provider_refund_id\" is null or length(trim(\"provider_refund_id\")) > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payment_refunds",
+        "name": "payment_refund_lifecycle_invariants",
+        "value": "\n      (\n        \"status\" = 'succeeded'\n        and \"succeeded_at\" is not null\n        and \"provider_refund_id\" is not null\n        and \"failure_code\" is null\n      )\n      or (\n        \"status\" = 'failed'\n        and \"succeeded_at\" is null\n      )\n      or (\n        \"status\" in ('requested', 'processing')\n        and \"succeeded_at\" is null\n        and \"failure_code\" is null\n      )",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_provider_valid",
+        "value": "\"provider\" in ('simulated', 'stripe_test')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_provider_scope_non_empty",
+        "value": "length(trim(\"provider_scope\")) > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_provider_payment_id_non_empty",
+        "value": "\"provider_payment_id\" is null or length(trim(\"provider_payment_id\")) > 0",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_expected_amount_bounds",
+        "value": "\"expected_amount_minor\" between 50 and 99999999",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_currency_usd",
+        "value": "\"currency\" = 'USD'",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_collection_status_valid",
+        "value": "\"collection_status\" in ('provisioning', 'awaiting_payment', 'requires_action', 'processing', 'captured', 'cancelled')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_application_status_valid",
+        "value": "\"application_status\" in ('pending', 'applied', 'rejected')",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_capture_invariants",
+        "value": "\n      (\n        \"collection_status\" = 'captured'\n        and \"captured_amount_minor\" = \"expected_amount_minor\"\n        and \"captured_at\" is not null\n        and \"cancelled_at\" is null\n        and \"provider_payment_id\" is not null\n      )\n      or (\n        \"collection_status\" = 'cancelled'\n        and \"cancelled_at\" is not null\n        and \"captured_at\" is null\n        and \"captured_amount_minor\" is null\n      )\n      or (\n        \"collection_status\" in ('provisioning', 'awaiting_payment', 'requires_action', 'processing')\n        and \"captured_at\" is null\n        and \"captured_amount_minor\" is null\n        and \"cancelled_at\" is null\n        and (\"collection_status\" = 'provisioning' or \"provider_payment_id\" is not null)\n      )",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_application_invariants",
+        "value": "\n      (\n        \"application_status\" = 'pending'\n        and \"applied_at\" is null\n        and \"rejection_reason_code\" is null\n      )\n      or (\n        \"application_status\" = 'applied'\n        and \"collection_status\" = 'captured'\n        and \"applied_at\" is not null\n        and \"rejection_reason_code\" is null\n      )\n      or (\n        \"application_status\" = 'rejected'\n        and \"collection_status\" = 'captured'\n        and \"applied_at\" is null\n        and \"rejection_reason_code\" is not null\n        and length(trim(\"rejection_reason_code\")) > 0\n      )",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_review_invariants",
+        "value": "\n      (\n        \"review_required\" = false\n        and \"review_reason_code\" is null\n      )\n      or (\n        \"review_required\" = true\n        and \"review_reason_code\" is not null\n        and length(trim(\"review_reason_code\")) > 0\n      )",
+        "entityType": "checks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "payments",
+        "name": "payment_reconcile_fence_non_negative",
+        "value": "\"reconcile_fence_token\" >= 0",
+        "entityType": "checks"
+      }
+    }
+  ]
+}
