@@ -4,7 +4,7 @@ Instructions for AI coding assistants working in the `order-flow` repository.
 
 ## Project Context
 
-- **Product:** OrderFlow — multi-store e-commerce backend (`apps/api`, NestJS 12, TypeScript ESM, PostgreSQL 17 + Drizzle ORM, Redis 8, Better Auth, Zod, OpenAPI/Scalar).
+- **Product:** OrderFlow — multi-store e-commerce backend (`apps/api`, NestJS 12 API + independent background worker runtime, TypeScript ESM, PostgreSQL 17 + Drizzle ORM, Redis 8 + BullMQ, Better Auth, Zod, OpenAPI/Scalar).
 - **Stage:** Core commerce backend. Do not introduce `apps/web`, `packages/ui`, `packages/api-client`, or Orval unless explicitly requested.
 - **Architectural style:** Practical modular monolith. Keep simple modules simple (Controller -> Service -> Repository). Do not impose heavy DDD/CQRS boilerplate unless a module's complexity requires it.
 
@@ -41,11 +41,12 @@ pnpm format:check
 pnpm typecheck
 pnpm lint
 pnpm architecture:check
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres pnpm db:check
+pnpm build
 pnpm test
 pnpm test:integration
 pnpm test:e2e
 pnpm check:openapi-sync
-pnpm build
 pnpm audit --prod
 ```
 

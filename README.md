@@ -2,7 +2,7 @@
 
 Multi-store e-commerce backend platform built as a NestJS 12 modular monolith with PostgreSQL 17, Drizzle ORM, Redis 8, Better Auth, Zod, and OpenAPI/Scalar.
 
-The API supports merchant onboarding, store publishing, shared categories, merchant products, stock adjustments, persistent multi-store customer carts, inventory reservations, multi-store order snapshots, atomic multi-store checkout, and card payments (`disabled`, `simulated` in dev/test, or `stripe_test` with verified webhooks).
+The API and companion background worker support merchant onboarding, store publishing, shared categories, merchant products, stock adjustments, persistent multi-store customer carts, inventory reservations, multi-store order snapshots, atomic multi-store checkout, distributed outbox/inbox workflow processing on BullMQ/Redis, and card payments (`disabled`, `simulated` in dev/test, or `stripe_test` with verified webhooks).
 
 ## Repository Structure
 
@@ -53,10 +53,10 @@ pnpm infra:dev:up
 pnpm db:migrate
 ```
 
-5. Start the API server in watch mode:
+5. Start the API server and background worker together in watch mode (or run `pnpm dev:api` / `pnpm dev:worker` separately):
 
 ```bash
-pnpm dev:api
+pnpm dev
 ```
 
 ## Local Endpoints
@@ -72,8 +72,17 @@ pnpm dev:api
 
 ### Development & Build
 
-- `pnpm dev:api` — Start `@app/api` in watch mode
-- `pnpm build` — Build `@repo/authz-policy` and `@app/api`
+- `pnpm dev` — Start `@app/api` HTTP server and background worker together in watch mode
+- `pnpm dev:api` — Start `@app/api` HTTP server in watch mode
+- `pnpm dev:worker` — Start `@app/api` background worker (`worker.main`) in watch mode
+- `pnpm start:worker` — Run compiled background worker (`node dist/worker.main`)
+- `pnpm build` — Build `@repo/authz-policy` and `@app/api` bundles (`main`, `worker.main`, `messaging.cli`)
+
+### Worker Operations & Dead-Letter Tooling
+
+- `pnpm worker:status` — Print JSON summary of outbox state counts, oldest undelivered age, due checkouts, and due payment work
+- `pnpm messaging:dlq:list` — List dead-lettered outbox deliveries and diagnostics
+- `pnpm messaging:dlq:replay -- --delivery-id <uuid> --reason "<text>" [--actor "<name>"]` — Audit and replay a dead-lettered delivery (requires `pnpm build` first)
 
 ### Quality, Architecture & Contracts
 
@@ -102,4 +111,4 @@ pnpm dev:api
 - [AGENTS.md](./AGENTS.md) — Repository engineering and security rules
 - [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
 - [docs/roadmap.md](./docs/roadmap.md) — Foundation & product delivery stages
-- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0016`)
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0020`)

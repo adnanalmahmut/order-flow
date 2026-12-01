@@ -219,7 +219,7 @@ export class PaymentOperationsService {
     return this.repository.updateOperationWithFence(tx, op.id, op.fenceToken, {
       status: 'in_progress',
       attemptCount: op.attemptCount + 1,
-      firstAttemptAt: op.firstAttemptAt ?? now,
+      ...(op.firstAttemptAt === null ? { firstAttemptAt: now } : {}),
       claimOwner: workerId,
       claimUntil: new Date(now.getTime() + this.config.claimLeaseMs),
       fenceToken: op.fenceToken + 1,

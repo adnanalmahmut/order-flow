@@ -37,6 +37,13 @@
 - **Orchestration, Compensation & Simulated Provider:** External `Tx A -> Provider -> Tx B` boundary, `POST /api/v1/checkouts/:checkoutId/payment`, atomic checkout confirmation on capture via `CheckoutFacade.confirmPaidCheckout()`, compensating full refunds on late capture after expiration/cancellation, bounded lease/fence recovery, administrative reconciliation (`POST /api/v1/admin/payments/:paymentId/reconcile`), and dev/test `SimulatedPaymentGateway`.
 - **Stripe Test Mode & Signed Webhooks:** Fail-fast `stripe_test` configuration rejecting live keys, pinned `stripe` SDK adapter with 23-hour replay limits, raw-body preservation, and HMAC-verified `POST /api/webhooks/stripe` receipt and retrieval processing.
 
+## Phase 5 — Distributed Processing
+
+- **Independent Worker & BullMQ Foundation:** Dedicated `WorkerModule` / `worker.main` composition root with separate worker PostgreSQL pool configuration, Redis/BullMQ queue infrastructure (`commerce-events`, `checkout-processing`, `payment-processing`), controller-free `*CoreModule` exports, and multi-entry Rspack builds.
+- **Transactional Outbox, Inbox & DLQ Tooling:** PostgreSQL `outbox_events`, `outbox_deliveries`, `inbox_messages`, and `outbox_dead_letter_audits` tables with immutability/monotonicity triggers, lease-fenced relay and repair sweeps, transactional inbox execution, and `messaging.cli` (`worker:status`, `dlq:list`, `dlq:replay`).
+- **Distributed Workflows & Circuit Breaker:** Transactional checkout lifecycle events (`checkout.created.v1`, `checkout.cancelled.v1`, `checkout.expired.v1`), early-delivery rescheduling without inbox writes, checkout-to-payments consumer (`payments.checkout_lifecycle`), targeted payment job scheduling, gateway circuit breaker preserving attempt budgets and replay windows, and HTTP `RemoteSimulatedPaymentGateway` test boundary.
+- **Runtime Cutover & Verification:** Removed recurring API background timers, added upgrade compatibility and 2-API + 2-worker multi-process verification suites across queue-Redis outages, `SIGKILL` recovery, dead-letter replay, and financial consistency.
+
 ## Planned
 
-Distributed event processing (outbox/inbox, BullMQ workers), Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.
+Observability (OpenTelemetry/Prometheus/Grafana), Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.

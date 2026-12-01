@@ -2,16 +2,10 @@ import {
   type BeforeApplicationShutdown,
   Inject,
   Injectable,
-  type OnApplicationBootstrap,
   type OnModuleDestroy,
-  Optional,
 } from '@nestjs/common';
 import type { ConfigType } from '@nestjs/config';
 import { PinoLogger } from 'nestjs-pino';
-import {
-  RUNTIME_PROCESS_ROLE,
-  type RuntimeProcessRole,
-} from '../../common/runtime/runtime-role.js';
 import { checkoutConfig } from '../../config/index.js';
 import {
   checkoutCreatedPayloadSchema,
@@ -24,9 +18,8 @@ import { CheckoutService } from './checkout.service.js';
 
 @Injectable()
 export class CheckoutExpirationService
-  implements OnApplicationBootstrap, BeforeApplicationShutdown, OnModuleDestroy
+  implements BeforeApplicationShutdown, OnModuleDestroy
 {
-  private timer: NodeJS.Timeout | null = null;
   private activeSweep: Promise<number> | null = null;
   private stopped = false;
 
@@ -38,21 +31,7 @@ export class CheckoutExpirationService
     private readonly checkoutService: CheckoutService,
     private readonly messaging: MessagingFacade,
     private readonly logger: PinoLogger,
-    @Optional()
-    @Inject(RUNTIME_PROCESS_ROLE)
-    private readonly runtimeRole: RuntimeProcessRole = 'api',
   ) {}
-
-  onApplicationBootstrap(): void {
-    if (this.runtimeRole !== 'api' || !this.config.sweepEnabled || this.timer) {
-      return;
-    }
-
-    this.timer = setInterval(() => {
-      void this.triggerScheduledSweep();
-    }, this.config.sweepIntervalMs);
-    this.timer.unref();
-  }
 
   async beforeApplicationShutdown(): Promise<void> {
     await this.stop();
@@ -64,25 +43,9 @@ export class CheckoutExpirationService
 
   private async stop(): Promise<void> {
     this.stopped = true;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
     if (this.activeSweep) {
       await this.activeSweep;
     }
-  }
-
-  private triggerScheduledSweep(): Promise<number> {
-    if (this.stopped) return Promise.resolve(0);
-    if (this.activeSweep) return this.activeSweep;
-    return this.runSweep().catch((error: unknown) => {
-      this.logger.error({
-        event: 'checkout_expiration_sweep_failed',
-        reason: error instanceof Error ? error.name : 'unknown_error',
-      });
-      return 0;
-    });
   }
 
   runSweep(maxBatch = this.config.sweepBatchSize): Promise<number> {

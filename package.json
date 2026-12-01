@@ -3,11 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter \"@app/*\" --parallel dev",
+    "dev": "pnpm --parallel run dev:api dev:worker",
     "build": "pnpm -r build",
     "dev:api": "pnpm --filter @app/api start:dev",
     "dev:worker": "pnpm --filter @app/api dev:worker",
     "start:worker": "pnpm --filter @app/api start:worker",
+    "worker:status": "pnpm --filter @app/api worker:status",
     "messaging:dlq:list": "pnpm --filter @app/api messaging:dlq:list",
     "messaging:dlq:replay": "pnpm --filter @app/api messaging:dlq:replay",
     "build:api": "pnpm --filter @app/api build",
