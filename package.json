@@ -64,7 +64,8 @@
     "perf:test": "node --test infra/performance/tests/*.test.mjs",
     "chaos:smoke": "node infra/performance/scripts/chaos-smoke.mjs",
     "chaos:experiment": "node infra/performance/scripts/run-experiment.mjs",
-    "chaos:infra": "node infra/performance/scripts/run-infra-chaos.mjs"
+    "chaos:infra": "node infra/performance/scripts/run-infra-chaos.mjs",
+    "chaos:payments": "node infra/performance/scripts/run-payment-chaos.mjs"
   },
   "devDependencies": {
     "dependency-cruiser": "^18.9.0"

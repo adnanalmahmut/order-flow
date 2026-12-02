@@ -10,6 +10,12 @@ import {
 } from '../experiments/api-process-failure.mjs';
 import { postgresRestartRecoverySpec } from '../experiments/postgres-failure.mjs';
 import {
+  paymentSimAmbiguousMutationsSpec,
+  paymentSimOutageRecoverySpec,
+  paymentSimRestartRecoverySpec,
+  paymentSimSlowDegradationSpec,
+} from '../experiments/payment-resilience.mjs';
+import {
   appRedisOutageSpec,
   queueRedisDataLossSpec,
   queueRedisOutageSpec,
@@ -221,6 +227,10 @@ test('validateExperimentSpec validates required fields and accepts all Stage 01 
     queueRedisDataLossSpec,
     appRedisOutageSpec,
     postgresRestartRecoverySpec,
+    paymentSimOutageRecoverySpec,
+    paymentSimAmbiguousMutationsSpec,
+    paymentSimSlowDegradationSpec,
+    paymentSimRestartRecoverySpec,
   ]) {
     assert.doesNotThrow(() => validateExperimentSpec(spec), spec.id);
   }

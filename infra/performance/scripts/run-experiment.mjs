@@ -6,6 +6,12 @@ import {
 } from '../experiments/api-process-failure.mjs';
 import { runPostgresRestartRecovery } from '../experiments/postgres-failure.mjs';
 import {
+  runPaymentSimAmbiguousMutations,
+  runPaymentSimOutageRecovery,
+  runPaymentSimRestartRecovery,
+  runPaymentSimSlowDegradation,
+} from '../experiments/payment-resilience.mjs';
+import {
   runAppRedisOutage,
   runQueueRedisDataLoss,
   runQueueRedisOutage,
@@ -29,6 +35,10 @@ const EXPERIMENTS = {
   'queue-redis-data-loss': runQueueRedisDataLoss,
   'app-redis-outage': runAppRedisOutage,
   'postgres-restart-recovery': runPostgresRestartRecovery,
+  'payment-sim-outage-recovery': runPaymentSimOutageRecovery,
+  'payment-sim-ambiguous-mutations': runPaymentSimAmbiguousMutations,
+  'payment-sim-slow-degradation': runPaymentSimSlowDegradation,
+  'payment-sim-restart-recovery': runPaymentSimRestartRecovery,
 };
 
 function parseArgs(argv) {

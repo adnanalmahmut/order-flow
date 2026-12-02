@@ -30,6 +30,13 @@ services:
       retries: 15
       start_period: 5s
 
+  perf-payment-sim:
+    environment:
+      SIM_STATE_FILE: /sim-state/state.json
+    volumes:
+      - ../performance/simulator:/sim:ro
+      - perf-sim-data:/sim-state
+
   perf-api:
     depends_on:
       perf-migrate:
@@ -58,3 +65,4 @@ services:
 
 volumes:
   perf-queue-redis-data:
+  perf-sim-data:

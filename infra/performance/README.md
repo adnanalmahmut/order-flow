@@ -43,6 +43,12 @@ ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:infra
+
+# Run Stage 03 payment provider fault & financial resilience suite
+ORDERFLOW_PERF_ENV=isolated \
+ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
+ORDERFLOW_CHAOS_ALLOW=true \
+pnpm chaos:payments
 ```
 
 Set `PERF_RELIABILITY=true` when using `pnpm perf:up` / `pnpm perf:config` to start an isolated `perf-queue-redis` instance (`QUEUE_REDIS_URL`) separate from application Redis (`REDIS_URL`).

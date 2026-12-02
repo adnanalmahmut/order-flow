@@ -282,6 +282,177 @@ export async function evaluateSimulatorInvariantsWithPool(
   return failures;
 }
 
+export async function evaluateFinancialAuditWithPool(
+  pool,
+  simulatorState,
+  options = {},
+) {
+  const failures = [];
+  const simIntents = (simulatorState?.intents ?? []).filter(
+    (intent) => !String(intent.providerPaymentId ?? '').startsWith('pi_sim_seed_'),
+  );
+  const simRefunds = (simulatorState?.refunds ?? []).filter(
+    (refund) => !String(refund.providerRefundId ?? '').startsWith('re_sim_seed_'),
+  );
+
+  const { rows: dbPayments } = await pool.query(`
+    SELECT
+      id,
+      checkout_id,
+      provider_payment_id,
+      expected_amount_minor,
+      captured_amount_minor,
+      currency,
+      collection_status,
+      application_status,
+      review_required
+    FROM payments
+    WHERE provider = 'simulated'
+      AND (provider_payment_id IS NULL OR provider_payment_id NOT LIKE 'pi_sim_seed_%')
+  `);
+  const { rows: dbRefunds } = await pool.query(`
+    SELECT
+      id,
+      payment_id,
+      provider_refund_id,
+      amount_minor,
+      currency,
+      status
+    FROM payment_refunds
+    WHERE provider = 'simulated'
+      AND (provider_refund_id IS NULL OR provider_refund_id NOT LIKE 're_sim_seed_%')
+  `);
+
+  const dbPaymentByProviderId = new Map();
+  const dbPaymentById = new Map();
+  for (const row of dbPayments) {
+    dbPaymentById.set(row.id, row);
+    if (row.provider_payment_id) {
+      dbPaymentByProviderId.set(row.provider_payment_id, row);
+    }
+  }
+
+  const seenCorrelationPaymentIds = new Set();
+  for (const intent of simIntents) {
+    if (intent.correlationPaymentId) {
+      if (seenCorrelationPaymentIds.has(intent.correlationPaymentId)) {
+        failures.push(
+          `duplicate_simulator_intent_for_payment=${intent.correlationPaymentId}`,
+        );
+      }
+      seenCorrelationPaymentIds.add(intent.correlationPaymentId);
+    }
+
+    const dbRow =
+      dbPaymentByProviderId.get(intent.providerPaymentId) ??
+      (intent.correlationPaymentId
+        ? dbPaymentById.get(intent.correlationPaymentId)
+        : undefined);
+    if (!dbRow) {
+      if (!options.allowOrphanedSimulatorObjects) {
+        failures.push(`orphaned_simulator_intent=${intent.providerPaymentId}`);
+      }
+      continue;
+    }
+
+    if (
+      dbRow.provider_payment_id &&
+      dbRow.provider_payment_id !== intent.providerPaymentId
+    ) {
+      failures.push(
+        `payment_provider_id_mismatch=${dbRow.id}:${dbRow.provider_payment_id}!=${intent.providerPaymentId}`,
+      );
+    }
+    if (Number(dbRow.expected_amount_minor) !== Number(intent.amountMinor)) {
+      failures.push(
+        `payment_amount_mismatch=${dbRow.id}:db=${dbRow.expected_amount_minor}:sim=${intent.amountMinor}`,
+      );
+    }
+    if (
+      String(dbRow.currency ?? '').toUpperCase() !==
+      String(intent.currency ?? '').toUpperCase()
+    ) {
+      failures.push(
+        `payment_currency_mismatch=${dbRow.id}:db=${dbRow.currency}:sim=${intent.currency}`,
+      );
+    }
+    if (
+      intent.collectionStatus === 'captured' &&
+      dbRow.collection_status !== 'captured' &&
+      !dbRow.review_required
+    ) {
+      failures.push(
+        `captured_intent_not_captured_in_db=${dbRow.id}:db=${dbRow.collection_status}`,
+      );
+    }
+  }
+
+  for (const dbRow of dbPayments) {
+    if (
+      dbRow.collection_status === 'captured' &&
+      (!dbRow.provider_payment_id ||
+        !simIntents.some(
+          (i) =>
+            i.providerPaymentId === dbRow.provider_payment_id &&
+            i.collectionStatus === 'captured',
+        ))
+    ) {
+      failures.push(`db_captured_missing_from_simulator=${dbRow.id}`);
+    }
+  }
+
+  const dbRefundByProviderId = new Map();
+  const dbRefundById = new Map();
+  for (const row of dbRefunds) {
+    dbRefundById.set(row.id, row);
+    if (row.provider_refund_id) {
+      dbRefundByProviderId.set(row.provider_refund_id, row);
+    }
+  }
+
+  const seenRefundPaymentIds = new Set();
+  for (const refund of simRefunds) {
+    if (refund.correlationPaymentId) {
+      if (seenRefundPaymentIds.has(refund.correlationPaymentId)) {
+        failures.push(
+          `duplicate_simulator_refund_for_payment=${refund.correlationPaymentId}`,
+        );
+      }
+      seenRefundPaymentIds.add(refund.correlationPaymentId);
+    }
+    const dbRow =
+      dbRefundByProviderId.get(refund.providerRefundId) ??
+      (refund.correlationRefundId
+        ? dbRefundById.get(refund.correlationRefundId)
+        : undefined);
+    if (!dbRow) {
+      if (!options.allowOrphanedSimulatorObjects) {
+        failures.push(`orphaned_simulator_refund=${refund.providerRefundId}`);
+      }
+      continue;
+    }
+    if (Number(dbRow.amount_minor) !== Number(refund.amountMinor)) {
+      failures.push(
+        `refund_amount_mismatch=${dbRow.id}:db=${dbRow.amount_minor}:sim=${refund.amountMinor}`,
+      );
+    }
+    if (refund.status === 'succeeded' && dbRow.status !== 'succeeded') {
+      failures.push(`refund_status_mismatch=${dbRow.id}:db=${dbRow.status}:sim=succeeded`);
+    }
+  }
+
+  return {
+    passed: failures.length === 0,
+    failures,
+    summary: {
+      dbPaymentsCount: dbPayments.length,
+      simIntentsCount: simIntents.length,
+      dbRefundsCount: dbRefunds.length,
+      simRefundsCount: simRefunds.length,
+    },
+  };
+}
+
 export async function evaluateInvariantsWithPool(pool, options = {}) {
   const checksRes = await pool.query(`
     SELECT
@@ -444,6 +615,16 @@ export async function evaluateInvariantsWithPool(pool, options = {}) {
     failures.push(...simFailures);
   }
 
+  let financialAudit = null;
+  if (options.simulatorState) {
+    financialAudit = await evaluateFinancialAuditWithPool(
+      pool,
+      options.simulatorState,
+      options,
+    );
+    failures.push(...financialAudit.failures);
+  }
+
   const summaryRes = await pool.query(`
     SELECT
       (SELECT count(*)::int FROM checkouts WHERE status = 'confirmed') AS confirmed_checkouts,
@@ -466,6 +647,7 @@ export async function evaluateInvariantsWithPool(pool, options = {}) {
     checks: counts,
     flashSummary,
     backlog,
+    financialAudit,
   };
 }
 
