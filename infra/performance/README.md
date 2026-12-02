@@ -49,6 +49,18 @@ ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:payments
+
+# Run Stage 04 baseline + combined faults + LGTM collector outage + PG backup/restore drill
+ORDERFLOW_PERF_ENV=isolated \
+ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
+ORDERFLOW_CHAOS_ALLOW=true \
+pnpm chaos:verify
+
+# Run periodic-fault endurance campaign (default 60 minutes; pass -- --duration-minutes N for shorter soak)
+ORDERFLOW_PERF_ENV=isolated \
+ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
+ORDERFLOW_CHAOS_ALLOW=true \
+pnpm chaos:endurance -- --duration-minutes 10
 ```
 
 Set `PERF_RELIABILITY=true` when using `pnpm perf:up` / `pnpm perf:config` to start an isolated `perf-queue-redis` instance (`QUEUE_REDIS_URL`) separate from application Redis (`REDIS_URL`).

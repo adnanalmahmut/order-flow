@@ -8,6 +8,12 @@ import {
   apiGracefulSingleFailureSpec,
   apiTotalOutageSpec,
 } from '../experiments/api-process-failure.mjs';
+import {
+  combinedApiKillAndPaymentOutageSpec,
+  combinedTelemetryCollectorOutageSpec,
+  combinedWorkerKillAndPaymentAmbiguousSpec,
+  combinedWorkerKillAndQueueFlushSpec,
+} from '../experiments/combined-chaos.mjs';
 import { postgresRestartRecoverySpec } from '../experiments/postgres-failure.mjs';
 import {
   paymentSimAmbiguousMutationsSpec,
@@ -231,6 +237,10 @@ test('validateExperimentSpec validates required fields and accepts all Stage 01 
     paymentSimAmbiguousMutationsSpec,
     paymentSimSlowDegradationSpec,
     paymentSimRestartRecoverySpec,
+    combinedWorkerKillAndQueueFlushSpec,
+    combinedApiKillAndPaymentOutageSpec,
+    combinedWorkerKillAndPaymentAmbiguousSpec,
+    combinedTelemetryCollectorOutageSpec,
   ]) {
     assert.doesNotThrow(() => validateExperimentSpec(spec), spec.id);
   }

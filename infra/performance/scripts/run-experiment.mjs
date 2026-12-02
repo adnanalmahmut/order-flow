@@ -4,6 +4,12 @@ import {
   runApiGracefulSingleLoss,
   runApiTotalOutage,
 } from '../experiments/api-process-failure.mjs';
+import {
+  runCombinedApiKillAndPaymentOutage,
+  runCombinedTelemetryCollectorOutage,
+  runCombinedWorkerKillAndPaymentAmbiguous,
+  runCombinedWorkerKillAndQueueFlush,
+} from '../experiments/combined-chaos.mjs';
 import { runPostgresRestartRecovery } from '../experiments/postgres-failure.mjs';
 import {
   runPaymentSimAmbiguousMutations,
@@ -39,6 +45,10 @@ const EXPERIMENTS = {
   'payment-sim-ambiguous-mutations': runPaymentSimAmbiguousMutations,
   'payment-sim-slow-degradation': runPaymentSimSlowDegradation,
   'payment-sim-restart-recovery': runPaymentSimRestartRecovery,
+  'combined-worker-kill-and-queue-flush': runCombinedWorkerKillAndQueueFlush,
+  'combined-api-kill-and-payment-outage': runCombinedApiKillAndPaymentOutage,
+  'combined-worker-kill-and-payment-ambiguous': runCombinedWorkerKillAndPaymentAmbiguous,
+  'combined-telemetry-collector-outage': runCombinedTelemetryCollectorOutage,
 };
 
 function parseArgs(argv) {

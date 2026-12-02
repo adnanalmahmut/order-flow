@@ -645,6 +645,9 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       simulatorStats: postSimStats,
       simulatorState:
         spec.invariantChecks?.financialAudit === false ? undefined : postSimState,
+      allowFutureReconcile:
+        spec.invariantChecks?.allowFutureReconcile ??
+        spec.workload?.scenario === 'mixed-commerce',
       allowOrphanedSimulatorObjects: spec.invariantChecks?.allowOrphanedSimulatorObjects,
       expectedTerminals: spec.expectedTerminals,
       requireDrained: true,

@@ -107,8 +107,9 @@ pnpm dev
 - `pnpm observability:smoke` — Verify ingestion and backend queries against the real stack (requires `pnpm build`, migrated database, and the stack)
 - `pnpm observability:generate` / `pnpm observability:config` — Regenerate dashboards/alerts or validate the Compose file
 - `pnpm perf:build` / `pnpm perf:up` / `pnpm perf:smoke` / `pnpm perf:clean` — Isolated performance benchmark environment, deterministic seeding, k6 workloads, scaling matrix (`perf:scaling`), verification campaign (`perf:verify-campaign`), and harness tests (`perf:test`)
+- `pnpm chaos:smoke` / `pnpm chaos:infra` / `pnpm chaos:payments` / `pnpm chaos:verify` / `pnpm chaos:endurance` / `pnpm chaos:backup-drill` — Isolated chaos & recovery verification across infrastructure, dual Redis domains, simulated payment provider faults, combined faults under load, and logical PostgreSQL backup/restore
 
-Telemetry is off by default; set `OTEL_SDK_DISABLED=false` (see `apps/api/.env.example` and [docs/observability/local-setup.md](./docs/observability/local-setup.md)). Performance runs require explicit `ORDERFLOW_PERF_ENV=isolated` opt-in (see [docs/performance/README.md](./docs/performance/README.md)).
+Telemetry is off by default; set `OTEL_SDK_DISABLED=false` (see `apps/api/.env.example` and [docs/observability/local-setup.md](./docs/observability/local-setup.md)). Performance runs require explicit `ORDERFLOW_PERF_ENV=isolated` opt-in (see [docs/performance/README.md](./docs/performance/README.md)); destructive chaos runs additionally require `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true` and `ORDERFLOW_CHAOS_ALLOW=true` (see [docs/reliability/chaos-verification-report.md](./docs/reliability/chaos-verification-report.md)).
 
 ### Infrastructure & Database
 
@@ -123,4 +124,5 @@ Telemetry is off by default; set `OTEL_SDK_DISABLED=false` (see `apps/api/.env.e
 - [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
 - [docs/observability/](./docs/observability/overview.md) — Telemetry, metrics catalog, tracing, SLOs, and runbooks
 - [docs/performance/](./docs/performance/README.md) — Reproducible k6 benchmarks, Stage 03 optimizations, scaling matrix, and soak verification
-- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0023`)
+- [docs/reliability/](./docs/reliability/chaos-verification-report.md) — Chaos experiments, combined failure recovery, backup/restore drill, and recovery objectives evaluation
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0027`)

@@ -35,8 +35,9 @@ Always aggregate backlog gauges with `max` (every worker reports the same global
 
 ## Recover safely
 
-- Restore queue Redis / workers. Pending deliveries are dispatched automatically; leases expire and are repaired.
-- For dead letters: identify and fix the cause first (trace + `last_error_code`), then replay one delivery at a time with the audited CLI:
+- Restore queue Redis / workers. Pending deliveries stay durable in PostgreSQL (`outbox_deliveries`) and are re-enqueued automatically across restarts or complete queue-Redis data loss via `OutboxRelayService` and `repairExpiredLeases` — never hand-insert BullMQ jobs into Redis.
+- Distinguish `redis` (`REDIS_URL` / security & rate-limit fail-closed store) from `queue_redis` (`QUEUE_REDIS_URL`): queue transport outages delay asynchronous dispatch without dropping synchronous HTTP writes into PostgreSQL.
+- For dead letters: identify and fix the cause first (trace + `last_error_code`), then replay one delivery at a time with the audited CLI (`review_required` payments and exhausted operation retry counts are preserved across DLQ replay):
 
 ```bash
 pnpm build

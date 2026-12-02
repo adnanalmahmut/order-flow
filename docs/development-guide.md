@@ -147,5 +147,6 @@ ORDERFLOW_PERF_ENV=isolated ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true pnpm perf:clea
 ```
 
 See [docs/performance/README.md](./performance/README.md) for dataset seeding, baseline/scaling runners, and invariant checks (`pnpm perf:verify-invariants`).
+- **Chaos & reliability verification:** Require `ORDERFLOW_CHAOS_ALLOW=true` alongside `ORDERFLOW_PERF_ENV=isolated` and `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true`. Run `pnpm chaos:smoke`, `pnpm chaos:infra`, `pnpm chaos:payments`, `pnpm chaos:verify`, `pnpm chaos:endurance`, or `pnpm chaos:backup-drill` exclusively against the isolated Compose stack (see [docs/reliability/chaos-verification-report.md](./reliability/chaos-verification-report.md)).
 - **Tests:** use `test/support/in-memory-tracing.ts`, `in-memory-metrics.ts` or `otlp-receiver.ts`; keep telemetry assertions deterministic.
 
