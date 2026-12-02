@@ -60,6 +60,12 @@ const BACKLOG_GAUGES: ReadonlyArray<{
       'Time since the oldest due outbox delivery became claimable (0 when none).',
   },
   {
+    name: 'orderflow.outbox.oldest_overdue_age',
+    unit: 's',
+    description:
+      'Time since available_at of the oldest overdue unfinished outbox delivery, excluding future-scheduled deliveries (0 when none).',
+  },
+  {
     name: 'orderflow.outbox.oldest_expired_lease_age',
     unit: 's',
     description: 'Time since the oldest expired delivery lease (0 when none).',
@@ -466,6 +472,10 @@ export function outboxPoints(
     {
       name: 'orderflow.outbox.oldest_eligible_age',
       value: age(snapshot.oldestDueAgeSeconds),
+    },
+    {
+      name: 'orderflow.outbox.oldest_overdue_age',
+      value: age(snapshot.oldestOverdueDeliveryAgeSeconds),
     },
     {
       name: 'orderflow.outbox.oldest_expired_lease_age',

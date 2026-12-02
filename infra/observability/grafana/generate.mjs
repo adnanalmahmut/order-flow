@@ -525,8 +525,11 @@ const workers = dashboard(
       { unit: 's' },
     ),
     panel(
-      'Oldest eligible outbox delivery',
-      q('max(orderflow_outbox_oldest_eligible_age_seconds)', 'age'),
+      'Oldest eligible / overdue outbox delivery',
+      [
+        q('max(orderflow_outbox_oldest_eligible_age_seconds)', 'oldest eligible'),
+        q('max(orderflow_outbox_oldest_overdue_age_seconds)', 'oldest overdue'),
+      ],
       {
         unit: 's',
         thresholds: [
@@ -536,9 +539,24 @@ const workers = dashboard(
       },
     ),
     panel(
-      'Eligible dispatch latency p95 (objective 5 s)',
-      q(p95('orderflow_outbox_dispatch_latency_seconds', WORKER), 'p95'),
+      'Outbox dispatch & end-to-end latency p95',
+      [
+        q(p95('orderflow_outbox_dispatch_latency_seconds', WORKER), 'eligible first dispatch p95'),
+        q(
+          p95('orderflow_outbox_dispatch_recovery_latency_seconds', WORKER),
+          'recovery dispatch p95',
+        ),
+        q(p95('orderflow_outbox_end_to_end_latency_seconds', WORKER), 'end-to-end p95'),
+      ],
       { unit: 's' },
+    ),
+    panel(
+      'Early scheduled dispatches',
+      q(
+        'sum by (orderflow_outbox_consumer) (rate(orderflow_outbox_early_dispatches_total[$__rate_interval]))',
+        '{{orderflow_outbox_consumer}}',
+      ),
+      { unit: 'ops' },
     ),
     panel(
       'Messaging events',

@@ -18,6 +18,8 @@ function createPool(
     max: poolSettings.max,
     connectionTimeoutMillis: poolSettings.connectionTimeoutMillis,
     idleTimeoutMillis: poolSettings.idleTimeoutMillis,
+    // Bound stalled/blackholed sockets while leaving ample room for slow batch queries.
+    query_timeout: Math.max(poolSettings.connectionTimeoutMillis * 5, 15_000),
   });
   measureConnectionAcquisition(pool, role);
   return pool;
