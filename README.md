@@ -12,10 +12,11 @@ The API and companion background worker support merchant onboarding, store publi
 │   └── api/                   # NestJS 12 HTTP API (@app/api)
 ├── packages/
 │   └── authz-policy/          # Shared RBAC permission statements and roles (@repo/authz-policy)
-├── docs/                      # Development guide, roadmap, and ADRs
+├── docs/                      # Development guide, roadmap, performance evidence, observability, and ADRs
 ├── infra/
-│   ├── compose/               # Local PostgreSQL 17 / Redis 8 stack and optional observability stack
-│   └── observability/         # Grafana dashboards, alert rules, provisioning, LGTM smoke test
+│   ├── compose/               # Local PostgreSQL 17 / Redis 8, observability, and isolated performance stacks
+│   ├── observability/         # Grafana dashboards (01–07), alert rules, provisioning, LGTM smoke test
+│   └── performance/           # k6 workloads, deterministic seeders, simulator, scaling & verification runners
 ├── ARCHITECTURE.md            # Layer boundaries, database ownership, and request lifecycle
 ├── AGENTS.md                  # AI coding assistant constraints and checklist
 └── .dependency-cruiser.cjs    # Automated module boundary enforcement
@@ -100,13 +101,14 @@ pnpm dev
 - `pnpm test:integration` — PostgreSQL and Redis integration tests (Testcontainers)
 - `pnpm test:e2e` — End-to-end HTTP, auth, tenant isolation, rate-limit, health, and docs tests (Testcontainers)
 
-### Observability
+### Observability & Performance
 
 - `pnpm observability:up` / `pnpm observability:down` / `pnpm observability:logs` — Start, stop, or follow the local Grafana LGTM stack (Grafana `http://localhost:3000`, OTLP `4317`/`4318`)
 - `pnpm observability:smoke` — Verify ingestion and backend queries against the real stack (requires `pnpm build`, migrated database, and the stack)
 - `pnpm observability:generate` / `pnpm observability:config` — Regenerate dashboards/alerts or validate the Compose file
+- `pnpm perf:build` / `pnpm perf:up` / `pnpm perf:smoke` / `pnpm perf:clean` — Isolated performance benchmark environment, deterministic seeding, k6 workloads, scaling matrix (`perf:scaling`), verification campaign (`perf:verify-campaign`), and harness tests (`perf:test`)
 
-Telemetry is off by default; set `OTEL_SDK_DISABLED=false` (see `apps/api/.env.example` and [docs/observability/local-setup.md](./docs/observability/local-setup.md)).
+Telemetry is off by default; set `OTEL_SDK_DISABLED=false` (see `apps/api/.env.example` and [docs/observability/local-setup.md](./docs/observability/local-setup.md)). Performance runs require explicit `ORDERFLOW_PERF_ENV=isolated` opt-in (see [docs/performance/README.md](./docs/performance/README.md)).
 
 ### Infrastructure & Database
 
@@ -121,4 +123,5 @@ Telemetry is off by default; set `OTEL_SDK_DISABLED=false` (see `apps/api/.env.e
 - [docs/development-guide.md](./docs/development-guide.md) — Guide for adding modules and error types
 - [docs/roadmap.md](./docs/roadmap.md) — Foundation & product delivery stages
 - [docs/observability/](./docs/observability/overview.md) — Telemetry, metrics catalog, tracing, SLOs, and runbooks
-- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0021`)
+- [docs/performance/](./docs/performance/README.md) — Reproducible k6 benchmarks, Stage 03 optimizations, scaling matrix, and soak verification
+- [docs/adr/](./docs/adr/) — Architecture Decision Records (`0001`–`0023`)

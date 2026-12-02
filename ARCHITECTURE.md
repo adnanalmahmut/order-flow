@@ -88,3 +88,7 @@ HTTP Request
 - **Durable context:** `outbox_events.traceparent`/`tracestate` carry W3C context through PostgreSQL; BullMQ job options carry it through Redis. Payloads, routing, job IDs and idempotency never depend on telemetry.
 - **Safety:** attribute allowlists and redaction run in-process; exporters are bounded and asynchronous; telemetry failure never affects commits, readiness or shutdown beyond the configured deadline. See [docs/observability/](./docs/observability/overview.md) and ADR 0021.
 
+## 7. Performance & Load Testing
+
+- **Isolated runtime verification:** Benchmarks run against compiled API and worker containers (`infra/compose/compose.performance.yaml`), PostgreSQL 17, Redis 8, an Nginx load balancer, a dedicated simulated payment provider container, and pinned `grafana/k6:1.0.0`. Production rate limits remain preserved, with explicit opt-in gates (`ORDERFLOW_PERF_ENV=isolated`, `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true`) preventing execution against development or production targets. See [docs/performance/](./docs/performance/README.md) and ADRs `0022`–`0023`.
+

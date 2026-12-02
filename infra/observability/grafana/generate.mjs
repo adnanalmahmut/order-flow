@@ -845,6 +845,125 @@ const slo = dashboard(
   ]),
 );
 
+panelId = 0;
+const perfLoad = dashboard(
+  'orderflow-performance-load',
+  '07 — Performance & Load Testing',
+  'k6 load generator throughput/latency/drops paired with API & worker saturation, PostgreSQL pool contention, and durable backlog drainage.',
+  layout([
+    panel('Offered & achieved HTTP throughput (k6 vs API)', [
+      q(
+        'sum by (scenario) (rate(k6_http_reqs_total[$__rate_interval]))',
+        'k6 HTTP req/s ({{scenario}})',
+      ),
+      q(
+        `sum(rate(http_server_request_duration_seconds_count{${API}}[$__rate_interval]))`,
+        'API HTTP req/s',
+      ),
+    ], { unit: 'reqps' }),
+    panel('Business workflows & checkouts per second', [
+      q(
+        'sum by (workflow) (rate(k6_orderflow_workflow_iterations_total_total[$__rate_interval]))',
+        'workflow/s ({{workflow}})',
+      ),
+      q(
+        'sum by (workflow) (rate(k6_orderflow_checkout_success_total_total[$__rate_interval]))',
+        'checkouts/s ({{workflow}})',
+      ),
+      q('max(k6_vus)', 'active k6 VUs'),
+    ], { unit: 'ops' }),
+    panel('Request & workflow latency (k6 & API)', [
+      q('max(k6_http_req_duration_p95)', 'k6 HTTP p95 (ms)'),
+      q('max(k6_http_req_duration_p99)', 'k6 HTTP p99 (ms)'),
+      q(
+        'max(k6_orderflow_workflow_duration_ms_p95)',
+        'k6 workflow p95 (ms)',
+      ),
+      q(
+        'max(k6_orderflow_checkout_duration_ms_p95)',
+        'k6 checkout p95 (ms)',
+      ),
+      q(
+        `${p95('http_server_request_duration_seconds', API)} * 1000`,
+        'API HTTP p95 (ms)',
+      ),
+    ], { unit: 'ms' }),
+    panel('Dropped iterations (load generator shortfall)', [
+      q(
+        'sum by (scenario) (rate(k6_dropped_iterations_total[$__rate_interval]))',
+        'dropped/s ({{scenario}})',
+      ),
+    ], {
+      unit: 'ops',
+      thresholds: [
+        [null, 'green'],
+        [0.01, 'red'],
+      ],
+    }),
+    panel('Errors, conflicts & rate-limit responses', [
+      q(
+        'sum(rate(k6_orderflow_unexpected_failures_total_total[$__rate_interval]))',
+        'k6 unexpected failures/s',
+      ),
+      q(
+        'sum(rate(k6_orderflow_business_conflicts_total_total[$__rate_interval]))',
+        'k6 expected conflicts/s',
+      ),
+      q(
+        'sum(rate(k6_orderflow_rate_limited_total_total[$__rate_interval]))',
+        'k6 429 rate-limited/s',
+      ),
+      q(errorRatio('$__rate_interval'), 'API 5xx error ratio'),
+    ], { unit: 'ops' }),
+    panel('API & worker CPU & memory', [
+      q(
+        'sum by (job, instance) (rate(process_cpu_time_seconds_total[$__rate_interval]))',
+        'CPU cores ({{job}} {{instance}})',
+      ),
+      q(
+        'max by (job, instance) (process_memory_usage_bytes) / (1024 * 1024)',
+        'RSS MiB ({{job}} {{instance}})',
+      ),
+      q(
+        'max by (job, instance) (nodejs_eventloop_delay_p99_seconds) * 1000',
+        'Event loop p99 ms ({{job}} {{instance}})',
+      ),
+    ]),
+    panel('Database pool & transaction contention', [
+      q(
+        'sum by (job, instance, db_client_connection_state) (db_client_connection_count)',
+        'pool {{job}} {{instance}} {{db_client_connection_state}}',
+      ),
+      q(
+        'sum by (job, instance) (db_client_connection_pending_requests)',
+        'waiting {{job}} {{instance}}',
+      ),
+      q(
+        'sum by (orderflow_db_retry_reason) (rate(orderflow_db_transaction_retries_total[$__rate_interval]))',
+        'tx retries/s ({{orderflow_db_retry_reason}})',
+      ),
+    ]),
+    panel('Queue & durable backlog drainage', [
+      q(
+        'max by (messaging_destination_name, orderflow_queue_state) (orderflow_queue_jobs)',
+        'queue {{messaging_destination_name}} {{orderflow_queue_state}}',
+      ),
+      q(
+        'max by (orderflow_outbox_state) (orderflow_outbox_deliveries)',
+        'outbox {{orderflow_outbox_state}}',
+      ),
+      q(
+        'max(orderflow_outbox_oldest_eligible_age_seconds)',
+        'outbox oldest eligible (s)',
+      ),
+      q(
+        'max(orderflow_payment_provider_events_oldest_due_age_seconds)',
+        'provider event oldest due (s)',
+      ),
+    ]),
+  ]),
+);
+
 // --- Alert rules (Grafana unified alerting provisioning) -------------------------
 function rule(
   uid,
@@ -1195,6 +1314,7 @@ const outputs = {
   'dashboards/04-workers-messaging.json': workers,
   'dashboards/05-commerce-payments.json': commerce,
   'dashboards/06-slo-reliability.json': slo,
+  'dashboards/07-performance-load.json': perfLoad,
   'alerting/orderflow-alert-rules.json': alertRules,
   'alerting/orderflow-notification-policies.json': policies,
 };

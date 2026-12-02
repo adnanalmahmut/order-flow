@@ -49,8 +49,14 @@
 - **Telemetry Foundation:** Pinned OpenTelemetry SDK with OTLP HTTP exporters, telemetry-first entrypoints compatible with the Rspack ESM bundle, typed `OTEL_*` configuration (disabled by default, CLI off), per-runtime resource identity, trace-correlated Pino logs with a single OTLP log path, in-process attribute policy and redaction, and bounded shutdown flushing.
 - **Distributed Tracing:** HTTP (route-normalized), PostgreSQL, application Redis and BullMQ Redis instrumentation, transaction retry spans, domain orchestration spans, durable W3C context on `outbox_events`, BullMQ native telemetry propagation, and untrusted-context handling for signed Stripe webhooks.
 - **Metrics & Service Indicators:** Central metrics registry with bounded labels, HTTP/runtime/PostgreSQL/Redis/BullMQ metrics, PostgreSQL-authoritative backlog observations, committed-only business counters, circuit breaker metrics, and documented SLIs/SLOs with PromQL.
-- **Dashboards & Operational Verification:** Pinned local Grafana LGTM stack, six provisioned dashboards, fourteen alert rules, trace↔log navigation, runbooks, deterministic telemetry verification suite, and a real-stack smoke test.
+- **Dashboards & Operational Verification:** Pinned local Grafana LGTM stack, seven provisioned dashboards, fourteen alert rules, trace↔log navigation, runbooks, deterministic telemetry verification suite, and a real-stack smoke test.
+
+## Phase 7 — Performance & Load Testing
+
+- **Isolated Benchmark Environment & Workloads:** Dedicated Compose topology (PostgreSQL 17, Redis 8, Nginx LB, simulated gateway, pinned k6 `1.0.0`), fail-closed target/database safety guards, deterministic dataset seeders, normal rate-limit `429` verification, and 13 reusable k6 commerce/spike workloads.
+- **Profiling & Optimization:** `v0.6.0-observability` baseline campaign, `pg_stat_statements` + `EXPLAIN (ANALYZE, BUFFERS)` query tuning (merchant orders pagination before checkout lookup, select-first cart locking, batched outbox CAS commits), concurrency isolation benchmarks, runtime pool/concurrency tuning, and backlog lag accuracy fix.
+- **Scaling, Endurance & CI Verification:** Fixed-budget and added-capacity scaling matrices (`1+1` to `2+4`), `15m` endurance soak verification, flash-sale (`1,000 -> 100`) and lifecycle invariant checks, Grafana Dashboard `07` k6 Prometheus integration, and fast PR `perf-smoke` + manual benchmark CI workflows.
 
 ## Planned
 
-Performance testing, chaos engineering, Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.
+Chaos engineering, Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.

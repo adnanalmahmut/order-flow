@@ -19,6 +19,9 @@ services:
       - observability
 
   perf-k6:
+    environment:
+      K6_PROMETHEUS_RW_SERVER_URL: http://lgtm:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: avg,p(50),p(95),p(99),max
     networks:
       - default
       - observability

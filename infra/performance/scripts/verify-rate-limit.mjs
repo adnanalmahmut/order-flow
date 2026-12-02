@@ -31,11 +31,12 @@ function recreateApiWithEnv(env) {
   );
 }
 
-export async function verifyNormalRateLimitPolicy() {
-  const baseEnv = loadPerfEnv();
+export async function verifyNormalRateLimitPolicy(options = {}) {
+  const baseEnv = loadPerfEnv(options.envOverrides);
   assertPerfOptIn(baseEnv);
 
   const normalOverrides = {
+    ...options.envOverrides,
     PERF_RATE_LIMIT_PROFILE: 'normal',
     PERF_THROTTLE_TTL_MS: '60000',
     PERF_THROTTLE_LIMIT: '100',

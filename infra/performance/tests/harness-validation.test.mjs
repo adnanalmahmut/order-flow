@@ -18,6 +18,7 @@ const REQUIRED_WORKLOAD_SCENARIOS = [
   'duplicate-provider-events.js',
   'checkout-expiration-burst.js',
   'mixed-commerce.js',
+  'spike-commerce.js',
 ];
 
 function collectJsFiles(dir) {
