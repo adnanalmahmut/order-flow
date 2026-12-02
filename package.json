@@ -59,6 +59,8 @@
     "perf:duplicate-events": "node infra/performance/scripts/run-duplicate-events.mjs",
     "perf:expiration-burst": "node infra/performance/scripts/run-expiration-burst.mjs",
     "perf:baseline": "node infra/performance/scripts/run-baseline-campaign.mjs",
+    "perf:scaling": "node infra/performance/scripts/run-scaling-matrix.mjs",
+    "perf:verify-campaign": "node infra/performance/scripts/run-verification-campaign.mjs",
     "perf:test": "node --test infra/performance/tests/*.test.mjs"
   },
   "devDependencies": {

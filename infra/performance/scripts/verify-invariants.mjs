@@ -228,7 +228,8 @@ export async function waitForBacklogDrain(options = {}) {
 
   try {
     await verifyLiveDatabaseIdentity(pool, dbName);
-    const deadline = Date.now() + timeoutMs;
+    const startedMs = Date.now();
+    const deadline = startedMs + timeoutMs;
     while (true) {
       const { rows } = await pool.query(`
         SELECT
@@ -246,10 +247,10 @@ export async function waitForBacklogDrain(options = {}) {
         row.provider_events_pending +
         row.refunds_pending;
       if (remaining === 0) {
-        return { drained: true, remaining: 0, snapshot: row };
+        return { drained: true, drainMs: Date.now() - startedMs, remaining: 0, snapshot: row };
       }
       if (Date.now() >= deadline) {
-        return { drained: false, remaining, snapshot: row };
+        return { drained: false, drainMs: Date.now() - startedMs, remaining, snapshot: row };
       }
       await new Promise((r) => setTimeout(r, pollMs));
     }

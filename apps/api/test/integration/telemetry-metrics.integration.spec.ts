@@ -399,6 +399,10 @@ describe('metrics semantics against PostgreSQL', () => {
       await db.execute(sql`
         INSERT INTO payment_provider_events (id, provider, provider_scope, provider_event_id, event_type, provider_object_type, provider_object_id, processing_status, attempt_count, next_attempt_at)
         VALUES (${exhaustedId}, 'simulated', 'sim_default', ${`evt_${exhaustedId}`}, 'payment_intent.succeeded', 'payment_intent', 'pi_x', 'failed', 10, clock_timestamp() - interval '30 seconds')`);
+      const claimedId = randomUUID();
+      await db.execute(sql`
+        INSERT INTO payment_provider_events (id, provider, provider_scope, provider_event_id, event_type, provider_object_type, provider_object_id, processing_status, attempt_count, next_attempt_at, event_claim_until, event_fence_token)
+        VALUES (${claimedId}, 'simulated', 'sim_default', ${`evt_${claimedId}`}, 'payment_intent.succeeded', 'payment_intent', 'pi_claimed', 'failed', 1, clock_timestamp() - interval '120 seconds', clock_timestamp() + interval '60 seconds', 1)`);
 
       await observeAll();
 
@@ -415,12 +419,18 @@ describe('metrics semantics against PostgreSQL', () => {
         }),
       ).toEqual([1]);
       expect(
+        await telemetry.gauge('orderflow.payment.provider_events', {
+          'orderflow.payment.event_state': 'in_flight',
+        }),
+      ).toEqual([1]);
+      expect(
         await telemetry.gauge('orderflow.payment.provider_events.exhausted'),
       ).toEqual([1]);
       const [eventAge] = await telemetry.gauge(
         'orderflow.payment.provider_events.oldest_due_age',
       );
       expect(eventAge).toBeGreaterThanOrEqual(29);
+      expect(eventAge).toBeLessThan(90);
       // Refund states are reported separately; failed refunds are unresolved.
       expect(
         await telemetry.gauge('orderflow.refunds', {

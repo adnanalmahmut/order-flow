@@ -1076,7 +1076,7 @@ export class PaymentsRepository {
         (select count(*) from (select 1 from payment_provider_events, t where processing_status in ('received', 'failed') and event_claim_until > t.now limit ${limit}) x)::text as ev_in_flight,
         (select count(*) from (select 1 from payment_provider_events where processing_status in ('received', 'failed') and attempt_count >= ${maxEventAttempts} limit ${limit}) x)::text as ev_exhausted,
         (select count(*) from (select 1 from payment_provider_events where processing_status = 'review_required' limit ${limit}) x)::text as ev_review,
-        (select extract(epoch from t.now - coalesce(e.next_attempt_at, e.received_at)) from payment_provider_events e, t where e.processing_status in ('received', 'failed') and (e.next_attempt_at is null or e.next_attempt_at <= t.now) order by coalesce(e.next_attempt_at, e.received_at) asc limit 1)::text as ev_oldest_due_s,
+        (select extract(epoch from t.now - coalesce(e.next_attempt_at, e.received_at)) from payment_provider_events e, t where e.processing_status in ('received', 'failed') and (e.next_attempt_at is null or e.next_attempt_at <= t.now) and (e.event_claim_until is null or e.event_claim_until <= t.now) order by coalesce(e.next_attempt_at, e.received_at) asc limit 1)::text as ev_oldest_due_s,
         (select count(*) from (select 1 from payments where review_required = true limit ${limit}) x)::text as review_required,
         (select count(*) from (select 1 from payment_refunds where status = 'requested' limit ${limit}) x)::text as rf_requested,
         (select count(*) from (select 1 from payment_refunds where status = 'processing' limit ${limit}) x)::text as rf_processing,

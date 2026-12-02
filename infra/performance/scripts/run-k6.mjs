@@ -188,6 +188,12 @@ export async function runK6Scenario(options = {}) {
     extraK6EnvArgs.push('-e', `${k}=${v}`);
   }
 
+  const k6PrometheusRwEnabled =
+    env.PERF_OBSERVABILITY === 'true' && env.PERF_K6_PROMETHEUS_RW !== 'false';
+  const k6OutputArgs = k6PrometheusRwEnabled
+    ? ['-o', 'experimental-prometheus-rw', '--tag', `scenario=${scenario}`]
+    : [];
+
   const k6Args = [
     ...composeArgs,
     'run',
@@ -227,6 +233,7 @@ export async function runK6Scenario(options = {}) {
     'perf-k6',
     'run',
     '--summary-trend-stats=avg,min,med,p(90),p(95),p(99),max',
+    ...k6OutputArgs,
     `/scripts/scenarios/${scenario}.js`,
   ];
 
@@ -280,6 +287,7 @@ export async function runK6Scenario(options = {}) {
     scenario,
     exitCode: k6Result.status ?? 1,
     passed,
+    prometheusRemoteWrite: k6PrometheusRwEnabled,
     metadata,
     simulatorCallsDelta: {
       createIntent:

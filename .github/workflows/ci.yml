@@ -113,3 +113,55 @@ jobs:
           revision: 'HEAD:apps/api/openapi.json'
           fail-on: 'ERR'
           err-ignore: '.github/oasdiff.err-ignore.txt'
+
+  perf-smoke:
+    name: Performance Smoke (k6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ORDERFLOW_PERF_ENV: isolated
+      PERF_OBSERVABILITY: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build isolated performance runtime image
+        run: pnpm perf:build
+
+      - name: Start isolated performance stack
+        run: pnpm perf:up
+
+      - name: Run k6 commerce smoke suite
+        env:
+          ORDERFLOW_PERF_ALLOW_DESTRUCTIVE: 'true'
+        run: pnpm perf:smoke
+
+      - name: Verify database financial & inventory invariants
+        run: pnpm perf:verify-invariants
+
+      - name: Upload performance diagnostics on failure
+        if: failure() && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-smoke-results
+          path: .perf-results
+          retention-days: 7
+
+      - name: Clean up isolated performance stack
+        if: always()
+        run: pnpm perf:clean

@@ -1,0 +1,98 @@
+name: Performance Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Benchmark profile to execute
+        required: true
+        type: choice
+        default: smoke
+        options:
+          - smoke
+          - baseline-quick
+          - flash-sale
+          - scaling-quick
+      api_replicas:
+        description: Number of perf-api replicas
+        required: false
+        type: string
+        default: '2'
+      worker_replicas:
+        description: Number of perf-worker replicas
+        required: false
+        type: string
+        default: '2'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Run Performance Profile (${{ inputs.profile }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ORDERFLOW_PERF_ENV: isolated
+      ORDERFLOW_PERF_ALLOW_DESTRUCTIVE: 'true'
+      PERF_OBSERVABILITY: 'false'
+      PERF_API_REPLICAS: ${{ inputs.api_replicas }}
+      PERF_WORKER_REPLICAS: ${{ inputs.worker_replicas }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build isolated performance runtime image
+        run: pnpm perf:build
+
+      - name: Start isolated performance stack
+        run: pnpm perf:up
+
+      - name: Execute selected benchmark profile
+        run: |
+          case "${{ inputs.profile }}" in
+            smoke)
+              pnpm perf:smoke
+              ;;
+            baseline-quick)
+              pnpm perf:seed -- --dataset standard
+              pnpm perf:run -- --scenario public-browse --dataset standard --rate 100 --warmup 5s --duration 20s
+              pnpm perf:run -- --scenario mixed-commerce --dataset standard --rate 30 --warmup 5s --duration 20s --drain-backlog --verify-invariants
+              ;;
+            flash-sale)
+              pnpm perf:flash-sale
+              ;;
+            scaling-quick)
+              pnpm perf:scaling -- --quick --topologies fixed-1a-1w,fixed-2a-2w,added-2a-2w
+              ;;
+          esac
+
+      - name: Verify database financial & inventory invariants
+        run: pnpm perf:verify-invariants
+
+      - name: Upload raw benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-benchmark-${{ inputs.profile }}-${{ github.run_id }}
+          path: .perf-results
+          retention-days: 14
+
+      - name: Clean up isolated performance stack
+        if: always()
+        run: pnpm perf:clean
