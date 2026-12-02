@@ -3,8 +3,8 @@ export function buildArrivalRateScenarios(options) {
     exec = 'runWorkload',
     rate,
     timeUnit = '1s',
-    warmupDuration = '5s',
-    measureDuration = '15s',
+    warmupDuration = '10s',
+    measureDuration = '30s',
     preAllocatedVUs = Math.max(4, Math.min(200, Math.ceil(rate * 1.5))),
     maxVUs = Math.max(10, Math.min(400, rate * 4)),
   } = options;
@@ -45,6 +45,26 @@ export function buildFixedConcurrencyScenario(options) {
   return {
     fixed_run: {
       executor: 'per-vu-iterations',
+      exec,
+      vus,
+      iterations,
+      maxDuration,
+      tags: { phase: 'measure' },
+    },
+  };
+}
+
+export function buildSharedIterationsScenario(options) {
+  const {
+    exec = 'runWorkload',
+    vus = 50,
+    iterations = 1000,
+    maxDuration = '3m',
+  } = options;
+
+  return {
+    shared_run: {
+      executor: 'shared-iterations',
       exec,
       vus,
       iterations,

@@ -3,6 +3,7 @@ import {
   businessConflictsTotal,
   httpDurationMs,
   httpRequestsTotal,
+  isWarmupPhase,
   rateLimitedTotal,
   statusFamily,
   unexpectedFailuresTotal,
@@ -46,12 +47,22 @@ export function safeJson(res) {
   }
 }
 
+export function parseProblemCode(res) {
+  const body = safeJson(res);
+  if (body && typeof body.code === 'string' && body.code.length <= 64) {
+    return body.code;
+  }
+  return 'CONFLICT';
+}
+
 export function apiRequest(config, method, path, opts = {}) {
   const route = opts.route || `${method} ${path}`;
   const trafficClass = opts.trafficClass || 'app';
   const expectedStatuses = opts.expectedStatuses || [200];
   const conflictStatuses = opts.conflictStatuses || [];
   const allowRateLimit = opts.allowRateLimit === true;
+  const inWarmup = isWarmupPhase();
+  const phase = opts.phase || (inWarmup ? 'warmup' : 'measure');
 
   const headers = {
     Accept: 'application/json',
@@ -79,7 +90,7 @@ export function apiRequest(config, method, path, opts = {}) {
     name: route,
     route,
     traffic_class: trafficClass,
-    phase: opts.phase || 'measure',
+    phase,
   };
 
   const res = http.request(method, `${config.baseUrl}${path}`, payload, {
@@ -90,8 +101,10 @@ export function apiRequest(config, method, path, opts = {}) {
 
   if (trafficClass === 'app') {
     const family = statusFamily(res.status);
-    httpRequestsTotal.add(1, { route, status_family: family });
-    httpDurationMs.add(res.timings.duration, { route });
+    if (!inWarmup) {
+      httpRequestsTotal.add(1, { route, status_family: family });
+      httpDurationMs.add(res.timings.duration, { route });
+    }
 
     if (res.status === 429) {
       rateLimitedTotal.add(1, { route });
@@ -99,7 +112,13 @@ export function apiRequest(config, method, path, opts = {}) {
         unexpectedFailuresTotal.add(1, { route, kind: 'rate_limited' });
       }
     } else if (conflictStatuses.indexOf(res.status) !== -1) {
-      businessConflictsTotal.add(1, { route, status: String(res.status) });
+      if (!inWarmup) {
+        businessConflictsTotal.add(1, {
+          route,
+          status: String(res.status),
+          reason: parseProblemCode(res),
+        });
+      }
     } else if (expectedStatuses.indexOf(res.status) === -1) {
       unexpectedFailuresTotal.add(1, {
         route,
@@ -130,7 +149,7 @@ export function simulatorControlRequest(config, method, path, body) {
         name: route,
         route,
         traffic_class: 'simulator_control',
-        phase: 'measure',
+        phase: isWarmupPhase() ? 'warmup' : 'measure',
       },
       timeout: '10s',
     },

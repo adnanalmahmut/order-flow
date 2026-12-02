@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,8 +8,16 @@ import {
   assertPerfOptIn,
   verifyLiveSimulatorIdentity,
 } from '../lib/safety.mjs';
+import {
+  captureDbAndRedisSnapshot,
+  computePgStatDelta,
+  queryPrometheusRunSummary,
+  resetPgStatStatements,
+  startContainerStatsSampler,
+} from './diagnostics.mjs';
 import { collectRunMetadata } from './metadata.mjs';
 import { getComposeArgs } from './stack.mjs';
+import { verifyDatabaseInvariants, waitForBacklogDrain } from './verify-invariants.mjs';
 
 function parseArgs(argv) {
   const opts = {
@@ -21,6 +29,12 @@ function parseArgs(argv) {
     rate: null,
     warmupDuration: null,
     measureDuration: null,
+    preAllocatedVUs: null,
+    maxVUs: null,
+    verifyInvariants: false,
+    drainBacklog: false,
+    resetPgStats: false,
+    extraEnv: {},
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -49,9 +63,39 @@ function parseArgs(argv) {
     } else if (arg === '--duration' && next) {
       opts.measureDuration = next;
       i += 1;
+    } else if (arg === '--preallocated-vus' && next) {
+      opts.preAllocatedVUs = next;
+      i += 1;
+    } else if (arg === '--max-vus' && next) {
+      opts.maxVUs = next;
+      i += 1;
+    } else if (arg === '--verify-invariants') {
+      opts.verifyInvariants = true;
+    } else if (arg === '--drain-backlog') {
+      opts.drainBacklog = true;
+    } else if (arg === '--reset-pg-stats') {
+      opts.resetPgStats = true;
+    } else if (arg === '--extra-env' && next) {
+      const eq = next.indexOf('=');
+      if (eq > 0) {
+        opts.extraEnv[next.slice(0, eq)] = next.slice(eq + 1);
+      }
+      i += 1;
     }
   }
   return opts;
+}
+
+function runDockerAsync(args, env) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn('docker', args, {
+      cwd: REPO_ROOT,
+      env,
+      stdio: 'inherit',
+    });
+    child.on('error', rejectPromise);
+    child.on('close', (status) => resolvePromise({ status: status ?? 1 }));
+  });
 }
 
 async function fetchSimulatorStats(simulatorUrl) {
@@ -111,11 +155,16 @@ export async function runK6Scenario(options = {}) {
       ? Number(options.iterations)
       : Number(env.PERF_ITERATIONS || 2),
     rate: options.rate ? Number(options.rate) : Number(env.PERF_RATE || 10),
-    warmupDuration: options.warmupDuration || env.PERF_WARMUP_DURATION || '5s',
-    measureDuration: options.measureDuration || env.PERF_MEASURE_DURATION || '15s',
+    warmupDuration: options.warmupDuration || env.PERF_WARMUP_DURATION || '10s',
+    measureDuration: options.measureDuration || env.PERF_MEASURE_DURATION || '30s',
   };
 
+  if (options.resetPgStats) {
+    await resetPgStatStatements(options.envOverrides);
+  }
+
   const preSimStats = await fetchSimulatorStats(env.PERF_SIMULATOR_URL);
+  const preDbSnapshot = await captureDbAndRedisSnapshot(options.envOverrides);
   const metadata = await collectRunMetadata({
     runId,
     manifestHostPath,
@@ -128,6 +177,17 @@ export async function runK6Scenario(options = {}) {
   );
 
   const composeArgs = getComposeArgs(env);
+  const extraK6EnvArgs = [];
+  if (options.preAllocatedVUs) {
+    extraK6EnvArgs.push('-e', `PERF_PREALLOCATED_VUS=${options.preAllocatedVUs}`);
+  }
+  if (options.maxVUs) {
+    extraK6EnvArgs.push('-e', `PERF_MAX_VUS=${options.maxVUs}`);
+  }
+  for (const [k, v] of Object.entries(options.extraEnv ?? {})) {
+    extraK6EnvArgs.push('-e', `${k}=${v}`);
+  }
+
   const k6Args = [
     ...composeArgs,
     'run',
@@ -163,29 +223,63 @@ export async function runK6Scenario(options = {}) {
     `PERF_MEASURE_DURATION=${workload.measureDuration}`,
     '-e',
     `PERF_RATE_LIMIT_PROFILE=${env.PERF_RATE_LIMIT_PROFILE}`,
+    ...extraK6EnvArgs,
     'perf-k6',
     'run',
+    '--summary-trend-stats=avg,min,med,p(90),p(95),p(99),max',
     `/scripts/scenarios/${scenario}.js`,
   ];
 
-  const k6Result = spawnSync('docker', k6Args, {
-    cwd: REPO_ROOT,
-    env: { ...process.env, ...env },
-    stdio: 'inherit',
-  });
+  const startedMs = Date.now();
+  const stopStatsSampler = startContainerStatsSampler(2_000);
+  let k6Result;
+  try {
+    k6Result = await runDockerAsync(k6Args, { ...process.env, ...env });
+  } finally {
+    // Always stop sampler cleanly even if k6 crashes.
+  }
+  const containerStats = await stopStatsSampler();
+  const endedMs = Date.now();
+
+  let drainResult = null;
+  if (options.drainBacklog) {
+    drainResult = await waitForBacklogDrain({
+      timeoutMs: options.drainTimeoutMs ?? 60_000,
+      envOverrides: options.envOverrides,
+    });
+  }
 
   const postSimStats = await fetchSimulatorStats(env.PERF_SIMULATOR_URL);
+  const postDbSnapshot = await captureDbAndRedisSnapshot(options.envOverrides);
+  const pgStatDelta = computePgStatDelta(preDbSnapshot, postDbSnapshot);
+  const prometheusSummary =
+    env.PERF_OBSERVABILITY === 'true'
+      ? await queryPrometheusRunSummary(startedMs, endedMs)
+      : null;
+
+  let invariantCheck = null;
+  if (options.verifyInvariants) {
+    invariantCheck = await verifyDatabaseInvariants({
+      envOverrides: options.envOverrides,
+      allowFailure: true,
+    });
+  }
+
   const summaryPath = resolve(runDir, 'k6-summary.json');
   const k6Summary = existsSync(summaryPath)
     ? JSON.parse(readFileSync(summaryPath, 'utf8'))
     : null;
+
+  const passed =
+    k6Result.status === 0 &&
+    (invariantCheck === null || invariantCheck.passed === true);
 
   const report = {
     schemaVersion: 1,
     runId,
     scenario,
     exitCode: k6Result.status ?? 1,
-    passed: k6Result.status === 0,
+    passed,
     metadata,
     simulatorCallsDelta: {
       createIntent:
@@ -199,9 +293,21 @@ export async function runK6Scenario(options = {}) {
       retrieveRefund:
         postSimStats.calls.retrieveRefund - preSimStats.calls.retrieveRefund,
     },
+    containerStats,
+    pgStatDelta,
+    postDbSnapshot: {
+      pgActivity: postDbSnapshot.pgActivity,
+      ungrantedLocks: postDbSnapshot.ungrantedLocks,
+      topStatements: postDbSnapshot.topStatements,
+      redis: postDbSnapshot.redis,
+    },
+    drainResult,
+    prometheusSummary,
+    invariantCheck,
     k6Summary: k6Summary
       ? {
           durationSeconds: k6Summary.durationSeconds,
+          measureDurationSeconds: k6Summary.measureDurationSeconds,
           throughput: k6Summary.throughput,
           latencyMs: k6Summary.latencyMs,
           outcomes: k6Summary.outcomes,
@@ -215,9 +321,9 @@ export async function runK6Scenario(options = {}) {
     JSON.stringify(report, null, 2),
   );
 
-  if (k6Result.status !== 0) {
+  if (!passed) {
     throw new Error(
-      `k6 scenario "${scenario}" failed with exit code ${k6Result.status}. See ${runDir}/report.json`,
+      `k6 scenario "${scenario}" failed (exit=${k6Result.status}, invariantsPassed=${invariantCheck?.passed ?? 'n/a'}). See ${runDir}/report.json`,
     );
   }
 

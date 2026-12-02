@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { REPO_ROOT } from '../lib/env.mjs';
+
+const REQUIRED_WORKLOAD_SCENARIOS = [
+  'public-browse.js',
+  'catalog-search.js',
+  'authenticated-reads.js',
+  'cart-and-quote.js',
+  'single-store-checkout.js',
+  'multi-store-checkout.js',
+  'full-purchase.js',
+  'idempotency-replay.js',
+  'flash-sale.js',
+  'duplicate-provider-events.js',
+  'checkout-expiration-burst.js',
+  'mixed-commerce.js',
+];
 
 function collectJsFiles(dir) {
   const files = [];
@@ -22,9 +37,20 @@ function collectJsFiles(dir) {
 test('all performance JS/MJS scripts pass syntax checks', () => {
   const perfRoot = resolve(REPO_ROOT, 'infra/performance');
   const files = collectJsFiles(perfRoot);
-  assert.ok(files.length >= 10);
+  assert.ok(files.length >= 25);
   for (const file of files) {
     execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+  }
+});
+
+test('all 12 required workload scripts exist and export k6 options', () => {
+  const scenariosDir = resolve(REPO_ROOT, 'infra/performance/k6/scenarios');
+  for (const file of REQUIRED_WORKLOAD_SCENARIOS) {
+    const full = join(scenariosDir, file);
+    assert.equal(existsSync(full), true, `Missing workload script ${file}`);
+    const content = readFileSync(full, 'utf8');
+    assert.match(content, /export const options\s*=/);
+    assert.match(content, /export const handleSummary\s*=/);
   }
 });
 
@@ -38,10 +64,13 @@ test('k6 scripts avoid Node built-ins and unbounded metric labels', () => {
       false,
       `${file} must not import node:* modules`,
     );
+    const bodyBeforeSummary =
+      content.indexOf('handleSummary') === -1
+        ? content
+        : content.slice(0, content.indexOf('handleSummary'));
     assert.equal(
-      /\b(checkoutId|userId|customerId|productId)\s*:/.test(
-        content.slice(0, content.indexOf('handleSummary') === -1 ? content.length : content.indexOf('handleSummary')),
-      ) && /\.add\([^)]*(checkoutId|userId|customerId|productId)/.test(content),
+      /\b(checkoutId|userId|customerId|productId)\s*:/.test(bodyBeforeSummary) &&
+        /\.add\([^)]*(checkoutId|userId|customerId|productId)/.test(content),
       false,
       `${file} must not emit high-cardinality IDs in metric labels`,
     );

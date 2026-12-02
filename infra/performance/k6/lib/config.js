@@ -41,16 +41,30 @@ export function getConfig() {
     'PERF_SIMULATOR_URL',
   );
 
+  const rate = Number(__ENV.PERF_RATE || '10');
+  const preAllocatedVUs = __ENV.PERF_PREALLOCATED_VUS
+    ? Number(__ENV.PERF_PREALLOCATED_VUS)
+    : Math.max(4, Math.min(200, Math.ceil(rate * 1.5)));
+  const maxVUs = __ENV.PERF_MAX_VUS
+    ? Number(__ENV.PERF_MAX_VUS)
+    : Math.max(10, Math.min(400, rate * 4));
+
   return {
     baseUrl,
     simulatorUrl,
     trustedOrigin: __ENV.PERF_TRUSTED_ORIGIN || 'http://127.0.0.1:4100',
     manifestPath:
       __ENV.PERF_MANIFEST_PATH || '/results/manifests/smoke.json',
+    preparedManifestPath:
+      __ENV.PERF_PREPARED_MANIFEST_PATH ||
+      '/results/manifests/flash-sale-prepared.json',
     seed: Number(__ENV.PERF_SEED || '20261202'),
-    warmupDuration: __ENV.PERF_WARMUP_DURATION || '5s',
-    measureDuration: __ENV.PERF_MEASURE_DURATION || '15s',
-    rate: Number(__ENV.PERF_RATE || '10'),
+    warmupDuration: __ENV.PERF_WARMUP_DURATION || '10s',
+    measureDuration: __ENV.PERF_MEASURE_DURATION || '30s',
+    rate,
+    timeUnit: __ENV.PERF_TIME_UNIT || '1s',
+    preAllocatedVUs,
+    maxVUs,
     vus: Number(__ENV.PERF_VUS || '2'),
     iterations: Number(__ENV.PERF_ITERATIONS || '2'),
     runId: __ENV.PERF_RUN_ID || 'manual-run',
