@@ -50,6 +50,31 @@ const WORKER_DIST = resolve(process.cwd(), 'dist/worker.main.js');
 const CLI_DIST = resolve(process.cwd(), 'dist/messaging.cli.js');
 const TRUSTED_ORIGIN = 'http://localhost:3000';
 
+/**
+ * The workers stay alive between tests and their claim transactions lock the
+ * same tables in a different order than TRUNCATE acquires them, so Postgres
+ * may pick the TRUNCATE as the deadlock victim. Retrying it is safe: the
+ * statement is all-or-nothing and only resets fixtures.
+ */
+async function truncateWhileWorkersRun(
+  pool: Pool,
+  statement: string,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await pool.query(statement);
+      return;
+    } catch (error) {
+      if ((error as { code?: string }).code !== '40P01' || attempt >= 5) {
+        throw error;
+      }
+      await new Promise((resolveDelay) =>
+        setTimeout(resolveDelay, 50 * attempt),
+      );
+    }
+  }
+}
+
 async function getFreePort(): Promise<number> {
   return new Promise((resolvePort, reject) => {
     const srv = createServer();
@@ -598,7 +623,8 @@ describe('Multi-process distributed architecture verification (2 APIs + 2 Worker
     simServer.setTransportOutage(false);
     simServer.setRequestHook(null);
     await queueProxy.resume();
-    await pool.query(
+    await truncateWhileWorkersRun(
+      pool,
       `TRUNCATE inbox_messages, outbox_dead_letter_audits, outbox_deliveries, outbox_events, payment_provider_events, payment_gateway_operations, payment_refunds, payments, inventory_reservation_events, inventory_reservations, order_items, store_orders, checkouts, cart_items, carts CASCADE`,
     );
     if (
