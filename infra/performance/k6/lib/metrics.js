@@ -1,3 +1,4 @@
+import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 
 export const httpRequestsTotal = new Counter('orderflow_http_requests_total');
@@ -27,6 +28,14 @@ export const unexpectedFailuresTotal = new Counter(
 );
 export const rateLimitedTotal = new Counter('orderflow_rate_limited_total');
 
+export function isWarmupPhase() {
+  try {
+    return Boolean(exec.scenario && exec.scenario.name === 'warmup');
+  } catch {
+    return false;
+  }
+}
+
 export function statusFamily(status) {
   if (!status || status <= 0) return 'network_error';
   if (status >= 200 && status < 300) return '2xx';
@@ -37,8 +46,17 @@ export function statusFamily(status) {
 }
 
 export function recordWorkflowOutcome(workflow, outcome, durationMs) {
+  if (isWarmupPhase()) return;
   workflowIterationsTotal.add(1, { workflow, outcome });
   if (typeof durationMs === 'number' && durationMs >= 0) {
     workflowDurationMs.add(durationMs, { workflow, outcome });
+  }
+}
+
+export function recordCheckoutSuccess(workflow, durationMs) {
+  if (isWarmupPhase()) return;
+  checkoutSuccessTotal.add(1, { workflow });
+  if (typeof durationMs === 'number' && durationMs >= 0) {
+    checkoutDurationMs.add(durationMs, { workflow });
   }
 }

@@ -54,6 +54,11 @@
     "perf:run": "node infra/performance/scripts/run-k6.mjs",
     "perf:smoke": "node infra/performance/scripts/smoke.mjs",
     "perf:rate-limit": "node infra/performance/scripts/verify-rate-limit.mjs",
+    "perf:verify-invariants": "node infra/performance/scripts/verify-invariants.mjs",
+    "perf:flash-sale": "node infra/performance/scripts/run-flash-sale.mjs",
+    "perf:duplicate-events": "node infra/performance/scripts/run-duplicate-events.mjs",
+    "perf:expiration-burst": "node infra/performance/scripts/run-expiration-burst.mjs",
+    "perf:baseline": "node infra/performance/scripts/run-baseline-campaign.mjs",
     "perf:test": "node --test infra/performance/tests/*.test.mjs"
   },
   "devDependencies": {
