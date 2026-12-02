@@ -72,19 +72,31 @@ export class OutboxRelayService {
     return withSpan(
       SPAN.outboxRelay,
       async (relaySpan) => {
-        let dispatched = 0;
-        let failed = 0;
+        const dbNowBefore = await this.repository.readDatabaseTime(
+          this.repository.executor,
+        );
         const relayLink = { context: relaySpan.spanContext() };
+        const enqueued: ClaimedOutboxDelivery[] = [];
+        let failed = 0;
 
         for (const item of claimedItems) {
-          const ok = await this.dispatchSingle(item, relayLink);
+          const ok = await this.enqueueSingleWithSpan(
+            item,
+            relayLink,
+            dbNowBefore,
+          );
           if (ok) {
-            dispatched += 1;
+            enqueued.push(item);
           } else {
             failed += 1;
           }
         }
 
+        if (enqueued.length > 0) {
+          await this.commitDispatchedBatch(enqueued);
+        }
+
+        const dispatched = enqueued.length;
         relaySpan.setAttributes({
           'orderflow.outbox.claimed': claimedItems.length,
           'orderflow.outbox.dispatched': dispatched,
@@ -101,32 +113,33 @@ export class OutboxRelayService {
    * event, restored from PostgreSQL. Records without (or with invalid) stored
    * context start a new trace; dispatch behavior is identical either way.
    */
-  private dispatchSingle(
+  private enqueueSingleWithSpan(
     item: ClaimedOutboxDelivery,
     relayLink: Link,
+    dbNowBefore: Date,
   ): Promise<boolean> {
     const { delivery, event } = item;
     const restored = restoreDurableTraceContext(event);
     return withSpan(
       SPAN.outboxDispatch,
       async (span) => {
-        const dispatched = await this.dispatchSingleInContext(item);
+        const queued = await this.enqueueSingleOrReschedule(item, dbNowBefore);
         Metrics.messagingEvent(
-          dispatched ? 'dispatched' : 'dispatch_failed',
+          queued ? 'dispatched' : 'dispatch_failed',
           delivery.consumer,
         );
         span.setAttribute(
           'orderflow.outbox.dispatch_outcome',
-          dispatched ? 'dispatched' : 'rescheduled',
+          queued ? 'dispatched' : 'rescheduled',
         );
-        if (!dispatched) {
+        if (!queued) {
           span.setStatus({
             code: SpanStatusCode.ERROR,
             message: 'QUEUE_DISPATCH_FAILED',
           });
           span.setAttribute('error.type', 'QUEUE_DISPATCH_FAILED');
         }
-        return dispatched;
+        return queued;
       },
       {
         kind: SpanKind.PRODUCER,
@@ -148,8 +161,9 @@ export class OutboxRelayService {
     );
   }
 
-  private async dispatchSingleInContext(
+  private async enqueueSingleOrReschedule(
     item: ClaimedOutboxDelivery,
+    dbNowBefore: Date,
   ): Promise<boolean> {
     const { delivery, event } = item;
     const jobId = buildDeterministicJobId(
@@ -159,9 +173,6 @@ export class OutboxRelayService {
     );
 
     try {
-      const dbNowBefore = await this.repository.readDatabaseTime(
-        this.repository.executor,
-      );
       const delayMs = Math.max(
         0,
         delivery.availableAt.getTime() - dbNowBefore.getTime(),
@@ -197,6 +208,7 @@ export class OutboxRelayService {
       } else {
         throw new Error(`Unsupported outbox queue: ${delivery.queueName}`);
       }
+      return true;
     } catch (error) {
       await this.repository.transactionWithRetry(async (tx) => {
         const dbNow = await this.repository.readDatabaseTime(tx);
@@ -226,43 +238,73 @@ export class OutboxRelayService {
       );
       return false;
     }
+  }
 
+  private async commitDispatchedBatch(
+    enqueued: readonly ClaimedOutboxDelivery[],
+  ): Promise<void> {
     await this.repository.transactionWithRetry(async (tx) => {
       const dbNow = await this.repository.readDatabaseTime(tx);
-      const leaseUntil = new Date(
-        Math.max(dbNow.getTime(), delivery.availableAt.getTime()) +
-          this.config.outbox.dispatchedTimeoutMs,
-      );
-      await this.repository.markDeliveryDispatchedCas(
-        tx,
-        delivery.id,
-        delivery.generation,
-        leaseUntil,
-        dbNow,
-      );
+      if (enqueued.length === 1) {
+        const { delivery } = enqueued[0]!;
+        const leaseUntil = new Date(
+          Math.max(dbNow.getTime(), delivery.availableAt.getTime()) +
+            this.config.outbox.dispatchedTimeoutMs,
+        );
+        await this.repository.markDeliveryDispatchedCas(
+          tx,
+          delivery.id,
+          delivery.generation,
+          leaseUntil,
+          dbNow,
+        );
+      } else {
+        await this.repository.markDeliveriesDispatchedBatchCas(
+          tx,
+          enqueued.map(({ delivery }) => ({
+            deliveryId: delivery.id,
+            expectedGeneration: delivery.generation,
+            leaseUntil: new Date(
+              Math.max(dbNow.getTime(), delivery.availableAt.getTime()) +
+                this.config.outbox.dispatchedTimeoutMs,
+            ),
+          })),
+          dbNow,
+        );
+      }
+
       // First-attempt latency only: retries are reported by dispatch_failed
       // events, and future-scheduled deliveries are dispatched early (0).
-      if (delivery.dispatchAttempts <= 1) {
-        const latencyMs = Math.max(
-          0,
-          dbNow.getTime() - delivery.availableAt.getTime(),
-        );
-        afterCommit(() => Metrics.outboxDispatched(latencyMs));
+      const latencies: number[] = [];
+      for (const { delivery } of enqueued) {
+        if (delivery.dispatchAttempts <= 1) {
+          latencies.push(
+            Math.max(0, dbNow.getTime() - delivery.availableAt.getTime()),
+          );
+        }
+      }
+      if (latencies.length > 0) {
+        afterCommit(() => {
+          for (const latencyMs of latencies) {
+            Metrics.outboxDispatched(latencyMs);
+          }
+        });
       }
     });
 
-    this.logger.debug(
-      {
-        event: 'outbox_delivery_dispatched',
-        deliveryId: delivery.id,
-        eventId: event.id,
-        consumer: delivery.consumer,
-        generation: delivery.generation,
-        queue: delivery.queueName,
-      },
-      'Dispatched outbox delivery',
-    );
-    return true;
+    for (const { delivery, event } of enqueued) {
+      this.logger.debug(
+        {
+          event: 'outbox_delivery_dispatched',
+          deliveryId: delivery.id,
+          eventId: event.id,
+          consumer: delivery.consumer,
+          generation: delivery.generation,
+          queue: delivery.queueName,
+        },
+        'Dispatched outbox delivery',
+      );
+    }
   }
 
   async repairStuckDeliveries(
