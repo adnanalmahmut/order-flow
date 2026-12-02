@@ -1,0 +1,29 @@
+# Optional overlay connecting the isolated performance stack to the existing
+# local LGTM observability stack (`pnpm observability:up`).
+
+services:
+  perf-api:
+    environment:
+      OTEL_SDK_DISABLED: 'false'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+    networks:
+      - default
+      - observability
+
+  perf-worker:
+    environment:
+      OTEL_SDK_DISABLED: 'false'
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+    networks:
+      - default
+      - observability
+
+  perf-k6:
+    networks:
+      - default
+      - observability
+
+networks:
+  observability:
+    external: true
+    name: orderflow-observability_default

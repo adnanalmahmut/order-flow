@@ -61,3 +61,6 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Local development email (contains one-time authentication links)
 **/var/mail/
+
+# Performance benchmark raw outputs and manifests
+.perf-results/

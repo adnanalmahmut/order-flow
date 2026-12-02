@@ -69,6 +69,12 @@ jobs:
       - name: Run Unit Tests
         run: pnpm test
 
+      - name: Performance Harness Unit & Safety Tests
+        run: pnpm perf:test
+
+      - name: Performance Compose Config Validation
+        run: pnpm perf:config
+
       - name: Run Integration Tests (Testcontainers)
         run: pnpm test:integration
 

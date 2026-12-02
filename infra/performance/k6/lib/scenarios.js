@@ -1,0 +1,63 @@
+export function buildArrivalRateScenarios(options) {
+  const {
+    exec = 'runWorkload',
+    rate,
+    timeUnit = '1s',
+    warmupDuration = '5s',
+    measureDuration = '15s',
+    preAllocatedVUs = Math.max(4, Math.min(200, Math.ceil(rate * 1.5))),
+    maxVUs = Math.max(10, Math.min(400, rate * 4)),
+  } = options;
+
+  return {
+    warmup: {
+      executor: 'constant-arrival-rate',
+      exec,
+      rate,
+      timeUnit,
+      duration: warmupDuration,
+      preAllocatedVUs,
+      maxVUs,
+      tags: { phase: 'warmup' },
+    },
+    measure: {
+      executor: 'constant-arrival-rate',
+      exec,
+      startTime: warmupDuration,
+      rate,
+      timeUnit,
+      duration: measureDuration,
+      preAllocatedVUs,
+      maxVUs,
+      tags: { phase: 'measure' },
+    },
+  };
+}
+
+export function buildFixedConcurrencyScenario(options) {
+  const {
+    exec = 'runWorkload',
+    vus = 2,
+    iterations = 2,
+    maxDuration = '2m',
+  } = options;
+
+  return {
+    fixed_run: {
+      executor: 'per-vu-iterations',
+      exec,
+      vus,
+      iterations,
+      maxDuration,
+      tags: { phase: 'measure' },
+    },
+  };
+}
+
+export function buildThresholds(extra = {}) {
+  return {
+    checks: ['rate==1.0'],
+    orderflow_unexpected_failures_total: ['count==0'],
+    ...extra,
+  };
+}

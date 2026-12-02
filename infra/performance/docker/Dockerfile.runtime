@@ -1,0 +1,50 @@
+FROM node:26.13.1-alpine AS builder
+
+WORKDIR /workspace
+RUN npm install -g pnpm@10
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc ./
+COPY packages/authz-policy/package.json packages/authz-policy/
+COPY apps/api/package.json apps/api/
+
+RUN pnpm install --frozen-lockfile
+
+COPY packages/authz-policy packages/authz-policy
+COPY apps/api apps/api
+
+ARG ORDERFLOW_BUILD_VERSION=perf-local
+ENV ORDERFLOW_BUILD_VERSION=${ORDERFLOW_BUILD_VERSION}
+
+RUN pnpm build
+
+FROM node:26.13.1-alpine AS prod-deps
+
+WORKDIR /workspace
+RUN npm install -g pnpm@10
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc ./
+COPY packages/authz-policy/package.json packages/authz-policy/
+COPY apps/api/package.json apps/api/
+
+RUN pnpm install --prod --frozen-lockfile --ignore-scripts && mkdir -p /workspace/packages/authz-policy/node_modules
+
+FROM node:26.13.1-alpine AS runtime
+
+WORKDIR /workspace/apps/api
+ENV NODE_ENV=development
+
+COPY --from=prod-deps /workspace/node_modules /workspace/node_modules
+COPY --from=prod-deps /workspace/apps/api/node_modules /workspace/apps/api/node_modules
+COPY --from=prod-deps /workspace/packages/authz-policy/node_modules /workspace/packages/authz-policy/node_modules
+
+COPY --from=builder /workspace/package.json /workspace/package.json
+COPY --from=builder /workspace/packages/authz-policy/package.json /workspace/packages/authz-policy/package.json
+COPY --from=builder /workspace/packages/authz-policy/dist /workspace/packages/authz-policy/dist
+COPY --from=builder /workspace/apps/api/package.json /workspace/apps/api/package.json
+COPY --from=builder /workspace/apps/api/dist /workspace/apps/api/dist
+COPY --from=builder /workspace/apps/api/drizzle /workspace/apps/api/drizzle
+
+RUN mkdir -p /tmp/orderflow-perf-mail && chmod 1777 /tmp/orderflow-perf-mail
+
+EXPOSE 4000
+CMD ["node", "dist/main.js"]
