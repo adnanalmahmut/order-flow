@@ -37,7 +37,15 @@ ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:smoke
+
+# Run Stage 02 infrastructure & distributed recovery suite (2 API + 2 Worker + separated Redis domains)
+ORDERFLOW_PERF_ENV=isolated \
+ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
+ORDERFLOW_CHAOS_ALLOW=true \
+pnpm chaos:infra
 ```
+
+Set `PERF_RELIABILITY=true` when using `pnpm perf:up` / `pnpm perf:config` to start an isolated `perf-queue-redis` instance (`QUEUE_REDIS_URL`) separate from application Redis (`REDIS_URL`).
 
 ## Datasets & Deterministic Seeding
 

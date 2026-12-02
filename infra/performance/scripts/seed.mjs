@@ -104,6 +104,7 @@ export async function runSeed(options = {}) {
 
   const { dbName } = assertSafePerfDatabaseUrl(env.PERF_DATABASE_URL);
   assertSafePerfRedisUrl(env.PERF_REDIS_URL);
+  assertSafePerfRedisUrl(env.PERF_QUEUE_REDIS_URL);
 
   const profile = getDatasetProfile(options.dataset ?? 'smoke');
   const seedValue = Number.isFinite(options.seed) && options.seed !== null
@@ -117,6 +118,13 @@ export async function runSeed(options = {}) {
     maxRetriesPerRequest: 2,
     connectTimeout: 5_000,
   });
+  const queueRedis =
+    env.PERF_QUEUE_REDIS_URL !== env.PERF_REDIS_URL
+      ? new Redis(env.PERF_QUEUE_REDIS_URL, {
+          maxRetriesPerRequest: 2,
+          connectTimeout: 5_000,
+        })
+      : null;
 
   try {
     await verifyLiveDatabaseIdentity(pool, dbName);
@@ -128,6 +136,9 @@ export async function runSeed(options = {}) {
 
     // Clear isolated perf Redis and simulator state before re-seeding.
     await redis.flushdb();
+    if (queueRedis) {
+      await queueRedis.flushdb();
+    }
     const simResetRes = await fetch(`${env.PERF_SIMULATOR_URL.replace(/\/+$/, '')}/control/reset`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', connection: 'close' },
@@ -735,6 +746,9 @@ export async function runSeed(options = {}) {
 
     return { manifestPath, manifest };
   } finally {
+    if (queueRedis) {
+      await queueRedis.quit().catch(() => queueRedis.disconnect());
+    }
     await redis.quit().catch(() => redis.disconnect());
     await pool.end();
   }

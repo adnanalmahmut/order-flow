@@ -54,18 +54,24 @@ export function loadPerfEnv(overrides = {}) {
 
   const redisPass = merged.PERF_REDIS_PASSWORD || 'perf-local-only-redis-password';
   const redisPort = merged.PERF_REDIS_PORT || '56379';
+  const queueRedisPort = merged.PERF_QUEUE_REDIS_PORT || '56380';
 
   const lbPort = merged.PERF_LB_PORT || '4100';
   const simPort = merged.PERF_SIMULATOR_PORT || '4195';
+
+  const defaultRedisUrl = `redis://:${encodeURIComponent(redisPass)}@127.0.0.1:${redisPort}`;
+  const defaultQueueRedisUrl =
+    merged.PERF_RELIABILITY === 'true'
+      ? `redis://:${encodeURIComponent(redisPass)}@127.0.0.1:${queueRedisPort}`
+      : defaultRedisUrl;
 
   return {
     ...merged,
     PERF_DATABASE_URL:
       merged.PERF_DATABASE_URL ||
       `postgresql://${encodeURIComponent(pgUser)}:${encodeURIComponent(pgPass)}@127.0.0.1:${pgPort}/${pgDb}`,
-    PERF_REDIS_URL:
-      merged.PERF_REDIS_URL ||
-      `redis://:${encodeURIComponent(redisPass)}@127.0.0.1:${redisPort}`,
+    PERF_REDIS_URL: merged.PERF_REDIS_URL || defaultRedisUrl,
+    PERF_QUEUE_REDIS_URL: merged.PERF_QUEUE_REDIS_URL || defaultQueueRedisUrl,
     PERF_BASE_URL: merged.PERF_BASE_URL || `http://127.0.0.1:${lbPort}`,
     PERF_SIMULATOR_URL:
       merged.PERF_SIMULATOR_URL || `http://127.0.0.1:${simPort}`,
