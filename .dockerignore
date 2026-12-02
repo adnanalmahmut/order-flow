@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+.git
+.perf-results
+apps/api/dist
+packages/*/dist
+coverage
+**/var/mail
+.env
+.env.*.local
+*.log
+*.tsbuildinfo

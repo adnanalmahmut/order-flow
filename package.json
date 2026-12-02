@@ -42,7 +42,19 @@
     "observability:logs": "docker compose -f infra/compose/compose.observability.yaml logs -f",
     "observability:config": "docker compose -f infra/compose/compose.observability.yaml config --quiet",
     "observability:generate": "node infra/observability/grafana/generate.mjs",
-    "observability:smoke": "node infra/observability/smoke.mjs"
+    "observability:smoke": "node infra/observability/smoke.mjs",
+    "perf:build": "node infra/performance/scripts/build-runtime.mjs",
+    "perf:up": "node infra/performance/scripts/stack.mjs up",
+    "perf:down": "node infra/performance/scripts/stack.mjs down",
+    "perf:ps": "node infra/performance/scripts/stack.mjs ps",
+    "perf:logs": "node infra/performance/scripts/stack.mjs logs",
+    "perf:config": "node infra/performance/scripts/stack.mjs config",
+    "perf:clean": "node infra/performance/scripts/stack.mjs clean",
+    "perf:seed": "node infra/performance/scripts/seed.mjs",
+    "perf:run": "node infra/performance/scripts/run-k6.mjs",
+    "perf:smoke": "node infra/performance/scripts/smoke.mjs",
+    "perf:rate-limit": "node infra/performance/scripts/verify-rate-limit.mjs",
+    "perf:test": "node --test infra/performance/tests/*.test.mjs"
   },
   "devDependencies": {
     "dependency-cruiser": "^18.9.0"
