@@ -44,7 +44,20 @@ export class SimulatedGatewayHttpServer {
   private delayMs = 0;
   private outageEnabled = false;
   private requestHook:
-    | ((path: string, body: Record<string, unknown>) => Promise<void> | void)
+    | ((
+        path: string,
+        body: Record<string, unknown>,
+        req: IncomingMessage,
+        res: ServerResponse,
+      ) => Promise<void> | void)
+    | null = null;
+  private afterHook:
+    | ((
+        path: string,
+        body: Record<string, unknown>,
+        req: IncomingMessage,
+        res: ServerResponse,
+      ) => Promise<void> | void)
     | null = null;
 
   constructor(providerScope = 'sim_default') {
@@ -69,10 +82,28 @@ export class SimulatedGatewayHttpServer {
 
   setRequestHook(
     hook:
-      | ((path: string, body: Record<string, unknown>) => Promise<void> | void)
+      | ((
+          path: string,
+          body: Record<string, unknown>,
+          req: IncomingMessage,
+          res: ServerResponse,
+        ) => Promise<void> | void)
       | null,
   ): void {
     this.requestHook = hook;
+  }
+
+  setAfterHook(
+    hook:
+      | ((
+          path: string,
+          body: Record<string, unknown>,
+          req: IncomingMessage,
+          res: ServerResponse,
+        ) => Promise<void> | void)
+      | null,
+  ): void {
+    this.afterHook = hook;
   }
 
   async start(): Promise<string> {
@@ -123,7 +154,8 @@ export class SimulatedGatewayHttpServer {
 
       const body = (await readJsonBody(req)) as Record<string, unknown>;
       if (this.requestHook) {
-        await this.requestHook(path, body);
+        await this.requestHook(path, body, req, res);
+        if (res.destroyed || res.writableEnded) return;
       }
 
       if (this.delayMs > 0) {
@@ -164,6 +196,11 @@ export class SimulatedGatewayHttpServer {
             uncertain: false,
           });
           return;
+      }
+
+      if (this.afterHook) {
+        await this.afterHook(path, body, req, res);
+        if (res.destroyed || res.writableEnded) return;
       }
 
       writeJson(res, 200, result);
