@@ -182,6 +182,16 @@ export async function fetchSimulatorStats(simulatorUrl) {
   return res.json();
 }
 
+export async function fetchSimulatorState(simulatorUrl) {
+  const res = await fetch(`${simulatorUrl.replace(/\/+$/, '')}/control/state`, {
+    headers: { connection: 'close' },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch simulator state: HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
 export async function probeHealthOnce(baseUrl, timeoutMs = 1_500) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -628,10 +638,13 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
     // 5. Authoritative post-recovery verification.
     const postBusiness = await captureBusinessStateSnapshot(pool);
     const postSimStats = await fetchSimulatorStats(env.PERF_SIMULATOR_URL);
+    const postSimState = await fetchSimulatorState(env.PERF_SIMULATOR_URL);
     const postDbSnapshot = await captureDbAndRedisSnapshot(options.envOverrides);
     const invariantResult = await verifyDatabaseInvariants({
       envOverrides: options.envOverrides,
       simulatorStats: postSimStats,
+      simulatorState:
+        spec.invariantChecks?.financialAudit === false ? undefined : postSimState,
       allowOrphanedSimulatorObjects: spec.invariantChecks?.allowOrphanedSimulatorObjects,
       expectedTerminals: spec.expectedTerminals,
       requireDrained: true,
@@ -755,6 +768,10 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
         },
         invariantFailures: invariantResult.failures,
       },
+      financialAudit: invariantResult.financialAudit ?? null,
+      simulatorMutations: postSimState.stats?.mutations ?? null,
+      simulatorReplays: postSimState.stats?.idempotentReplays ?? null,
+      simulatorFaultsInjected: postSimState.stats?.faultsInjected ?? null,
       postDbSnapshot: {
         pgActivity: postDbSnapshot.pgActivity,
         ungrantedLocks: postDbSnapshot.ungrantedLocks,

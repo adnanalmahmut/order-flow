@@ -3,6 +3,7 @@ import test from 'node:test';
 import { serviceFromContainerName } from '../scripts/diagnostics.mjs';
 import {
   evaluateBacklogDrainWithPool,
+  evaluateFinancialAuditWithPool,
   evaluateInvariantsWithPool,
   evaluateSimulatorInvariantsWithPool,
   evaluateTerminalOutcomes,
@@ -238,4 +239,119 @@ test('evaluateInvariantsWithPool fails when undrained work or unexpected termina
     { intentsCount: 5, refundsCount: 2 },
   );
   assert.deepEqual(simOk, []);
+});
+
+test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator parity and detects drift', async () => {
+  const auditPool = ({ dbPayments, dbRefunds }) => ({
+    async query(sql) {
+      if (sql.includes('FROM payments')) return { rows: dbPayments };
+      if (sql.includes('FROM payment_refunds')) return { rows: dbRefunds };
+      return { rows: [] };
+    },
+  });
+
+  const aligned = await evaluateFinancialAuditWithPool(
+    auditPool({
+      dbPayments: [
+        {
+          id: 'p1',
+          checkout_id: 'c1',
+          provider_payment_id: 'pi_sim_1',
+          expected_amount_minor: 2500,
+          captured_amount_minor: 2500,
+          currency: 'USD',
+          collection_status: 'captured',
+          application_status: 'applied',
+          review_required: false,
+        },
+      ],
+      dbRefunds: [
+        {
+          id: 'r1',
+          payment_id: 'p1',
+          provider_payment_id: 'pi_sim_1',
+          provider_refund_id: 're_sim_1',
+          amount_minor: 2500,
+          currency: 'USD',
+          status: 'succeeded',
+        },
+      ],
+    }),
+    {
+      intents: [
+        {
+          providerPaymentId: 'pi_sim_1',
+          correlationPaymentId: 'p1',
+          correlationCheckoutId: 'c1',
+          amountMinor: 2500,
+          currency: 'usd',
+          collectionStatus: 'captured',
+        },
+      ],
+      refunds: [
+        {
+          providerRefundId: 're_sim_1',
+          providerPaymentId: 'pi_sim_1',
+          correlationPaymentId: 'p1',
+          correlationRefundId: 'r1',
+          amountMinor: 2500,
+          currency: 'usd',
+          status: 'succeeded',
+        },
+      ],
+    },
+  );
+  assert.equal(aligned.passed, true);
+  assert.deepEqual(aligned.failures, []);
+
+  const drifted = await evaluateFinancialAuditWithPool(
+    auditPool({
+      dbPayments: [
+        {
+          id: 'p1',
+          checkout_id: 'c1',
+          provider_payment_id: 'pi_sim_1',
+          expected_amount_minor: 2500,
+          captured_amount_minor: 2500,
+          currency: 'USD',
+          collection_status: 'captured',
+          application_status: 'applied',
+          review_required: false,
+        },
+      ],
+      dbRefunds: [],
+    }),
+    {
+      intents: [
+        {
+          providerPaymentId: 'pi_sim_1',
+          correlationPaymentId: 'p1',
+          amountMinor: 2500,
+          currency: 'usd',
+          collectionStatus: 'captured',
+        },
+        {
+          providerPaymentId: 'pi_sim_dup',
+          correlationPaymentId: 'p1',
+          amountMinor: 2500,
+          currency: 'usd',
+          collectionStatus: 'awaiting_payment',
+        },
+      ],
+      refunds: [
+        {
+          providerRefundId: 're_sim_orphan',
+          providerPaymentId: 'pi_sim_1',
+          correlationPaymentId: 'p1',
+          correlationRefundId: 'r_missing',
+          amountMinor: 2500,
+          currency: 'usd',
+          status: 'succeeded',
+        },
+      ],
+    },
+  );
+  assert.equal(drifted.passed, false);
+  assert.ok(drifted.failures.some((f) => f.includes('duplicate_simulator_intent_for_payment=p1')));
+  assert.ok(drifted.failures.some((f) => f.includes('orphaned_simulator_refund=re_sim_orphan')));
 });
