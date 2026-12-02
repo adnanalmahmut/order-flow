@@ -423,6 +423,36 @@ export class OrdersRepository {
     return (await this.hydrateCheckouts(this.db, [row]))[0]!;
   }
 
+  private mapMerchantOrderEntry(
+    storeOrder: StoreOrderRow,
+    meta: {
+      status: CheckoutRow['status'];
+      reservationExpiresAt: Date;
+      confirmedAt: Date | null;
+      cancelledAt: Date | null;
+      expiredAt: Date | null;
+    },
+    items: OrderItemSnapshot[],
+  ) {
+    return {
+      id: storeOrder.id,
+      checkoutId: storeOrder.checkoutId,
+      organizationId: storeOrder.organizationId,
+      storeId: storeOrder.storeId,
+      storeNameSnapshot: storeOrder.storeNameSnapshot,
+      storeSlugSnapshot: storeOrder.storeSlugSnapshot,
+      status: meta.status,
+      subtotalMinor: storeOrder.subtotalMinor,
+      currency: 'USD' as const,
+      reservationExpiresAt: meta.reservationExpiresAt.toISOString(),
+      confirmedAt: meta.confirmedAt?.toISOString() ?? null,
+      cancelledAt: meta.cancelledAt?.toISOString() ?? null,
+      expiredAt: meta.expiredAt?.toISOString() ?? null,
+      createdAt: storeOrder.createdAt.toISOString(),
+      items,
+    };
+  }
+
   async listMerchantOrders(organizationId: string, query: OrderQuery) {
     const anchor = query.cursor
       ? this.db
@@ -435,6 +465,62 @@ export class OrdersRepository {
             ),
           )
       : undefined;
+
+    if (!query.status) {
+      // Paginate store_orders via (organization_id, created_at DESC, id DESC) before hydrating checkouts
+      // by primary key so PostgreSQL avoids hash-joining/scanning unpaginated checkouts.
+      const storeRows = await this.db
+        .select()
+        .from(storeOrders)
+        .where(
+          and(
+            eq(storeOrders.organizationId, organizationId),
+            anchor
+              ? sql`(${storeOrders.createdAt}, ${storeOrders.id}) < (${anchor}, ${query.cursor}::uuid)`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(storeOrders.createdAt), desc(storeOrders.id))
+        .limit(query.limit + 1);
+
+      const pageRows = storeRows.slice(0, query.limit);
+      if (!pageRows.length) {
+        return { items: [], nextCursor: null };
+      }
+
+      const checkoutIds = [...new Set(pageRows.map((row) => row.checkoutId))];
+      const [checkoutRows, itemsByStoreOrder] = await Promise.all([
+        this.db
+          .select({
+            id: checkouts.id,
+            status: checkouts.status,
+            reservationExpiresAt: checkouts.reservationExpiresAt,
+            confirmedAt: checkouts.confirmedAt,
+            cancelledAt: checkouts.cancelledAt,
+            expiredAt: checkouts.expiredAt,
+          })
+          .from(checkouts)
+          .where(inArray(checkouts.id, checkoutIds)),
+        this.loadItemsByStoreOrder(
+          this.db,
+          pageRows.map((entry) => entry.id),
+        ),
+      ]);
+
+      const checkoutsById = new Map(checkoutRows.map((row) => [row.id, row]));
+      const items = pageRows.map((storeOrder) =>
+        this.mapMerchantOrderEntry(
+          storeOrder,
+          checkoutsById.get(storeOrder.checkoutId)!,
+          itemsByStoreOrder.get(storeOrder.id) ?? [],
+        ),
+      );
+
+      return {
+        items,
+        nextCursor: storeRows.length > query.limit ? items.at(-1)!.id : null,
+      };
+    }
 
     const rows = await this.db
       .select({
@@ -450,7 +536,7 @@ export class OrdersRepository {
       .where(
         and(
           eq(storeOrders.organizationId, organizationId),
-          query.status ? eq(checkouts.status, query.status) : undefined,
+          eq(checkouts.status, query.status),
           anchor
             ? sql`(${storeOrders.createdAt}, ${storeOrders.id}) < (${anchor}, ${query.cursor}::uuid)`
             : undefined,
@@ -465,23 +551,13 @@ export class OrdersRepository {
       pageRows.map((entry) => entry.storeOrder.id),
     );
 
-    const items = pageRows.map((entry) => ({
-      id: entry.storeOrder.id,
-      checkoutId: entry.storeOrder.checkoutId,
-      organizationId: entry.storeOrder.organizationId,
-      storeId: entry.storeOrder.storeId,
-      storeNameSnapshot: entry.storeOrder.storeNameSnapshot,
-      storeSlugSnapshot: entry.storeOrder.storeSlugSnapshot,
-      status: entry.status,
-      subtotalMinor: entry.storeOrder.subtotalMinor,
-      currency: 'USD' as const,
-      reservationExpiresAt: entry.reservationExpiresAt.toISOString(),
-      confirmedAt: entry.confirmedAt?.toISOString() ?? null,
-      cancelledAt: entry.cancelledAt?.toISOString() ?? null,
-      expiredAt: entry.expiredAt?.toISOString() ?? null,
-      createdAt: entry.storeOrder.createdAt.toISOString(),
-      items: itemsByStoreOrder.get(entry.storeOrder.id) ?? [],
-    }));
+    const items = pageRows.map((entry) =>
+      this.mapMerchantOrderEntry(
+        entry.storeOrder,
+        entry,
+        itemsByStoreOrder.get(entry.storeOrder.id) ?? [],
+      ),
+    );
 
     return {
       items,

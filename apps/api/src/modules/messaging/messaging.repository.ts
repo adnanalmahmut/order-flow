@@ -166,6 +166,40 @@ export class MessagingRepository {
     return updated.length === 1;
   }
 
+  async markDeliveriesDispatchedBatchCas(
+    tx: DatabaseTransaction,
+    entries: readonly {
+      deliveryId: string;
+      expectedGeneration: number;
+      leaseUntil: Date;
+    }[],
+    dbNow: Date,
+  ): Promise<string[]> {
+    if (entries.length === 0) return [];
+    const values = sql.join(
+      entries.map(
+        (entry) =>
+          sql`(${entry.deliveryId}::uuid, ${entry.expectedGeneration}::integer, ${entry.leaseUntil}::timestamptz)`,
+      ),
+      sql`, `,
+    );
+    const result = await tx.execute<{ id: string }>(sql`
+      update ${outboxDeliveries} as d
+      set state = 'dispatched',
+          lease_owner = null,
+          lease_until = v.lease_until,
+          last_dispatched_at = ${dbNow},
+          last_error_code = null,
+          updated_at = ${dbNow}
+      from (values ${values}) as v(id, generation, lease_until)
+      where d.id = v.id
+        and d.state = 'dispatching'
+        and d.generation = v.generation
+      returning d.id
+    `);
+    return result.rows.map((row) => row.id);
+  }
+
   async rescheduleDispatchFailureCas(
     tx: DatabaseTransaction,
     deliveryId: string,

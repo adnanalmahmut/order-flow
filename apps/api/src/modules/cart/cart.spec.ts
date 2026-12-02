@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { CartRepository } from './cart.repository.js';
 import { quantitySchema } from './cart.schemas.js';
 import { cartView } from './cart.service.js';
 it('computes the maximum supported cart total exactly in USD minor units', () => {
@@ -39,4 +40,25 @@ it('accepts only absolute quantities from one through 99', () => {
   ])
     expect(quantitySchema.safeParse(body).success).toBe(false);
   expect(quantitySchema.parse({ quantity: 99 })).toEqual({ quantity: 99 });
+});
+
+it('lockCustomerCart selects existing cart FOR UPDATE without speculative insert', async () => {
+  const cartId = randomUUID();
+  const tx = {
+    select: vi.fn().mockReturnValue({
+      from: vi.fn().mockReturnValue({
+        where: vi.fn().mockImplementation(() => ({
+          for: vi.fn().mockResolvedValue([{ id: cartId, revision: 3 }]),
+          orderBy: vi.fn().mockResolvedValue([]),
+        })),
+      }),
+    }),
+    insert: vi.fn(),
+  };
+
+  const repo = new CartRepository({} as never);
+  const snapshot = await repo.lockCustomerCart(tx as never, 'user-1');
+
+  expect(snapshot).toEqual({ id: cartId, revision: 3, lines: [] });
+  expect(tx.insert).not.toHaveBeenCalled();
 });
