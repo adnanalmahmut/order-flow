@@ -199,6 +199,7 @@ export async function runK6Scenario(options = {}) {
     'run',
     '--rm',
     '-T',
+    ...(options.noDeps ? ['--no-deps'] : []),
     '-e',
     'ORDERFLOW_PERF_ENV=isolated',
     '-e',
@@ -241,6 +242,9 @@ export async function runK6Scenario(options = {}) {
   const stopStatsSampler = startContainerStatsSampler(2_000);
   let k6Result;
   try {
+    if (typeof options.onK6Starting === 'function') {
+      options.onK6Starting();
+    }
     k6Result = await runDockerAsync(k6Args, { ...process.env, ...env });
   } finally {
     // Always stop sampler cleanly even if k6 crashes.
@@ -285,6 +289,12 @@ export async function runK6Scenario(options = {}) {
     k6Result.status === 0 &&
     (drainResult === null || drainResult.drained === true) &&
     (invariantCheck === null || invariantCheck.passed === true);
+  const completedCleanly =
+    passed ||
+    (options.allowFailure === true &&
+      k6Summary !== null &&
+      (drainResult === null || drainResult.drained === true) &&
+      (invariantCheck === null || invariantCheck.passed === true));
 
   const report = {
     schemaVersion: 1,
@@ -334,7 +344,7 @@ export async function runK6Scenario(options = {}) {
     JSON.stringify(report, null, 2),
   );
 
-  if (!passed) {
+  if (!completedCleanly) {
     throw new Error(
       `k6 scenario "${scenario}" failed (exit=${k6Result.status}, drained=${drainResult?.drained ?? 'n/a'}, invariantsPassed=${invariantCheck?.passed ?? 'n/a'}). See ${runDir}/report.json`,
     );

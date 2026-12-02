@@ -9,6 +9,10 @@ const COMPOSE_FILE = resolve(
   REPO_ROOT,
   'infra/compose/compose.performance.yaml',
 );
+const COMPOSE_RELIABILITY_FILE = resolve(
+  REPO_ROOT,
+  'infra/compose/compose.reliability.yaml',
+);
 const COMPOSE_OBS_FILE = resolve(
   REPO_ROOT,
   'infra/compose/compose.performance.observability.yaml',
@@ -22,6 +26,9 @@ export function getComposeArgs(env) {
     '-f',
     COMPOSE_FILE,
   ];
+  if (env.PERF_RELIABILITY === 'true') {
+    args.push('-f', COMPOSE_RELIABILITY_FILE);
+  }
   if (env.PERF_OBSERVABILITY === 'true') {
     args.push('-f', COMPOSE_OBS_FILE);
   }

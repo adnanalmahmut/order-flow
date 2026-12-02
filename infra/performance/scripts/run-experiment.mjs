@@ -1,8 +1,34 @@
 import { fileURLToPath } from 'node:url';
+import {
+  runApiAbruptSingleLoss,
+  runApiGracefulSingleLoss,
+  runApiTotalOutage,
+} from '../experiments/api-process-failure.mjs';
+import { runPostgresRestartRecovery } from '../experiments/postgres-failure.mjs';
+import {
+  runAppRedisOutage,
+  runQueueRedisDataLoss,
+  runQueueRedisOutage,
+} from '../experiments/redis-failure.mjs';
 import { runSmokeWorkerRestart } from '../experiments/smoke-worker-restart.mjs';
+import {
+  runWorkerAbruptSingleLoss,
+  runWorkerGracefulSingleLoss,
+  runWorkerTotalOutage,
+} from '../experiments/worker-process-failure.mjs';
 
 const EXPERIMENTS = {
   'smoke-worker-restart': runSmokeWorkerRestart,
+  'api-graceful-single-loss': runApiGracefulSingleLoss,
+  'api-abrupt-single-loss': runApiAbruptSingleLoss,
+  'api-total-outage': runApiTotalOutage,
+  'worker-graceful-single-loss': runWorkerGracefulSingleLoss,
+  'worker-abrupt-single-loss': runWorkerAbruptSingleLoss,
+  'worker-total-outage': runWorkerTotalOutage,
+  'queue-redis-outage': runQueueRedisOutage,
+  'queue-redis-data-loss': runQueueRedisDataLoss,
+  'app-redis-outage': runAppRedisOutage,
+  'postgres-restart-recovery': runPostgresRestartRecovery,
 };
 
 function parseArgs(argv) {

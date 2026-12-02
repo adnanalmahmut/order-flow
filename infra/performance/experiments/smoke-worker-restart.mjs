@@ -95,7 +95,7 @@ export async function runSmokeWorkerRestart(options = {}) {
           throw new Error(`Pre-check /api/health/ready returned ${res.status}`);
         }
       },
-      startWorkload: ({ runId }) =>
+      startWorkload: ({ runId, markWorkloadStarted }) =>
         runK6Scenario({
           scenario: smokeWorkerRestartSpec.workload.scenario,
           dataset: smokeWorkerRestartSpec.dataset.profile,
@@ -105,6 +105,8 @@ export async function runSmokeWorkerRestart(options = {}) {
           measureDuration: smokeWorkerRestartSpec.workload.measureDuration,
           preAllocatedVUs: String(smokeWorkerRestartSpec.workload.vus),
           maxVUs: String(smokeWorkerRestartSpec.workload.maxVUs),
+          noDeps: true,
+          onK6Starting: markWorkloadStarted,
           envOverrides: options.envOverrides,
         }),
       injectFault: async ({ composeArgs, env }) => {

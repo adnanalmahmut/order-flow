@@ -440,6 +440,7 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
   assertApprovedTargetUrl(env.PERF_SIMULATOR_URL, 'PERF_SIMULATOR_URL');
   const { dbName } = assertSafePerfDatabaseUrl(env.PERF_DATABASE_URL);
   assertSafePerfRedisUrl(env.PERF_REDIS_URL);
+  assertSafePerfRedisUrl(env.PERF_QUEUE_REDIS_URL);
   const queuePrefix = assertSafeChaosQueuePrefix(env.PERF_QUEUE_PREFIX);
   const composeProject = assertSafeComposeProjectName(
     spec.target.composeProject ??
@@ -465,6 +466,13 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
     maxRetriesPerRequest: 2,
     connectTimeout: 5_000,
   });
+  const queueRedis =
+    env.PERF_QUEUE_REDIS_URL !== env.PERF_REDIS_URL
+      ? new Redis(env.PERF_QUEUE_REDIS_URL, {
+          maxRetriesPerRequest: 2,
+          connectTimeout: 5_000,
+        })
+      : null;
 
   const startedAtMs = Date.now();
   let faultStartAtMs = null;
@@ -475,6 +483,11 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
   let stopBacklogSampler = null;
   let cleanupError = null;
   let executionError = null;
+  let markWorkloadStarted = () => undefined;
+  const workloadStartedPromise = new Promise((resolveStart) => {
+    markWorkloadStarted = resolveStart;
+  });
+  let earlyWorkloadError = null;
   let context = {
     env,
     composeArgs,
@@ -483,6 +496,8 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
     runDir,
     pool,
     redis,
+    queueRedis: queueRedis ?? redis,
+    markWorkloadStarted,
   };
 
   try {
@@ -493,7 +508,10 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       env.PERF_SIMULATOR_IDENTITY,
       env.PERF_PAYMENTS_SIMULATED_SCOPE,
     );
-    const redisIdentity = await verifyLiveRedisNamespace(redis, queuePrefix);
+    const redisIdentity = await verifyLiveRedisNamespace(
+      queueRedis ?? redis,
+      queuePrefix,
+    );
     const composeTargets = verifyLiveComposeTargets(
       composeArgs,
       spec.target.services,
@@ -535,10 +553,24 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
     // 3. Start steady-state workload (if concurrent with fault) and inject fault.
     if (callbacks.startWorkload) {
       workloadPromise = Promise.resolve(callbacks.startWorkload(context));
+      workloadPromise.catch((err) => {
+        earlyWorkloadError = err;
+        markWorkloadStarted();
+      });
+      await Promise.race([
+        workloadStartedPromise,
+        new Promise((r) => setTimeout(r, 8_000)),
+      ]);
+      if (earlyWorkloadError) {
+        throw earlyWorkloadError;
+      }
     }
 
     if (spec.fault.preFaultDelayMs > 0) {
       await new Promise((r) => setTimeout(r, spec.fault.preFaultDelayMs));
+      if (earlyWorkloadError) {
+        throw earlyWorkloadError;
+      }
     }
 
     faultStartAtMs = Date.now();
@@ -765,6 +797,9 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       } catch (err) {
         cleanupError = err;
       }
+    }
+    if (queueRedis) {
+      await queueRedis.quit().catch(() => queueRedis.disconnect());
     }
     await redis.quit().catch(() => redis.disconnect());
     await pool.end().catch(() => undefined);
