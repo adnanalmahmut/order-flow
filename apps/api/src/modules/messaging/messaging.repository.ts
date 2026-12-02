@@ -628,6 +628,7 @@ export class MessagingRepository {
   ): Promise<{
     counts: Record<OutboxBacklogState, number>;
     oldestDueAgeSeconds: number | null;
+    oldestOverdueDeliveryAgeSeconds: number | null;
     oldestExpiredLeaseAgeSeconds: number | null;
   }> {
     const limit = cap + 1;
@@ -641,6 +642,7 @@ export class MessagingRepository {
         (select count(*) from (select 1 from outbox_deliveries, t where state in ('dispatching', 'dispatched', 'processing') and lease_until <= t.now limit ${limit}) x)::text as lease_expired,
         (select count(*) from (select 1 from outbox_deliveries where state = 'dead_lettered' limit ${limit}) x)::text as dead_lettered,
         (select extract(epoch from t.now - d.next_attempt_at) from outbox_deliveries d, t where d.state = 'pending' and d.next_attempt_at <= t.now order by d.next_attempt_at asc limit 1)::text as oldest_due_s,
+        (select extract(epoch from t.now - d.available_at) from outbox_deliveries d, t where d.state in ('pending', 'dispatching', 'dispatched', 'processing') and d.available_at <= t.now order by d.available_at asc limit 1)::text as oldest_overdue_s,
         (select extract(epoch from t.now - d.lease_until) from outbox_deliveries d, t where d.state in ('dispatching', 'dispatched', 'processing') and d.lease_until <= t.now order by d.lease_until asc limit 1)::text as oldest_expired_s
     `);
     const row = result.rows[0] ?? {};
@@ -656,6 +658,7 @@ export class MessagingRepository {
         dead_lettered: Number(row.dead_lettered ?? 0),
       },
       oldestDueAgeSeconds: age(row.oldest_due_s),
+      oldestOverdueDeliveryAgeSeconds: age(row.oldest_overdue_s),
       oldestExpiredLeaseAgeSeconds: age(row.oldest_expired_s),
     };
   }

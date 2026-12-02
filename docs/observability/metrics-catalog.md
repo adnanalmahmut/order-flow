@@ -96,6 +96,7 @@ single observer.
 | `orderflow_outbox_deliveries{orderflow_outbox_state}` | `due` (`pending`, `next_attempt_at` reached — claimable now; future `available_at` work is dispatched early as a delayed job), `backoff` (`pending`, waiting for `next_attempt_at`), `scheduled` (`dispatched` delayed job before `available_at`), `in_flight` (live lease), `lease_expired` (repair-eligible), `dead_lettered` |
 | `orderflow_outbox_eligible` | same as `state="due"` |
 | `orderflow_outbox_oldest_eligible_age_seconds` | now − `next_attempt_at` of the oldest due delivery |
+| `orderflow_outbox_oldest_overdue_age_seconds` | now − `available_at` of the oldest overdue unfinished delivery (future-scheduled deliveries excluded) |
 | `orderflow_outbox_oldest_expired_lease_age_seconds` | now − `lease_until` of the oldest expired lease |
 | `orderflow_outbox_dead_lettered` | unresolved dead letters |
 | `orderflow_checkout_expiration_overdue` | `pending_payment` checkouts past `reservation_expires_at` |
@@ -132,8 +133,11 @@ a ledger: reconcile financial totals from PostgreSQL.
 | `orderflow_gateway_calls_total{orderflow_payment_provider,orderflow_gateway_outcome}` | `success`, `timeout`, `failure`, `circuit_rejected` |
 | `orderflow_gateway_call_duration_seconds_*` | provider latency (excludes local rejections) |
 | `orderflow_payment_provider_events_escalated_total` | provider events escalated to review after exhausting their attempt budget |
-| `orderflow_messaging_events_total{orderflow_messaging_event,orderflow_outbox_consumer}` | `dispatched`, `dispatch_failed`, `processed`, `duplicate`, `stale`, `rescheduled`, `retry_scheduled`, `dead_lettered`, `replayed`, `repaired` |
-| `orderflow_outbox_dispatch_latency_seconds_*` | eligible → first successful dispatch |
+| `orderflow_messaging_events_total{orderflow_messaging_event,orderflow_outbox_consumer}` | `enqueued`, `dispatched`, `dispatch_failed`, `processed`, `duplicate`, `stale`, `rescheduled`, `retry_scheduled`, `dead_lettered`, `replayed`, `repaired` |
+| `orderflow_outbox_early_dispatches_total{orderflow_outbox_consumer}` | future-scheduled deliveries dispatched early as delayed jobs |
+| `orderflow_outbox_dispatch_latency_seconds_*` | eligible first attempt → fenced dispatch (future-scheduled and retries excluded) |
+| `orderflow_outbox_dispatch_recovery_latency_seconds_*` | retry/repair `next_attempt_at` → fenced dispatch |
+| `orderflow_outbox_end_to_end_latency_seconds_*{orderflow_outbox_consumer}` | durable event `occurred_at` → committed consumer outcome (immediate deliveries only) |
 | `orderflow_checkout_expiration_lateness_seconds_*` | deadline → committed expiration |
 
 Payment `declined` outcomes from the provider are business results and appear

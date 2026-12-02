@@ -113,6 +113,11 @@ export async function runExpirationBurstCampaign(options = {}) {
         timeoutMs: 60_000,
         envOverrides: ttlOverrides,
       });
+      if (!drain.drained) {
+        throw new Error(
+          `Expiration burst backlog did not drain within 60s: ${JSON.stringify(drain)}`,
+        );
+      }
 
       const { rows: latenessRows } = await pool.query(`
         SELECT

@@ -108,6 +108,7 @@ const catalog = (() => {
 const GLOBAL_BACKLOG_GAUGES = [
   'orderflow_outbox_eligible',
   'orderflow_outbox_oldest_eligible_age_seconds',
+  'orderflow_outbox_oldest_overdue_age_seconds',
   'orderflow_outbox_dead_lettered',
   'orderflow_checkout_expiration_overdue',
   'orderflow_checkout_expiration_oldest_overdue_age_seconds',
