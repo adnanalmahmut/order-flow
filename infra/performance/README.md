@@ -28,6 +28,17 @@ pnpm perf:rate-limit
 pnpm perf:clean
 ```
 
+## Chaos & Recovery Verification
+
+Destructive chaos experiments require an additional explicit opt-in (`ORDERFLOW_CHAOS_ALLOW=true`) and verify live Compose container labels, database identity, Redis queue namespace, and payment simulator identity before injecting any fault:
+
+```bash
+ORDERFLOW_PERF_ENV=isolated \
+ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
+ORDERFLOW_CHAOS_ALLOW=true \
+pnpm chaos:smoke
+```
+
 ## Datasets & Deterministic Seeding
 
 `ORDERFLOW_PERF_ENV=isolated ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true pnpm perf:seed --dataset <name> --seed <int>`

@@ -68,6 +68,7 @@ export type RefundTransition = 'requested' | 'succeeded' | 'failed';
 export type GatewayOutcome =
   'success' | 'timeout' | 'failure' | 'circuit_rejected';
 export type MessagingEvent =
+  | 'enqueued'
   | 'dispatched'
   | 'dispatch_failed'
   | 'processed'
@@ -95,6 +96,7 @@ const PAYMENT_TRANSITIONS = [
 const REFUND_TRANSITIONS = ['requested', 'succeeded', 'failed'];
 const GATEWAY_OUTCOMES = ['success', 'timeout', 'failure', 'circuit_rejected'];
 const MESSAGING_EVENTS = [
+  'enqueued',
   'dispatched',
   'dispatch_failed',
   'processed',
@@ -105,6 +107,11 @@ const MESSAGING_EVENTS = [
   'dead_lettered',
   'replayed',
   'repaired',
+];
+const OUTBOX_CONSUMERS = [
+  'none',
+  'checkout.expiration',
+  'payments.checkout_lifecycle',
 ];
 const PROVIDERS = ['disabled', 'simulated', 'stripe_test'];
 const CIRCUIT_STATES: CircuitState[] = ['closed', 'open', 'half_open'];
@@ -140,7 +147,10 @@ interface Instruments {
   gatewayCalls: Counter;
   gatewayCallDuration: Histogram;
   messagingEvents: Counter;
+  outboxEarlyDispatches: Counter;
   outboxDispatchLatency: Histogram;
+  outboxDispatchRecoveryLatency: Histogram;
+  outboxEndToEndLatency: Histogram;
   checkoutExpirationLateness: Histogram;
   circuitTransitions: Counter;
   circuitRejections: Counter;
@@ -260,9 +270,25 @@ function createInstruments(meter: Meter): Instruments {
       'orderflow.gateway.call.duration',
       'Payment provider call duration (excluding circuit rejections).',
     ),
+    outboxEarlyDispatches: meter.createCounter(
+      'orderflow.outbox.early_dispatches',
+      {
+        description:
+          'Future-scheduled outbox deliveries dispatched early as delayed queue jobs.',
+        unit: '{delivery}',
+      },
+    ),
     outboxDispatchLatency: workHistogram(
       'orderflow.outbox.dispatch.latency',
-      'Time from a delivery becoming eligible to its first successful dispatch.',
+      'Time from an eligible delivery becoming due to its first successful fenced dispatch.',
+    ),
+    outboxDispatchRecoveryLatency: workHistogram(
+      'orderflow.outbox.dispatch_recovery.latency',
+      'Time from retry or repair eligibility to successful fenced dispatch.',
+    ),
+    outboxEndToEndLatency: workHistogram(
+      'orderflow.outbox.end_to_end.latency',
+      'Time from durable outbox event publication to committed consumer completion for immediate deliveries.',
     ),
     checkoutExpirationLateness: workHistogram(
       'orderflow.checkout.expiration.lateness',
@@ -538,11 +564,18 @@ export const Metrics = {
     safely(() =>
       instruments().messagingEvents.add(1, {
         'orderflow.messaging.event': bounded(event, MESSAGING_EVENTS),
-        'orderflow.outbox.consumer': bounded(consumer ?? 'none', [
-          'none',
-          'checkout.expiration',
-          'payments.checkout_lifecycle',
-        ]),
+        'orderflow.outbox.consumer': bounded(
+          consumer ?? 'none',
+          OUTBOX_CONSUMERS,
+        ),
+      }),
+    );
+  },
+
+  outboxEarlyDispatched(consumer: string): void {
+    safely(() =>
+      instruments().outboxEarlyDispatches.add(1, {
+        'orderflow.outbox.consumer': bounded(consumer, OUTBOX_CONSUMERS),
       }),
     );
   },
@@ -550,6 +583,20 @@ export const Metrics = {
   outboxDispatched(latencyMs: number): void {
     safely(() =>
       instruments().outboxDispatchLatency.record(seconds(latencyMs)),
+    );
+  },
+
+  outboxDispatchRecovered(latencyMs: number): void {
+    safely(() =>
+      instruments().outboxDispatchRecoveryLatency.record(seconds(latencyMs)),
+    );
+  },
+
+  outboxProcessedEndToEnd(consumer: string, durationMs: number): void {
+    safely(() =>
+      instruments().outboxEndToEndLatency.record(seconds(durationMs), {
+        'orderflow.outbox.consumer': bounded(consumer, OUTBOX_CONSUMERS),
+      }),
     );
   },
 

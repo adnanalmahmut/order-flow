@@ -4,6 +4,7 @@ import { UnrecoverableError } from 'bullmq';
 import { PinoLogger } from 'nestjs-pino';
 import { queueConfig } from '../../config/index.js';
 import type { DatabaseTransaction } from '../../infrastructure/database/database.types.js';
+import { afterCommit } from '../../infrastructure/database/transaction-retry.js';
 import {
   SPAN,
   withSpan,
@@ -161,12 +162,22 @@ export class InboxService {
           throw new DuplicateInboxRollback();
         }
 
-        await this.repository.markDeliveryCompletedCas(
+        const completed = await this.repository.markDeliveryCompletedCas(
           tx,
           delivery.id,
           delivery.generation,
           dbNow,
         );
+        if (!completed) {
+          return { status: 'stale' as const };
+        }
+        if (delivery.availableAt.getTime() <= event.occurredAt.getTime()) {
+          const e2eMs = Math.max(
+            0,
+            dbNow.getTime() - event.occurredAt.getTime(),
+          );
+          afterCommit(() => Metrics.outboxProcessedEndToEnd(consumer, e2eMs));
+        }
         return { status: 'processed' as const };
       });
     } catch (error) {

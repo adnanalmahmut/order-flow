@@ -1,5 +1,18 @@
+import { execFileSync } from 'node:child_process';
+
 export const PERF_DB_IDENTITY_MARKER = 'orderflow:perf:isolated:v1';
 export const PERF_SIMULATOR_SERVICE_NAME = 'orderflow-perf-payment-simulator';
+export const DEFAULT_CHAOS_COMPOSE_PROJECT = 'orderflow-performance';
+export const APPROVED_CHAOS_SERVICES = new Set([
+  'perf-api',
+  'perf-worker',
+  'perf-redis',
+  'perf-queue-redis',
+  'perf-postgres',
+  'perf-payment-sim',
+  'perf-lb',
+  'lgtm',
+]);
 
 const APPROVED_LOCAL_HOSTS = new Set([
   '127.0.0.1',
@@ -169,4 +182,184 @@ export async function verifyLiveSimulatorIdentity(
     );
   }
   return body;
+}
+
+export function assertChaosOptIn(env) {
+  assertPerfOptIn(env, { destructive: true });
+  if (env.ORDERFLOW_CHAOS_ALLOW !== 'true') {
+    throw new Error(
+      'Fail-closed: chaos experiments require ORDERFLOW_CHAOS_ALLOW=true.',
+    );
+  }
+}
+
+export function assertSafeComposeProjectName(projectName) {
+  if (
+    !projectName ||
+    typeof projectName !== 'string' ||
+    !/^orderflow-(performance|chaos|reliability)(-[a-z0-9-]+)?$/.test(
+      projectName,
+    )
+  ) {
+    throw new Error(
+      `Fail-closed: Compose project "${projectName ?? ''}" is not an approved isolated chaos project.`,
+    );
+  }
+  return projectName;
+}
+
+export function assertSafeChaosQueuePrefix(prefix) {
+  if (
+    !prefix ||
+    typeof prefix !== 'string' ||
+    !/^orderflow_(perf|chaos|reliability)_[a-z0-9_]+$/.test(prefix)
+  ) {
+    throw new Error(
+      `Fail-closed: Redis queue prefix "${prefix ?? ''}" is not an approved isolated chaos namespace.`,
+    );
+  }
+  return prefix;
+}
+
+function parseContainerEnvMap(envList) {
+  const map = new Map();
+  if (!Array.isArray(envList)) return map;
+  for (const entry of envList) {
+    if (typeof entry !== 'string') continue;
+    const eq = entry.indexOf('=');
+    if (eq > 0) {
+      map.set(entry.slice(0, eq), entry.slice(eq + 1));
+    }
+  }
+  return map;
+}
+
+export function verifyContainerIdentity(inspectEntry, expected) {
+  const name = inspectEntry?.Name?.replace(/^\//, '') || inspectEntry?.Id || 'unknown';
+  const labels = inspectEntry?.Config?.Labels ?? {};
+  const actualProject = labels['com.docker.compose.project'];
+  const actualService = labels['com.docker.compose.service'];
+
+  if (actualProject !== expected.expectedProject) {
+    throw new Error(
+      `Fail-closed: container "${name}" belongs to Compose project "${actualProject ?? 'none'}", expected "${expected.expectedProject}".`,
+    );
+  }
+  if (actualService !== expected.expectedService) {
+    throw new Error(
+      `Fail-closed: container "${name}" has service label "${actualService ?? 'none'}", expected "${expected.expectedService}".`,
+    );
+  }
+  if (!APPROVED_CHAOS_SERVICES.has(actualService)) {
+    throw new Error(
+      `Fail-closed: container "${name}" service "${actualService}" is not in the chaos allowlist.`,
+    );
+  }
+
+  const envMap = parseContainerEnvMap(inspectEntry?.Config?.Env);
+  if (expected.expectedQueuePrefix && envMap.has('QUEUE_PREFIX')) {
+    const actualPrefix = envMap.get('QUEUE_PREFIX');
+    if (actualPrefix !== expected.expectedQueuePrefix) {
+      throw new Error(
+        `Fail-closed: container "${name}" QUEUE_PREFIX="${actualPrefix}" !== "${expected.expectedQueuePrefix}".`,
+      );
+    }
+  }
+  if (expected.expectedSimScope && envMap.has('PAYMENTS_SIMULATED_SCOPE')) {
+    const actualScope = envMap.get('PAYMENTS_SIMULATED_SCOPE');
+    if (actualScope !== expected.expectedSimScope) {
+      throw new Error(
+        `Fail-closed: container "${name}" PAYMENTS_SIMULATED_SCOPE="${actualScope}" !== "${expected.expectedSimScope}".`,
+      );
+    }
+  }
+  if (expected.expectedDbName && envMap.has('DATABASE_URL')) {
+    const dbUrl = envMap.get('DATABASE_URL');
+    if (
+      !dbUrl?.includes(`/${expected.expectedDbName}`) ||
+      /@(127\.0\.0\.1|localhost):5432\//.test(dbUrl)
+    ) {
+      throw new Error(
+        `Fail-closed: container "${name}" DATABASE_URL does not target isolated DB "${expected.expectedDbName}".`,
+      );
+    }
+  }
+  return { name, project: actualProject, service: actualService };
+}
+
+export function verifyLiveComposeTargets(
+  composeArgs,
+  services,
+  expected,
+  env = process.env,
+) {
+  const verified = [];
+  const expectedProject = assertSafeComposeProjectName(
+    expected.expectedProject ?? DEFAULT_CHAOS_COMPOSE_PROJECT,
+  );
+  for (const service of services) {
+    if (!APPROVED_CHAOS_SERVICES.has(service)) {
+      throw new Error(
+        `Fail-closed: refusing unapproved target service "${service}".`,
+      );
+    }
+    const idsRaw = execFileSync(
+      'docker',
+      [...composeArgs, 'ps', '-a', '-q', service],
+      { encoding: 'utf8', env },
+    ).trim();
+    const ids = idsRaw.split(/\r?\n/).filter(Boolean);
+    if (ids.length === 0) {
+      throw new Error(
+        `Fail-closed: no containers found for isolated service "${service}" in project "${expectedProject}".`,
+      );
+    }
+    const inspected = JSON.parse(
+      execFileSync('docker', ['inspect', ...ids], { encoding: 'utf8', env }),
+    );
+    for (const entry of inspected) {
+      verified.push(
+        verifyContainerIdentity(entry, {
+          ...expected,
+          expectedProject,
+          expectedService: service,
+        }),
+      );
+    }
+  }
+  return verified;
+}
+
+export async function verifyLiveRedisNamespace(redis, expectedPrefix) {
+  assertSafeChaosQueuePrefix(expectedPrefix);
+  const pong = await redis.ping();
+  if (pong !== 'PONG') {
+    throw new Error(`Fail-closed: unexpected Redis PING response "${pong}".`);
+  }
+  const [, bullKeys] = await redis.scan('0', 'MATCH', 'bull:*', 'COUNT', '100');
+  if (bullKeys.length > 0) {
+    throw new Error(
+      `Fail-closed: foreign default BullMQ key "${bullKeys[0]}" detected in target Redis (expected namespace "${expectedPrefix}").`,
+    );
+  }
+  const [, devQueueKeys] = await redis.scan(
+    '0',
+    'MATCH',
+    'orderflow-q:*',
+    'COUNT',
+    '100',
+  );
+  if (devQueueKeys.length > 0) {
+    throw new Error(
+      `Fail-closed: development queue key "${devQueueKeys[0]}" detected in target Redis (expected namespace "${expectedPrefix}").`,
+    );
+  }
+  const [, expectedKeys] = await redis.scan(
+    '0',
+    'MATCH',
+    `${expectedPrefix}:*`,
+    'COUNT',
+    '100',
+  );
+  return { prefix: expectedPrefix, matchedPrefixKeys: expectedKeys.length };
 }

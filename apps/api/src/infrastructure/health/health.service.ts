@@ -13,8 +13,35 @@ import { POSTGRES_POOL } from '../database/database.constants.js';
 import type { LivenessResponseDto } from './dto/liveness-response.dto.js';
 import type { ReadinessResponseDto } from './dto/readiness-response.dto.js';
 
+export const DEFAULT_READINESS_TIMEOUT_MS = 2_000;
+
+async function withTimeout<T>(
+  work: Promise<T>,
+  timeoutMs: number,
+  label: string,
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
 @Injectable()
 export class HealthService {
+  private inFlightReadiness: Promise<ReadinessResponseDto> | null = null;
+
   constructor(
     @Inject(appConfig.KEY)
     private readonly config: ConfigType<typeof appConfig>,
@@ -36,11 +63,33 @@ export class HealthService {
     };
   }
 
-  async getReadiness(): Promise<ReadinessResponseDto> {
+  getReadiness(
+    timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
+  ): Promise<ReadinessResponseDto> {
+    if (this.inFlightReadiness) {
+      return this.inFlightReadiness;
+    }
+
+    const probe = this.executeReadinessCheck(timeoutMs).finally(() => {
+      if (this.inFlightReadiness === probe) {
+        this.inFlightReadiness = null;
+      }
+    });
+    this.inFlightReadiness = probe;
+    return probe;
+  }
+
+  private async executeReadinessCheck(
+    timeoutMs: number,
+  ): Promise<ReadinessResponseDto> {
     try {
       const [redisResult] = await Promise.all([
-        this.redis.ping(),
-        this.postgres.query('SELECT 1'),
+        withTimeout(this.redis.ping(), timeoutMs, 'Redis readiness check'),
+        withTimeout(
+          this.postgres.query('SELECT 1'),
+          timeoutMs,
+          'PostgreSQL readiness check',
+        ),
       ]);
 
       if (redisResult !== 'PONG') {

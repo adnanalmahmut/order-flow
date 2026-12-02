@@ -268,6 +268,10 @@ export async function runK6Scenario(options = {}) {
   if (options.verifyInvariants) {
     invariantCheck = await verifyDatabaseInvariants({
       envOverrides: options.envOverrides,
+      simulatorStats: postSimStats,
+      allowOrphanedSimulatorObjects: options.allowOrphanedSimulatorObjects,
+      expectedTerminals: options.expectedTerminals,
+      requireDrained: options.drainBacklog === true,
       allowFailure: true,
     });
   }
@@ -279,6 +283,7 @@ export async function runK6Scenario(options = {}) {
 
   const passed =
     k6Result.status === 0 &&
+    (drainResult === null || drainResult.drained === true) &&
     (invariantCheck === null || invariantCheck.passed === true);
 
   const report = {
@@ -331,7 +336,7 @@ export async function runK6Scenario(options = {}) {
 
   if (!passed) {
     throw new Error(
-      `k6 scenario "${scenario}" failed (exit=${k6Result.status}, invariantsPassed=${invariantCheck?.passed ?? 'n/a'}). See ${runDir}/report.json`,
+      `k6 scenario "${scenario}" failed (exit=${k6Result.status}, drained=${drainResult?.drained ?? 'n/a'}, invariantsPassed=${invariantCheck?.passed ?? 'n/a'}). See ${runDir}/report.json`,
     );
   }
 

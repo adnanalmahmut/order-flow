@@ -11,7 +11,6 @@ export async function bootstrapWorker(): Promise<void> {
 
   const logger = app.get(Logger);
   app.useLogger(logger);
-  app.enableShutdownHooks();
 
   await app.init();
 

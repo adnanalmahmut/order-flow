@@ -186,11 +186,11 @@ describe('metrics semantics against PostgreSQL', () => {
         await worker.init();
         workers.push(worker);
       }
+      // Expire overdue checkouts left by earlier suites before truncating outbox tables.
+      await api.get(CheckoutExpirationService).runSweep(1000);
       await db.execute(
         sql`TRUNCATE outbox_dead_letter_audits, inbox_messages, outbox_deliveries, outbox_events`,
       );
-      // Expire overdue checkouts left by earlier suites through the normal path.
-      await api.get(CheckoutExpirationService).runSweep(1000);
     });
 
     afterAll(async () => {

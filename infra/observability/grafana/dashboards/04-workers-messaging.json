@@ -360,7 +360,7 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Oldest eligible outbox delivery",
+      "title": "Oldest eligible / overdue outbox delivery",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -380,7 +380,16 @@
           },
           "refId": "A",
           "expr": "max(orderflow_outbox_oldest_eligible_age_seconds)",
-          "legendFormat": "age"
+          "legendFormat": "oldest eligible"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "max(orderflow_outbox_oldest_overdue_age_seconds)",
+          "legendFormat": "oldest overdue"
         }
       ],
       "fieldConfig": {
@@ -422,7 +431,7 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Eligible dispatch latency p95 (objective 5 s)",
+      "title": "Outbox dispatch & end-to-end latency p95",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -442,7 +451,25 @@
           },
           "refId": "A",
           "expr": "histogram_quantile(0.95, sum by (le) (rate(orderflow_outbox_dispatch_latency_seconds_bucket{job=\"orderflow/orderflow-worker\"}[$__rate_interval])))",
-          "legendFormat": "p95"
+          "legendFormat": "eligible first dispatch p95"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(orderflow_outbox_dispatch_recovery_latency_seconds_bucket{job=\"orderflow/orderflow-worker\"}[$__rate_interval])))",
+          "legendFormat": "recovery dispatch p95"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "C",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(orderflow_outbox_end_to_end_latency_seconds_bucket{job=\"orderflow/orderflow-worker\"}[$__rate_interval])))",
+          "legendFormat": "end-to-end p95"
         }
       ],
       "fieldConfig": {
@@ -468,7 +495,7 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Messaging events",
+      "title": "Early scheduled dispatches",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -477,6 +504,52 @@
       "gridPos": {
         "x": 12,
         "y": 32,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sum by (orderflow_outbox_consumer) (rate(orderflow_outbox_early_dispatches_total[$__rate_interval]))",
+          "legendFormat": "{{orderflow_outbox_consumer}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Messaging events",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 40,
         "w": 12,
         "h": 8
       },
@@ -512,7 +585,7 @@
       }
     },
     {
-      "id": 11,
+      "id": 12,
       "type": "timeseries",
       "title": "Worker loop duration p95",
       "description": "",
@@ -521,7 +594,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 40,
         "w": 12,
         "h": 8
@@ -558,7 +631,7 @@
       }
     },
     {
-      "id": 12,
+      "id": 13,
       "type": "timeseries",
       "title": "Worker loop failures",
       "description": "",
@@ -567,8 +640,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 40,
+        "x": 0,
+        "y": 48,
         "w": 12,
         "h": 8
       },
@@ -604,7 +677,7 @@
       }
     },
     {
-      "id": 13,
+      "id": 14,
       "type": "timeseries",
       "title": "Backlog observation freshness",
       "description": "",
@@ -613,7 +686,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 48,
         "w": 12,
         "h": 8
@@ -666,7 +739,7 @@
       }
     },
     {
-      "id": 14,
+      "id": 15,
       "type": "timeseries",
       "title": "Payment operations by state / overdue",
       "description": "",
@@ -675,8 +748,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 48,
+        "x": 0,
+        "y": 56,
         "w": 12,
         "h": 8
       },
@@ -721,7 +794,7 @@
       }
     },
     {
-      "id": 15,
+      "id": 16,
       "type": "timeseries",
       "title": "Provider events by state / exhausted",
       "description": "",
@@ -730,7 +803,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 56,
         "w": 12,
         "h": 8
@@ -776,7 +849,7 @@
       }
     },
     {
-      "id": 16,
+      "id": 17,
       "type": "timeseries",
       "title": "Backlog counts at observation cap (lower bounds)",
       "description": "",
@@ -785,8 +858,8 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
-        "y": 56,
+        "x": 0,
+        "y": 64,
         "w": 12,
         "h": 8
       },
@@ -822,7 +895,7 @@
       }
     },
     {
-      "id": 17,
+      "id": 18,
       "type": "timeseries",
       "title": "Checkout expirations overdue",
       "description": "",
@@ -831,7 +904,7 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 0,
+        "x": 12,
         "y": 64,
         "w": 12,
         "h": 8

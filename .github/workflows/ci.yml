@@ -154,6 +154,12 @@ jobs:
       - name: Verify database financial & inventory invariants
         run: pnpm perf:verify-invariants
 
+      - name: Run deterministic chaos smoke experiment
+        env:
+          ORDERFLOW_PERF_ALLOW_DESTRUCTIVE: 'true'
+          ORDERFLOW_CHAOS_ALLOW: 'true'
+        run: pnpm chaos:smoke
+
       - name: Upload performance diagnostics on failure
         if: failure() && always()
         uses: actions/upload-artifact@v4

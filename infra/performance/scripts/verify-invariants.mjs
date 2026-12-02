@@ -7,6 +7,8 @@ import {
   verifyLiveDatabaseIdentity,
 } from '../lib/safety.mjs';
 
+const DEFAULT_MAX_EVENT_ATTEMPTS = 10;
+
 function parseArgs(argv) {
   const opts = {
     flashProductId: null,
@@ -32,6 +34,252 @@ function parseArgs(argv) {
     }
   }
   return opts;
+}
+
+function normalizeBound(spec) {
+  if (spec === undefined || spec === null) {
+    return { min: 0, max: 0 };
+  }
+  if (typeof spec === 'number') {
+    return { min: spec, max: spec };
+  }
+  if (spec.exact !== undefined) {
+    return { min: spec.exact, max: spec.exact };
+  }
+  return {
+    min: spec.min ?? 0,
+    max: spec.max ?? Number.POSITIVE_INFINITY,
+  };
+}
+
+export function evaluateTerminalOutcomes(snapshot, expectedTerminals = {}) {
+  const checks = [
+    ['outbox_dead_lettered', expectedTerminals.outboxDeadLettered],
+    ['payment_ops_review', expectedTerminals.paymentOpsReview],
+    ['provider_events_review', expectedTerminals.providerEventsReview],
+    ['provider_events_exhausted', expectedTerminals.providerEventsExhausted],
+    ['payments_review_required', expectedTerminals.paymentsReviewRequired],
+    ['refunds_unresolved_failed', expectedTerminals.refundsUnresolvedFailed],
+    ['refunds_review_blocked', expectedTerminals.refundsReviewBlocked],
+  ];
+
+  const failures = [];
+  for (const [field, spec] of checks) {
+    const actual = Number(snapshot?.[field] ?? 0);
+    const { min, max } = normalizeBound(spec);
+    if (actual < min || actual > max) {
+      failures.push(`${field}=${actual} (expected ${min}..${max === Number.POSITIVE_INFINITY ? 'inf' : max})`);
+    }
+  }
+  return failures;
+}
+
+export async function evaluateBacklogDrainWithPool(pool, options = {}) {
+  const maxEventAttempts = Number(
+    options.maxEventAttempts ?? DEFAULT_MAX_EVENT_ATTEMPTS,
+  );
+  const includeScheduled = options.includeScheduled === true;
+
+  const { rows } = await pool.query(
+    `
+    WITH t AS (SELECT clock_timestamp() AS now)
+    SELECT
+      (SELECT count(*)::int FROM outbox_deliveries, t
+        WHERE state = 'pending' AND next_attempt_at <= t.now) AS outbox_due,
+      (SELECT count(*)::int FROM outbox_deliveries, t
+        WHERE state = 'pending' AND next_attempt_at > t.now) AS outbox_backoff,
+      (SELECT count(*)::int FROM outbox_deliveries, t
+        WHERE state = 'dispatching'
+          AND (lease_until IS NULL OR lease_until > t.now)) AS outbox_dispatching,
+      (SELECT count(*)::int FROM outbox_deliveries, t
+        WHERE state = 'dispatched'
+          AND available_at <= t.now
+          AND (lease_until IS NULL OR lease_until > t.now)) AS outbox_dispatched_due,
+      (SELECT count(*)::int FROM outbox_deliveries, t
+        WHERE state = 'processing'
+          AND (lease_until IS NULL OR lease_until > t.now)) AS outbox_processing,
+      (SELECT count(*)::int FROM outbox_deliveries, t
+        WHERE state IN ('dispatching', 'dispatched', 'processing')
+          AND lease_until <= t.now) AS outbox_lease_expired,
+      (SELECT count(*)::int FROM outbox_deliveries, t
+        WHERE state = 'dispatched'
+          AND available_at > t.now
+          AND (lease_until IS NULL OR lease_until > t.now)) AS outbox_scheduled,
+      (SELECT count(*)::int FROM outbox_deliveries
+        WHERE state = 'dead_lettered') AS outbox_dead_lettered,
+
+      (SELECT count(*)::int FROM checkouts, t
+        WHERE status = 'pending_payment' AND reservation_expires_at <= t.now) AS overdue_expirations,
+      (SELECT count(*)::int FROM checkouts, t
+        WHERE status = 'pending_payment' AND reservation_expires_at > t.now) AS pending_checkouts_future,
+
+      (SELECT count(*)::int FROM payment_gateway_operations
+        WHERE status IN ('pending', 'in_progress', 'uncertain')) AS payment_ops_pending,
+      (SELECT count(*)::int FROM payment_gateway_operations
+        WHERE status = 'review_required') AS payment_ops_review,
+      (SELECT count(*)::int FROM payment_gateway_operations
+        WHERE status = 'failed_terminal') AS payment_ops_failed_terminal,
+
+      (SELECT count(*)::int FROM payment_provider_events
+        WHERE processing_status IN ('received', 'failed')) AS provider_events_pending,
+      (SELECT count(*)::int FROM payment_provider_events
+        WHERE processing_status IN ('received', 'failed')
+          AND attempt_count >= $1) AS provider_events_exhausted,
+      (SELECT count(*)::int FROM payment_provider_events
+        WHERE processing_status = 'review_required') AS provider_events_review,
+
+      (SELECT count(*)::int FROM payments p
+        JOIN checkouts c ON c.id = p.checkout_id, t
+        WHERE p.review_required = false
+          AND (
+            p.verification_status IN ('queued', 'running')
+            OR (p.collection_status = 'captured' AND p.application_status = 'pending')
+            OR (
+              p.collection_status IN ('provisioning', 'requires_action', 'processing')
+              AND (
+                p.next_reconcile_at IS NULL
+                OR p.next_reconcile_at <= t.now
+                OR p.reconcile_claim_until IS NOT NULL
+              )
+            )
+            OR (
+              p.collection_status = 'awaiting_payment'
+              AND (
+                c.status IN ('cancelled', 'expired')
+                OR c.reservation_expires_at <= t.now
+              )
+            )
+          )) AS payments_reconcile_due,
+      (SELECT count(*)::int FROM payments p
+        JOIN checkouts c ON c.id = p.checkout_id, t
+        WHERE p.review_required = false
+          AND p.collection_status = 'awaiting_payment'
+          AND c.status = 'pending_payment'
+          AND c.reservation_expires_at > t.now) AS payments_awaiting_future,
+      (SELECT count(*)::int FROM payments
+        WHERE review_required = true) AS payments_review_required,
+
+      (SELECT count(*)::int FROM payment_refunds pr
+        JOIN payments p ON p.id = pr.payment_id
+        WHERE pr.status IN ('requested', 'processing', 'failed')
+          AND p.review_required = false) AS refunds_recoverable,
+      (SELECT count(*)::int FROM payment_refunds pr
+        JOIN payments p ON p.id = pr.payment_id
+        WHERE pr.status IN ('requested', 'processing', 'failed')
+          AND p.review_required = true) AS refunds_review_blocked,
+      (SELECT count(*)::int FROM payment_refunds
+        WHERE status = 'failed') AS refunds_unresolved_failed
+    `,
+    [maxEventAttempts],
+  );
+
+  const row = rows[0] ?? {};
+  const n = (k) => Number(row[k] ?? 0);
+
+  const outboxActiveOrOverdue =
+    n('outbox_due') +
+    n('outbox_backoff') +
+    n('outbox_dispatching') +
+    n('outbox_dispatched_due') +
+    n('outbox_processing') +
+    n('outbox_lease_expired');
+
+  const activeRemaining =
+    outboxActiveOrOverdue +
+    n('overdue_expirations') +
+    n('payment_ops_pending') +
+    n('provider_events_pending') +
+    n('payments_reconcile_due') +
+    n('refunds_recoverable') +
+    (includeScheduled
+      ? n('outbox_scheduled') + n('pending_checkouts_future')
+      : 0);
+
+  const snapshot = {
+    outbox_due: n('outbox_due'),
+    outbox_backoff: n('outbox_backoff'),
+    outbox_dispatching: n('outbox_dispatching'),
+    outbox_dispatched_due: n('outbox_dispatched_due'),
+    outbox_processing: n('outbox_processing'),
+    outbox_lease_expired: n('outbox_lease_expired'),
+    outbox_inflight: outboxActiveOrOverdue,
+    outbox_scheduled: n('outbox_scheduled'),
+    outbox_dead_lettered: n('outbox_dead_lettered'),
+    overdue_expirations: n('overdue_expirations'),
+    pending_checkouts_future: n('pending_checkouts_future'),
+    payment_ops_pending: n('payment_ops_pending'),
+    payment_ops_review: n('payment_ops_review'),
+    payment_ops_failed_terminal: n('payment_ops_failed_terminal'),
+    provider_events_pending: n('provider_events_pending'),
+    provider_events_exhausted: n('provider_events_exhausted'),
+    provider_events_review: n('provider_events_review'),
+    payments_reconcile_due: n('payments_reconcile_due'),
+    payments_awaiting_future: n('payments_awaiting_future'),
+    payments_review_required: n('payments_review_required'),
+    refunds_pending: n('refunds_recoverable'),
+    refunds_recoverable: n('refunds_recoverable'),
+    refunds_review_blocked: n('refunds_review_blocked'),
+    refunds_unresolved_failed: n('refunds_unresolved_failed'),
+  };
+
+  const terminalFailures = evaluateTerminalOutcomes(
+    snapshot,
+    options.expectedTerminals,
+  );
+
+  return {
+    remaining: activeRemaining,
+    outboxActiveOrOverdue,
+    terminalFailures,
+    snapshot,
+  };
+}
+
+export async function evaluateSimulatorInvariantsWithPool(
+  pool,
+  simulatorStats,
+  options = {},
+) {
+  if (!simulatorStats) {
+    return [];
+  }
+  const { rows } = await pool.query(`
+    SELECT
+      (SELECT count(*)::int FROM payments WHERE provider = 'simulated' AND provider_payment_id IS NOT NULL AND provider_payment_id NOT LIKE 'pi_sim_seed_%') AS db_provider_intents,
+      (SELECT count(*)::int FROM payments WHERE provider = 'simulated' AND collection_status = 'captured' AND provider_payment_id IS NULL) AS captured_without_provider_id,
+      (SELECT count(*)::int FROM payment_refunds WHERE provider = 'simulated' AND provider_refund_id IS NOT NULL AND provider_refund_id NOT LIKE 're_sim_seed_%') AS db_provider_refunds,
+      (SELECT count(*)::int FROM payment_refunds WHERE provider = 'simulated' AND status = 'succeeded' AND provider_refund_id IS NULL) AS succeeded_refund_without_provider_id
+  `);
+  const row = rows[0] ?? {};
+  const failures = [];
+
+  if (Number(row.captured_without_provider_id ?? 0) > 0) {
+    failures.push(
+      `captured_without_provider_id=${row.captured_without_provider_id}`,
+    );
+  }
+  if (Number(row.succeeded_refund_without_provider_id ?? 0) > 0) {
+    failures.push(
+      `succeeded_refund_without_provider_id=${row.succeeded_refund_without_provider_id}`,
+    );
+  }
+  if (
+    !options.allowOrphanedSimulatorObjects &&
+    Number(simulatorStats.refundsCount ?? 0) !== Number(row.db_provider_refunds ?? 0)
+  ) {
+    failures.push(
+      `simulator_refund_count_mismatch=${simulatorStats.refundsCount} (db=${row.db_provider_refunds})`,
+    );
+  }
+  if (
+    Number(simulatorStats.intentsCount ?? 0) <
+    Number(row.db_provider_intents ?? 0)
+  ) {
+    failures.push(
+      `simulator_intent_count_underflow=${simulatorStats.intentsCount} (db=${row.db_provider_intents})`,
+    );
+  }
+  return failures;
 }
 
 export async function evaluateInvariantsWithPool(pool, options = {}) {
@@ -110,7 +358,16 @@ export async function evaluateInvariantsWithPool(pool, options = {}) {
        WHERE COALESCE(ev.reserved_events, 0) <> 1
           OR (ir.status = 'consumed' AND (COALESCE(ev.consumed_events, 0) <> 1 OR COALESCE(ev.released_events, 0) <> 0))
           OR (ir.status = 'released' AND (COALESCE(ev.released_events, 0) <> 1 OR COALESCE(ev.consumed_events, 0) <> 0))
-          OR (ir.status = 'held' AND (COALESCE(ev.consumed_events, 0) <> 0 OR COALESCE(ev.released_events, 0) <> 0))) AS duplicate_or_missing_reservation_events
+          OR (ir.status = 'held' AND (COALESCE(ev.consumed_events, 0) <> 0 OR COALESCE(ev.released_events, 0) <> 0))) AS duplicate_or_missing_reservation_events,
+
+      (SELECT count(*)::int
+       FROM payments p
+       JOIN checkouts c ON c.id = p.checkout_id
+       LEFT JOIN payment_refunds pr ON pr.payment_id = p.id
+       WHERE p.currency <> c.currency
+          OR (p.collection_status = 'captured' AND p.captured_amount_minor <> p.expected_amount_minor)
+          OR (pr.id IS NOT NULL AND (pr.amount_minor <> p.expected_amount_minor OR pr.currency <> p.currency))
+          OR (c.status IN ('cancelled', 'expired') AND p.collection_status = 'captured' AND p.application_status = 'rejected' AND p.review_required = false AND pr.id IS NULL)) AS payment_compensation_or_amount_mismatches
   `);
 
   const counts = checksRes.rows[0];
@@ -172,27 +429,43 @@ export async function evaluateInvariantsWithPool(pool, options = {}) {
     }
   }
 
-  const backlogRes = await pool.query(`
+  const drainEval = await evaluateBacklogDrainWithPool(pool, options);
+  if (options.requireDrained && drainEval.remaining > 0) {
+    failures.push(`undrained_backlog=${drainEval.remaining}`);
+  }
+  failures.push(...drainEval.terminalFailures);
+
+  if (options.simulatorStats) {
+    const simFailures = await evaluateSimulatorInvariantsWithPool(
+      pool,
+      options.simulatorStats,
+      options,
+    );
+    failures.push(...simFailures);
+  }
+
+  const summaryRes = await pool.query(`
     SELECT
-      (SELECT count(*)::int FROM outbox_deliveries WHERE state IN ('pending', 'dispatched', 'processing')) AS outbox_inflight,
-      (SELECT count(*)::int FROM outbox_deliveries WHERE state = 'dead_lettered') AS outbox_dead_lettered,
-      (SELECT count(*)::int FROM payment_gateway_operations WHERE status IN ('pending', 'in_progress', 'uncertain')) AS payment_ops_pending,
-      (SELECT count(*)::int FROM payment_gateway_operations WHERE status = 'review_required') AS payment_ops_review,
-      (SELECT count(*)::int FROM payment_provider_events WHERE processing_status IN ('received', 'failed')) AS provider_events_pending,
-      (SELECT count(*)::int FROM payment_provider_events WHERE processing_status = 'review_required') AS provider_events_review,
-      (SELECT count(*)::int FROM payment_refunds WHERE status IN ('requested', 'processing', 'failed')) AS refunds_unresolved,
-      (SELECT count(*)::int FROM checkouts WHERE status = 'pending_payment' AND reservation_expires_at <= now()) AS overdue_expirations,
       (SELECT count(*)::int FROM checkouts WHERE status = 'confirmed') AS confirmed_checkouts,
       (SELECT count(*)::int FROM checkouts WHERE status = 'pending_payment') AS pending_checkouts,
+      (SELECT count(*)::int FROM checkouts WHERE status = 'cancelled') AS cancelled_checkouts,
       (SELECT count(*)::int FROM checkouts WHERE status = 'expired') AS expired_checkouts
   `);
+
+  const backlog = {
+    ...drainEval.snapshot,
+    confirmed_checkouts: Number(summaryRes.rows[0]?.confirmed_checkouts ?? 0),
+    pending_checkouts: Number(summaryRes.rows[0]?.pending_checkouts ?? 0),
+    cancelled_checkouts: Number(summaryRes.rows[0]?.cancelled_checkouts ?? 0),
+    expired_checkouts: Number(summaryRes.rows[0]?.expired_checkouts ?? 0),
+  };
 
   return {
     passed: failures.length === 0,
     failures,
     checks: counts,
     flashSummary,
-    backlog: backlogRes.rows[0],
+    backlog,
   };
 }
 
@@ -230,27 +503,82 @@ export async function waitForBacklogDrain(options = {}) {
     await verifyLiveDatabaseIdentity(pool, dbName);
     const startedMs = Date.now();
     const deadline = startedMs + timeoutMs;
+    const maxObserved = {
+      totalActive: 0,
+      outboxActiveOrOverdue: 0,
+      outboxLeaseExpired: 0,
+      overdueExpirations: 0,
+      paymentOpsPending: 0,
+      providerEventsPending: 0,
+      paymentsReconcileDue: 0,
+      refundsRecoverable: 0,
+    };
+
     while (true) {
-      const { rows } = await pool.query(`
-        SELECT
-          (SELECT count(*)::int FROM outbox_deliveries
-            WHERE state = 'processing'
-               OR (state IN ('pending', 'dispatched') AND available_at <= clock_timestamp())) AS outbox_inflight,
-          (SELECT count(*)::int FROM payment_gateway_operations WHERE status IN ('pending', 'in_progress', 'uncertain')) AS payment_ops_pending,
-          (SELECT count(*)::int FROM payment_provider_events WHERE processing_status IN ('received', 'failed')) AS provider_events_pending,
-          (SELECT count(*)::int FROM payment_refunds WHERE status IN ('requested', 'processing')) AS refunds_pending
-      `);
-      const row = rows[0];
-      const remaining =
-        row.outbox_inflight +
-        row.payment_ops_pending +
-        row.provider_events_pending +
-        row.refunds_pending;
+      const evaluation = await evaluateBacklogDrainWithPool(pool, options);
+      const { remaining, outboxActiveOrOverdue, terminalFailures, snapshot } =
+        evaluation;
+
+      maxObserved.totalActive = Math.max(maxObserved.totalActive, remaining);
+      maxObserved.outboxActiveOrOverdue = Math.max(
+        maxObserved.outboxActiveOrOverdue,
+        outboxActiveOrOverdue,
+      );
+      maxObserved.outboxLeaseExpired = Math.max(
+        maxObserved.outboxLeaseExpired,
+        snapshot.outbox_lease_expired,
+      );
+      maxObserved.overdueExpirations = Math.max(
+        maxObserved.overdueExpirations,
+        snapshot.overdue_expirations,
+      );
+      maxObserved.paymentOpsPending = Math.max(
+        maxObserved.paymentOpsPending,
+        snapshot.payment_ops_pending,
+      );
+      maxObserved.providerEventsPending = Math.max(
+        maxObserved.providerEventsPending,
+        snapshot.provider_events_pending,
+      );
+      maxObserved.paymentsReconcileDue = Math.max(
+        maxObserved.paymentsReconcileDue,
+        snapshot.payments_reconcile_due,
+      );
+      maxObserved.refundsRecoverable = Math.max(
+        maxObserved.refundsRecoverable,
+        snapshot.refunds_recoverable,
+      );
+
       if (remaining === 0) {
-        return { drained: true, drainMs: Date.now() - startedMs, remaining: 0, snapshot: row };
+        if (terminalFailures.length > 0 && !options.ignoreTerminalFailures) {
+          return {
+            drained: false,
+            reason: 'unexpected_terminal_outcomes',
+            terminalFailures,
+            drainMs: Date.now() - startedMs,
+            remaining: 0,
+            maxObserved,
+            snapshot,
+          };
+        }
+        return {
+          drained: true,
+          drainMs: Date.now() - startedMs,
+          remaining: 0,
+          maxObserved,
+          snapshot,
+        };
       }
       if (Date.now() >= deadline) {
-        return { drained: false, drainMs: Date.now() - startedMs, remaining, snapshot: row };
+        return {
+          drained: false,
+          reason: 'drain_timeout',
+          terminalFailures,
+          drainMs: Date.now() - startedMs,
+          remaining,
+          maxObserved,
+          snapshot,
+        };
       }
       await new Promise((r) => setTimeout(r, pollMs));
     }
@@ -259,9 +587,12 @@ export async function waitForBacklogDrain(options = {}) {
   }
 }
 
-const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+const isMain =
+  process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isMain) {
   const args = parseArgs(process.argv.slice(2));
   const result = await verifyDatabaseInvariants(args);
-  console.log(JSON.stringify({ event: 'perf_invariants_verified', ...result }, null, 2));
+  console.log(
+    JSON.stringify({ event: 'perf_invariants_verified', ...result }, null, 2),
+  );
 }
