@@ -133,5 +133,19 @@ When adding code:
 - **Metrics:** add instruments to `telemetry.metrics.ts` with bounded attribute values and document them in `docs/observability/metrics-catalog.md` (the provisioning test fails for undocumented metrics used in dashboards). Count committed transitions with `afterCommit(() => Metrics.x(...))` inside `transactionWithRetry`.
 - **Attributes:** use semantic-convention keys or `orderflow.*`; extend the allowlist in `telemetry.sanitizer.ts` deliberately and follow [telemetry-security.md](./observability/telemetry-security.md).
 - **Dashboards/alerts:** edit `infra/observability/grafana/generate.mjs`, run `pnpm observability:generate`, and aggregate global backlog gauges with `max`.
+
+## 7. Performance & Load Testing
+
+Run performance benchmarks exclusively against the isolated Compose stack (`ORDERFLOW_PERF_ENV=isolated`):
+
+```bash
+pnpm perf:build
+pnpm observability:up   # Optional: streams OTLP + k6 Prometheus RW into Grafana Dashboard 07
+ORDERFLOW_PERF_ENV=isolated pnpm perf:up
+ORDERFLOW_PERF_ENV=isolated ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true pnpm perf:smoke
+ORDERFLOW_PERF_ENV=isolated ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true pnpm perf:clean
+```
+
+See [docs/performance/README.md](./performance/README.md) for dataset seeding, baseline/scaling runners, and invariant checks (`pnpm perf:verify-invariants`).
 - **Tests:** use `test/support/in-memory-tracing.ts`, `in-memory-metrics.ts` or `otlp-receiver.ts`; keep telemetry assertions deterministic.
 

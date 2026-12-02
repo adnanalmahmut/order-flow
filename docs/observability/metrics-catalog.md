@@ -36,7 +36,7 @@ Health probes are not measured.
 | `process_cpu_time_seconds_total{cpu_mode}` | app (`process.cpuUsage()`) |
 | `process_memory_usage_bytes` (RSS) | app |
 | `v8js_memory_heap_used_bytes{v8js_heap_space_name}` and heap space size/available/physical | instrumentation-runtime-node |
-| `nodejs_eventloop_delay_{min,max,mean,stddev,p50,p90,p99}_seconds`, `nodejs_eventloop_utilization_ratio` | instrumentation-runtime-node (percentile gauges; reused instead of a second histogram) |
+| `nodejs_eventloop_delay_{min,max,mean,stddev,p50,p90,p99}_seconds` (`nodejs_eventloop_delay_p99_seconds`), `nodejs_eventloop_utilization_ratio` | instrumentation-runtime-node (percentile gauges; reused instead of a second histogram) |
 | `v8js_gc_duration_seconds_*{v8js_gc_type}` | instrumentation-runtime-node |
 
 ## PostgreSQL
@@ -152,3 +152,16 @@ failures appear as gateway `timeout`/`failure`.
 
 The breaker reports `open → half_open` lazily (on the next admission check),
 so the state gauge can show `open` until the next provider call attempt.
+
+## k6 Load Generator Metrics (Performance Benchmarks Only)
+
+Emitted only during isolated performance benchmarks when `PERF_OBSERVABILITY=true` via k6 `experimental-prometheus-rw` to `/api/v1/write`. Labels stay bounded (`scenario`, `workflow`, normalized `route`, `outcome`; never `runId`, customer IDs, or checkout IDs).
+
+| Series | Purpose |
+| --- | --- |
+| `k6_http_reqs_total`, `k6_vus` | Offered/achieved HTTP request rate and active virtual users |
+| `k6_http_req_duration_p95`, `k6_http_req_duration_p99`, `k6_http_req_failed_rate` | k6 end-to-end HTTP latency percentiles (ms) and failed request ratio |
+| `k6_dropped_iterations_total` | Arrival-rate iterations dropped when VU capacity saturates |
+| `k6_orderflow_workflow_iterations_total_total`, `k6_orderflow_workflow_duration_ms_p95` | Custom k6 business workflow counter and latency p95 |
+| `k6_orderflow_checkout_success_total_total`, `k6_orderflow_checkout_duration_ms_p95` | Successful checkout workflow counter and checkout latency p95 |
+| `k6_orderflow_unexpected_failures_total_total`, `k6_orderflow_business_conflicts_total_total`, `k6_orderflow_rate_limited_total_total` | Unexpected failures vs expected `409` conflicts vs `429` rate-limit responses |

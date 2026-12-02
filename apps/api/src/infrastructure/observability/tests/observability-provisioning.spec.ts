@@ -130,7 +130,7 @@ const GLOBAL_BACKLOG_GAUGES = [
 ];
 
 describe('Grafana provisioning', () => {
-  it('provisions the six dashboards with stable unique identifiers', () => {
+  it('provisions the seven dashboards with stable unique identifiers', () => {
     expect(dashboards.map((d) => d.json.title)).toEqual([
       '01 — System Overview',
       '02 — HTTP API',
@@ -138,9 +138,10 @@ describe('Grafana provisioning', () => {
       '04 — Workers & Messaging',
       '05 — Commerce & Payments',
       '06 — SLO & Reliability',
+      '07 — Performance & Load Testing',
     ]);
     const uids = dashboards.map((d) => d.json.uid);
-    expect(new Set(uids).size).toBe(6);
+    expect(new Set(uids).size).toBe(7);
     for (const { json } of dashboards) {
       expect(json.panels.length).toBeGreaterThan(0);
       for (const panel of json.panels) {
