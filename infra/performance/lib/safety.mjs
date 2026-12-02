@@ -115,7 +115,11 @@ export function assertSafePerfRedisUrl(redisUrl) {
     );
   }
   const host = parsed.hostname.toLowerCase();
-  if (!LOOPBACK_HOSTS.has(host) && host !== 'perf-redis') {
+  if (
+    !LOOPBACK_HOSTS.has(host) &&
+    host !== 'perf-redis' &&
+    host !== 'perf-queue-redis'
+  ) {
     throw new Error(
       `Fail-closed: refusing non-local Redis host "${parsed.hostname}".`,
     );

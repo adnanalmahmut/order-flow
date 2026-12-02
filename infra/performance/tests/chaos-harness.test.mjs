@@ -3,7 +3,23 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import {
+  apiAbruptSingleFailureSpec,
+  apiGracefulSingleFailureSpec,
+  apiTotalOutageSpec,
+} from '../experiments/api-process-failure.mjs';
+import { postgresRestartRecoverySpec } from '../experiments/postgres-failure.mjs';
+import {
+  appRedisOutageSpec,
+  queueRedisDataLossSpec,
+  queueRedisOutageSpec,
+} from '../experiments/redis-failure.mjs';
 import { smokeWorkerRestartSpec } from '../experiments/smoke-worker-restart.mjs';
+import {
+  workerAbruptSingleFailureSpec,
+  workerGracefulSingleFailureSpec,
+  workerTotalOutageSpec,
+} from '../experiments/worker-process-failure.mjs';
 import {
   acquireExperimentLock,
   computeBusinessEffectsDelta,
@@ -192,8 +208,22 @@ test('verifyLiveRedisNamespace rejects foreign bull or dev queue keys', async ()
   assert.equal(ok.matchedPrefixKeys, 1);
 });
 
-test('validateExperimentSpec validates required fields and accepts smokeWorkerRestartSpec', () => {
-  assert.doesNotThrow(() => validateExperimentSpec(smokeWorkerRestartSpec));
+test('validateExperimentSpec validates required fields and accepts all Stage 01 & Stage 02 specs', () => {
+  for (const spec of [
+    smokeWorkerRestartSpec,
+    apiGracefulSingleFailureSpec,
+    apiAbruptSingleFailureSpec,
+    apiTotalOutageSpec,
+    workerGracefulSingleFailureSpec,
+    workerAbruptSingleFailureSpec,
+    workerTotalOutageSpec,
+    queueRedisOutageSpec,
+    queueRedisDataLossSpec,
+    appRedisOutageSpec,
+    postgresRestartRecoverySpec,
+  ]) {
+    assert.doesNotThrow(() => validateExperimentSpec(spec), spec.id);
+  }
   assert.throws(
     () => validateExperimentSpec({ ...smokeWorkerRestartSpec, hypothesis: '' }),
     /missing required field "hypothesis"/,
