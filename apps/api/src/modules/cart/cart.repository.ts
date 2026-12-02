@@ -97,11 +97,18 @@ export class CartRepository {
   }
 
   private async ensureAndLockCart(tx: DatabaseTransaction, userId: string) {
+    // Select FOR UPDATE first to avoid speculative ON CONFLICT inserts on existing carts.
+    const [existing] = await tx
+      .select({ id: carts.id, revision: carts.revision })
+      .from(carts)
+      .where(eq(carts.userId, userId))
+      .for('update');
+    if (existing) return existing;
+
     await tx
       .insert(carts)
       .values({ id: randomUUID(), userId })
       .onConflictDoNothing({ target: carts.userId });
-    // Every cart mutation and checkout takes this lock before reading lines.
     const [cart] = await tx
       .select({ id: carts.id, revision: carts.revision })
       .from(carts)
