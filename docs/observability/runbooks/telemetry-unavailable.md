@@ -44,3 +44,4 @@ sum by (orderflow_backlog_source) (rate(orderflow_backlog_observation_errors_tot
 
 - Heartbeat age under 60 s; `last_success` age under 2 intervals for every source.
 - Backlog alerts can be trusted again only after freshness recovers.
+- Verified under isolated load: losing the OTLP collector keeps `/api/health/ready` at `200`, avoids request/worker blocking, and allows transactional commerce workflows to complete normally without restarting API or worker processes.

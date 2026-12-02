@@ -65,7 +65,10 @@
     "chaos:smoke": "node infra/performance/scripts/chaos-smoke.mjs",
     "chaos:experiment": "node infra/performance/scripts/run-experiment.mjs",
     "chaos:infra": "node infra/performance/scripts/run-infra-chaos.mjs",
-    "chaos:payments": "node infra/performance/scripts/run-payment-chaos.mjs"
+    "chaos:payments": "node infra/performance/scripts/run-payment-chaos.mjs",
+    "chaos:verify": "node infra/performance/scripts/run-stage04-campaign.mjs",
+    "chaos:endurance": "node infra/performance/scripts/run-endurance-chaos.mjs",
+    "chaos:backup-drill": "node infra/performance/scripts/pg-backup-restore-drill.mjs"
   },
   "devDependencies": {
     "dependency-cruiser": "^18.9.0"

@@ -43,7 +43,8 @@ Recovery deadline: an operation is overdue once it has been due for longer than 
 
 ## Recover safely
 
-- Provider outage: wait; the breaker probes automatically. Do not reset the breaker or retry manually.
+- Provider outage: wait; the breaker probes automatically (`closed -> open -> half_open -> closed`). Local `PROVIDER_CIRCUIT_OPEN` deferrals reschedule due timestamps without consuming `payment_gateway_operations.attemptCount` or `payment_provider_events.attemptCount` retry budgets. Do not reset the breaker or force manual retries.
+- Ambiguous provider responses (`timeout_after` / socket drops after provider execution): let the worker reconcile via the stable `orderflow:<op>:<paymentId>` idempotency key within the configured replay window (`PAYMENTS_IDEMPOTENCY_REPLAY_WINDOW_MS`). Expired replay windows escalate cleanly to `review_required` rather than risking duplicate charges or refunds.
 - Stuck payment: trigger the existing audited reconciliation endpoint `POST /api/v1/admin/payments/:paymentId/reconcile` (admin RBAC) — it schedules a verified provider read; it never mutates money directly.
 - Invariant guard missing: stop deployments, restore the constraint via migration, then run the audit queries in [slo.md](../slo.md#5-financial-invariants-hard). Alerts never trigger automatic refunds or retries.
 
