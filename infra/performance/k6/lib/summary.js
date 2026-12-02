@@ -20,13 +20,34 @@ function metricTrend(metrics, name) {
   };
 }
 
+export function parseDurationToSeconds(raw) {
+  if (!raw || typeof raw !== 'string') return 0;
+  let total = 0;
+  const re = /(\d+(?:\.\d+)?)(ms|s|m|h)/gi;
+  let match;
+  while ((match = re.exec(raw)) !== null) {
+    const num = Number(match[1]);
+    const unit = match[2].toLowerCase();
+    if (unit === 'ms') total += num / 1000;
+    else if (unit === 's') total += num;
+    else if (unit === 'm') total += num * 60;
+    else if (unit === 'h') total += num * 3600;
+  }
+  return total;
+}
+
 export function createSummaryHandler(config, meta = {}) {
   return function handleSummary(data) {
     const metrics = data.metrics || {};
-    const durationSec =
+    const totalDurationSec =
       data.state && data.state.testRunDurationMs
         ? data.state.testRunDurationMs / 1000
         : 0;
+    const configuredMeasureSec = meta.hasWarmup
+      ? parseDurationToSeconds(config.measureDuration)
+      : 0;
+    const measureDurationSec =
+      configuredMeasureSec > 0 ? configuredMeasureSec : totalDurationSec;
 
     const httpCount = metricCount(metrics, 'orderflow_http_requests_total');
     const workflowCount = metricCount(metrics, 'orderflow_workflow_iterations_total');
@@ -51,17 +72,24 @@ export function createSummaryHandler(config, meta = {}) {
       schemaVersion: 1,
       runId: config.runId,
       scenario: meta.scenario || config.scenarioName,
-      durationSeconds: Number(durationSec.toFixed(3)),
+      durationSeconds: Number(totalDurationSec.toFixed(3)),
+      measureDurationSeconds: Number(measureDurationSec.toFixed(3)),
       throughput: {
         httpRequestsTotal: httpCount,
         httpRequestsPerSecond:
-          durationSec > 0 ? Number((httpCount / durationSec).toFixed(3)) : 0,
+          measureDurationSec > 0
+            ? Number((httpCount / measureDurationSec).toFixed(3))
+            : 0,
         workflowIterationsTotal: workflowCount,
         workflowsPerSecond:
-          durationSec > 0 ? Number((workflowCount / durationSec).toFixed(3)) : 0,
+          measureDurationSec > 0
+            ? Number((workflowCount / measureDurationSec).toFixed(3))
+            : 0,
         successfulCheckoutsTotal: checkoutCount,
         successfulCheckoutsPerSecond:
-          durationSec > 0 ? Number((checkoutCount / durationSec).toFixed(3)) : 0,
+          measureDurationSec > 0
+            ? Number((checkoutCount / measureDurationSec).toFixed(3))
+            : 0,
       },
       latencyMs: {
         http: metricTrend(metrics, 'orderflow_http_duration_ms'),
@@ -83,7 +111,7 @@ export function createSummaryHandler(config, meta = {}) {
     const outputPath = `${config.resultsDir}/${config.runId}/k6-summary.json`;
     const lines = [
       `=== OrderFlow k6 Summary (${summary.scenario} | run=${config.runId}) ===`,
-      `Duration: ${summary.durationSeconds}s`,
+      `Total: ${summary.durationSeconds}s | Measure window: ${summary.measureDurationSeconds}s`,
       `HTTP: ${httpCount} reqs (${summary.throughput.httpRequestsPerSecond}/s)`,
       `Workflows: ${workflowCount} iters (${summary.throughput.workflowsPerSecond}/s)`,
       `Successful Checkouts: ${checkoutCount} (${summary.throughput.successfulCheckoutsPerSecond}/s)`,

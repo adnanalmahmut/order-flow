@@ -1,3 +1,4 @@
+import http from 'k6/http';
 import { apiRequest, extractSessionCookie, safeJson } from './http.js';
 
 const vuSessionCache = new Map();
@@ -6,6 +7,7 @@ export function signIn(config, email, password, opts = {}) {
   const res = apiRequest(config, 'POST', '/api/auth/sign-in/email', {
     route: 'POST /api/auth/sign-in/email',
     trafficClass: opts.trafficClass || 'setup',
+    phase: opts.phase || 'setup',
     expectedStatuses: [200],
     body: { email, password },
   });
@@ -25,6 +27,56 @@ export function signIn(config, email, password, opts = {}) {
     userId: data && data.user ? data.user.id : null,
     cookie,
   };
+}
+
+export function batchSignIn(config, accounts, batchSize = 8) {
+  const sessions = [];
+  for (let offset = 0; offset < accounts.length; offset += batchSize) {
+    const slice = accounts.slice(offset, offset + batchSize);
+    const reqs = slice.map((account) => [
+      'POST',
+      `${config.baseUrl}/api/auth/sign-in/email`,
+      JSON.stringify({ email: account.email, password: account.password }),
+      {
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Origin: config.trustedOrigin,
+        },
+        tags: {
+          name: 'POST /api/auth/sign-in/email',
+          route: 'POST /api/auth/sign-in/email',
+          traffic_class: 'setup',
+          phase: 'setup',
+        },
+        timeout: '15s',
+      },
+    ]);
+
+    const responses = http.batch(reqs);
+    for (let i = 0; i < responses.length; i += 1) {
+      const res = responses[i];
+      const account = slice[i];
+      if (res.status !== 200) {
+        throw new Error(
+          `Batch sign-in failed for ${account.email}: HTTP ${res.status}`,
+        );
+      }
+      const cookie = extractSessionCookie(res);
+      if (!cookie) {
+        throw new Error(`Batch sign-in for ${account.email} returned no cookie`);
+      }
+      const data = safeJson(res);
+      sessions.push({
+        email: account.email,
+        userId: (data && data.user ? data.user.id : null) || account.userId,
+        organizationId: account.organizationId || null,
+        storeId: account.storeId || null,
+        cookie,
+      });
+    }
+  }
+  return sessions;
 }
 
 export function getCachedSession(config, account, opts = {}) {
