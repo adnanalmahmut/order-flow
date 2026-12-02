@@ -92,3 +92,9 @@ HTTP Request
 
 - **Isolated runtime verification:** Benchmarks run against compiled API and worker containers (`infra/compose/compose.performance.yaml`), PostgreSQL 17, Redis 8, an Nginx load balancer, a dedicated simulated payment provider container, and pinned `grafana/k6:1.0.0`. Production rate limits remain preserved, with explicit opt-in gates (`ORDERFLOW_PERF_ENV=isolated`, `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true`) preventing execution against development or production targets. See [docs/performance/](./docs/performance/README.md) and ADRs `0022`–`0023`.
 
+## 8. Reliability & Chaos Verification
+
+- **Fail-closed isolated chaos controls:** Chaos experiments (`infra/performance/lib/safety.mjs`, `infra/performance/lib/chaos.mjs`) additionally require `ORDERFLOW_CHAOS_ALLOW=true`, verify live container labels, PostgreSQL database comment/name, Redis key prefix, and payment simulator identity, and enforce non-overlapping execution locks.
+- **Separated Redis failure domains & proxy semantics:** `infra/compose/compose.reliability.yaml` (`PERF_RELIABILITY=true`) splits queue transport (`QUEUE_REDIS_URL` / `perf-queue-redis`) from security/throttling state (`REDIS_URL` / `perf-redis`) and backs the simulated gateway with durable `SIM_STATE_FILE` state. Nginx keeps `proxy_next_upstream off`, `proxy_connect_timeout 2s`, and upstream `keepalive_timeout 50s` so unsafe mutations are never silently replayed across API backends.
+- **Authoritative verification:** Recovery checks require zero remaining overdue/active PostgreSQL backlog, expected terminal-outcome parity, 1-to-1 PostgreSQL-to-simulator financial parity, and verified logical `pg_dump`/`pg_restore` drill passage. See [docs/reliability/chaos-verification-report.md](./docs/reliability/chaos-verification-report.md) and ADRs `0024`–`0027`.
+

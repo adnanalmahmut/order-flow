@@ -1,0 +1,92 @@
+name: Chaos Verification Campaign
+
+on:
+  workflow_dispatch:
+    inputs:
+      campaign:
+        description: Chaos verification suite to execute
+        required: true
+        type: choice
+        default: all
+        options:
+          - infra
+          - payments
+          - stage04-combined
+          - endurance-quick
+          - all
+      endurance_minutes:
+        description: Endurance duration in minutes (when running endurance-quick or all)
+        required: false
+        type: string
+        default: '10'
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    name: Run Chaos Campaign (${{ inputs.campaign }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ORDERFLOW_PERF_ENV: isolated
+      ORDERFLOW_PERF_ALLOW_DESTRUCTIVE: 'true'
+      ORDERFLOW_CHAOS_ALLOW: 'true'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build isolated performance runtime image
+        run: pnpm perf:build
+
+      - name: Run selected chaos suites
+        run: |
+          case "${{ inputs.campaign }}" in
+            infra)
+              pnpm chaos:infra
+              ;;
+            payments)
+              pnpm chaos:payments
+              ;;
+            stage04-combined)
+              pnpm chaos:verify
+              ;;
+            endurance-quick)
+              pnpm chaos:endurance -- --duration-minutes "${{ inputs.endurance_minutes }}"
+              ;;
+            all)
+              pnpm chaos:infra
+              pnpm chaos:payments
+              pnpm chaos:verify
+              pnpm chaos:endurance -- --duration-minutes "${{ inputs.endurance_minutes }}"
+              ;;
+          esac
+
+      - name: Upload chaos reports and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaos-verification-${{ inputs.campaign }}-${{ github.run_id }}
+          path: .perf-results
+          retention-days: 14
+
+      - name: Clean up isolated stack
+        if: always()
+        run: |
+          PERF_RELIABILITY=true PERF_OBSERVABILITY=true pnpm perf:clean || true
+          pnpm observability:down || true

@@ -15,10 +15,7 @@ import {
   inventoryReservationEvents,
 } from '../../src/modules/inventory/inventory.tables.js';
 import { OrdersFacade } from '../../src/modules/orders/orders.facade.js';
-import {
-  checkouts,
-  storeOrders,
-} from '../../src/modules/orders/orders.tables.js';
+import { checkouts, storeOrders } from '../../src/modules/orders/orders.tables.js';
 import {
   PAYMENT_CIRCUIT_BREAKER,
   type PaymentCircuitBreaker,
@@ -79,9 +76,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
       ...extraEnv,
     };
 
-    const mod = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
+    const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
     await mod.init();
     const db = mod.get<Database>(getDrizzleToken());
 
@@ -116,9 +111,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
       WORKER_CONSUMERS_ENABLED: 'false',
       ...extraEnv,
     };
-    const mod = await Test.createTestingModule({
-      imports: [WorkerModule],
-    }).compile();
+    const mod = await Test.createTestingModule({ imports: [WorkerModule] }).compile();
     await mod.init();
     return {
       mod,
@@ -246,10 +239,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
           res.destroy();
         }
       });
-      const r1 = await paymentsService.initiatePayment(
-        s1.customerId,
-        s1.checkout.id,
-      );
+      const r1 = await paymentsService.initiatePayment(s1.customerId, s1.checkout.id);
       simServer.setRequestHook(null);
       expect(r1.statusCode).toBe(202);
       expect(simServer.store.intents.size).toBe(0);
@@ -276,10 +266,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
           res.destroy();
         }
       });
-      const r2 = await paymentsService.initiatePayment(
-        s2.customerId,
-        s2.checkout.id,
-      );
+      const r2 = await paymentsService.initiatePayment(s2.customerId, s2.checkout.id);
       simServer.setAfterHook(null);
       expect(r2.statusCode).toBe(202);
       expect(simServer.store.intents.size).toBe(2);
@@ -290,9 +277,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
         .set({ nextAttemptAt: new Date(Date.now() - 1_000) })
         .where(eq(paymentGatewayOperations.paymentId, r2.body.payment.id));
       await reconService.runSweep();
-      expect(simServer.store.createIntentCalls).toBe(
-        callsBeforeCreateReplay + 1,
-      );
+      expect(simServer.store.createIntentCalls).toBe(callsBeforeCreateReplay + 1);
       expect(simServer.store.intents.size).toBe(2);
       const p2 = await paymentsService.readCustomerPaymentByCheckout(
         s2.customerId,
@@ -331,10 +316,9 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
           ),
         );
       expect(cancelOpMid!.status).toBe('uncertain');
-      expect(
-        simServer.store.intents.get(p2Row!.providerPaymentId!)
-          ?.collectionStatus,
-      ).toBe('cancelled');
+      expect(simServer.store.intents.get(p2Row!.providerPaymentId!)?.collectionStatus).toBe(
+        'cancelled',
+      );
 
       await db
         .update(paymentGatewayOperations)
@@ -349,10 +333,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
 
       // 4. Transport drop AFTER create_compensating_refund -> retry converges refund without double refund.
       const s3 = await seedPendingCheckout(mod, db, 150);
-      const init3 = await paymentsService.initiatePayment(
-        s3.customerId,
-        s3.checkout.id,
-      );
+      const init3 = await paymentsService.initiatePayment(s3.customerId, s3.checkout.id);
       const [p3Row] = await db
         .select()
         .from(payments)
@@ -391,10 +372,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
         .where(
           and(
             eq(paymentGatewayOperations.paymentId, p3Row!.id),
-            eq(
-              paymentGatewayOperations.operationType,
-              'create_compensating_refund',
-            ),
+            eq(paymentGatewayOperations.operationType, 'create_compensating_refund'),
           ),
         );
       expect(refundOpMid!.status).toBe('uncertain');
@@ -453,9 +431,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
         .from(payments)
         .where(eq(payments.id, oldPaymentId));
       expect(oldPayAfter?.reviewRequired).toBe(true);
-      expect(oldPayAfter?.reviewReasonCode).toBe(
-        'create_intent_replay_window_expired',
-      );
+      expect(oldPayAfter?.reviewReasonCode).toBe('create_intent_replay_window_expired');
     } finally {
       await appCtx.cleanup();
     }
@@ -526,10 +502,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
 
       // Cancel fails cleanly (INTENT_ALREADY_CAPTURED -> non-retryable / reconcile), capture triggers compensating refund.
       await paymentsService.recordAndProcessProviderEvent(
-        simServer.store.createNormalizedEvent(
-          raceProviderId,
-          'payment_intent.succeeded',
-        ),
+        simServer.store.createNormalizedEvent(raceProviderId, 'payment_intent.succeeded'),
       );
       await db
         .update(paymentGatewayOperations)
@@ -581,17 +554,12 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
       });
 
       await Promise.all([
-        workerA.mod
-          .get(PaymentsFacade)
-          .processPaymentWork('process_provider_event', eventRowId),
-        workerB.mod
-          .get(PaymentsFacade)
-          .processPaymentWork('reconcile_payment', concPay!.id),
+        workerA.mod.get(PaymentsFacade).processPaymentWork('process_provider_event', eventRowId),
+        workerB.mod.get(PaymentsFacade).processPaymentWork('reconcile_payment', concPay!.id),
       ]);
 
       // Duplicate provider event is idempotently ignored.
-      const dupRes =
-        await paymentsService.recordAndProcessProviderEvent(captureEvt);
+      const dupRes = await paymentsService.recordAndProcessProviderEvent(captureEvt);
       expect(dupRes.duplicate).toBe(true);
 
       // Late/out-of-order payment_intent.payment_failed must NOT downgrade confirmed checkout or applied payment.
@@ -670,22 +638,10 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
       await reconService.reconcilePaymentById(iTerm.body.payment.id);
       expect(breaker.getState()).toBe('closed');
 
-      const i1 = await paymentsService.initiatePayment(
-        s1.customerId,
-        s1.checkout.id,
-      );
-      const i2 = await paymentsService.initiatePayment(
-        s2.customerId,
-        s2.checkout.id,
-      );
-      const [pay1] = await db
-        .select()
-        .from(payments)
-        .where(eq(payments.id, i1.body.payment.id));
-      const [pay2] = await db
-        .select()
-        .from(payments)
-        .where(eq(payments.id, i2.body.payment.id));
+      const i1 = await paymentsService.initiatePayment(s1.customerId, s1.checkout.id);
+      const i2 = await paymentsService.initiatePayment(s2.customerId, s2.checkout.id);
+      const [pay1] = await db.select().from(payments).where(eq(payments.id, i1.body.payment.id));
+      const [pay2] = await db.select().from(payments).where(eq(payments.id, i2.body.payment.id));
 
       // 2. Enable 503 outage -> 2 transient failures open the circuit breaker.
       simServer.setTransportOutage(true);
@@ -834,9 +790,7 @@ describe('Stage 03 — Payment resilience and financial invariant verification (
         );
         expect(match).toBeTruthy();
         expect(match!.expectedAmountMinor).toBe(simIntent.amountMinor);
-        expect(match!.currency.toLowerCase()).toBe(
-          simIntent.currency.toLowerCase(),
-        );
+        expect(match!.currency.toLowerCase()).toBe(simIntent.currency.toLowerCase());
       }
       const dbRefundRows = await db.select().from(paymentRefunds);
       expect(simServer.store.refunds.size).toBe(dbRefundRows.length);

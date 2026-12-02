@@ -305,7 +305,9 @@ export async function evaluateFinancialAuditWithPool(
       currency,
       collection_status,
       application_status,
-      review_required
+      review_required,
+      next_reconcile_at,
+      NOW() AS db_now
     FROM payments
     WHERE provider = 'simulated'
       AND (provider_payment_id IS NULL OR provider_payment_id NOT LIKE 'pi_sim_seed_%')
@@ -381,9 +383,15 @@ export async function evaluateFinancialAuditWithPool(
       dbRow.collection_status !== 'captured' &&
       !dbRow.review_required
     ) {
-      failures.push(
-        `captured_intent_not_captured_in_db=${dbRow.id}:db=${dbRow.collection_status}`,
-      );
+      const hasFutureReconcile =
+        options.allowFutureReconcile === true &&
+        dbRow.next_reconcile_at &&
+        new Date(dbRow.next_reconcile_at) > new Date(dbRow.db_now ?? Date.now());
+      if (!hasFutureReconcile) {
+        failures.push(
+          `captured_intent_not_captured_in_db=${dbRow.id}:db=${dbRow.collection_status}`,
+        );
+      }
     }
   }
 

@@ -57,6 +57,13 @@
 - **Profiling & Optimization:** `v0.6.0-observability` baseline campaign, `pg_stat_statements` + `EXPLAIN (ANALYZE, BUFFERS)` query tuning (merchant orders pagination before checkout lookup, select-first cart locking, batched outbox CAS commits), concurrency isolation benchmarks, runtime pool/concurrency tuning, and backlog lag accuracy fix.
 - **Scaling, Endurance & CI Verification:** Fixed-budget and added-capacity scaling matrices (`1+1` to `2+4`), `15m` endurance soak verification, flash-sale (`1,000 -> 100`) and lifecycle invariant checks, Grafana Dashboard `07` k6 Prometheus integration, and fast PR `perf-smoke` + manual benchmark CI workflows.
 
+## Phase 8 — Reliability & Chaos Engineering
+
+- **Reliability Foundation & Observability Accuracy:** Fail-closed chaos runner with container/database/Redis/simulator identity checks, non-overlapping locks, `waitForBacklogDrain()` coverage of `dispatching`/overdue/recovery work, early vs eligible vs recovery outbox metrics, bounded readiness/Redis/pool timeouts, and bounded API shutdown (`chaos:smoke`).
+- **Infrastructure & Distributed Recovery:** Independent application Redis vs queue Redis topology (`compose.reliability.yaml`), Nginx non-retrying upstream configuration, single/total API and worker `SIGTERM`/`SIGKILL` recovery, queue-Redis `FLUSHDB` reconstruction, fail-closed application Redis outage verification, PostgreSQL volume-preserved restart/pool exhaustion/`SERIALIZABLE` retry checks, poison-message isolation, and `review_required` preservation across DLQ replay (`chaos:infra`).
+- **Payment Provider Resilience & Financial Audit:** Stateful payment simulator fault plans (`/control/faults`), before/after execution barriers (`/control/barriers`), durable `SIM_STATE_FILE` state, 1-to-1 PostgreSQL-to-simulator financial audit (`evaluateFinancialAuditWithPool`), ambiguous `drop_before`/`drop_after`/`timeout_after` replay verification, capture-vs-expiration races, dual-worker capture deduplication, and circuit-breaker retry-budget protection (`chaos:payments`).
+- **Combined Faults Under Load, Backup Drill & Operational Verification:** Multi-domain combined chaos (`worker kill + queue FLUSHDB`, `API kill + provider 503`, `worker kill + ambiguous payments`), OTLP collector outage isolation, isolated PostgreSQL `pg_dump`/`pg_restore` drill, periodic-fault endurance campaign, updated observability runbooks, and recovery objectives evaluation (`chaos:verify`, `chaos:endurance`, `chaos:backup-drill`).
+
 ## Planned
 
-Chaos engineering, Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.
+Production infrastructure provisioning, Stripe Connect & merchant payouts, fulfillment, shipping, taxes, promotions, and client applications remain future work.

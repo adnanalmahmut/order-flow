@@ -31,8 +31,8 @@ time() - max by (instance) (orderflow_worker_heartbeat_seconds)
 
 ## Recover safely
 
-- Restart workers (`SIGTERM`; shutdown is bounded by `WORKER_SHUTDOWN_TIMEOUT_MS`). Durable work is in PostgreSQL; the repair loop re-enqueues expired leases and overdue checkouts on startup.
-- Restore queue Redis; deliveries stay `pending` and are re-dispatched with their stored trace context.
+- Restart workers (`SIGTERM`; graceful shutdown stops consuming new jobs and awaits active handlers within `WORKER_SHUTDOWN_TIMEOUT_MS`). Durable work stays in PostgreSQL; abrupt `SIGKILL` crashes release leases by TTL so surviving or restarted workers re-claim with incremented fence tokens and skip already-applied inbox/payment transitions cleanly.
+- Restore queue Redis; deliveries stay `pending`/`due` in PostgreSQL and are re-dispatched with their stored trace context.
 - Do not edit checkout rows manually; expiration releases inventory transactionally.
 
 ## Verify
