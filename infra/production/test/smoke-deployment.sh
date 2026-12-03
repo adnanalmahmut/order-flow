@@ -194,7 +194,9 @@ WITH published AS (
   INSERT INTO outbox_events (id, event_type, aggregate_type, aggregate_id, payload)
   VALUES ('$id', 'checkout.created.v1', 'checkout', gen_random_uuid(),
     jsonb_build_object('checkoutId', gen_random_uuid(), 'customerUserId', gen_random_uuid(),
-      'reservationExpiresAt', now(), 'totalAmountMinor', 100, 'currency', 'USD')) RETURNING id
+      -- The event contract expects an ISO 8601 UTC timestamp ending in Z.
+      'reservationExpiresAt', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'totalAmountMinor', 100, 'currency', 'USD')) RETURNING id
 )
 INSERT INTO outbox_deliveries (id, event_id, consumer, queue_name)
 SELECT gen_random_uuid(), id, 'checkout.expiration', 'checkout-processing' FROM published;
