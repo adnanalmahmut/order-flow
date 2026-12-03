@@ -176,6 +176,29 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: pnpm architecture:check
 
+      - name: Cache Playwright browsers
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        if: steps.scope.outputs.run == 'true'
+        run: pnpm --filter @repo/ui exec playwright install --with-deps chromium
+
+      - name: Design system browser tests (stories with axe, visual baselines)
+        if: steps.scope.outputs.run == 'true'
+        run: pnpm frontend:test:browser
+
+      - name: Upload visual diffs
+        if: failure() && steps.scope.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diffs
+          path: packages/ui/.vitest-attachments
+          if-no-files-found: ignore
+
   perf-smoke:
     name: Performance Smoke (k6)
     runs-on: ubuntu-latest
