@@ -40,11 +40,14 @@ trusted_ref=${ORDERFLOW_DEPLOY_TRUSTED_REF:-refs/remotes/origin/main}
 backup_metrics=${ORDERFLOW_DEPLOY_BACKUP_METRICS_FILE:-/var/lib/node_exporter/textfile_collector/orderflow_pgbackrest.prom}
 backup_max_age=${ORDERFLOW_DEPLOY_BACKUP_MAX_AGE_SECONDS:-93600}
 wait_timeout=${ORDERFLOW_DEPLOY_WAIT_TIMEOUT_SECONDS:-120}
+# Bound for public HTTPS readiness, including first certificate issuance.
+tls_wait=${ORDERFLOW_DEPLOY_TLS_WAIT_SECONDS:-180}
 read -r -a extra_files <<< "${ORDERFLOW_COMPOSE_EXTRA_FILES:-}"
 read -r -a profiles <<< "${ORDERFLOW_COMPOSE_PROFILES:-}"
 
 [[ "$environment" =~ ^(production|staging|rehearsal)$ ]] || fail 'unsupported host environment'
 [[ "$probe_port" =~ ^[1-9][0-9]{0,4}$ ]] || fail 'invalid probe port'
+[[ "$tls_wait" =~ ^[1-9][0-9]{0,3}$ ]] || fail 'invalid TLS wait setting'
 [[ "$wait_timeout" =~ ^[1-9][0-9]{1,3}$ && "$backup_max_age" =~ ^[1-9][0-9]*$ ]] ||
   fail 'invalid timeout or backup age setting'
 
@@ -203,6 +206,13 @@ probe() {
   # Business smoke through the public TLS listener, plus the replica itself.
   local service=${1:-} path tls=()
   [[ -z "$probe_ca" ]] || tls=(--cacert "$probe_ca")
+  # Strictly verified and bounded: a fresh host may still be obtaining its
+  # certificate, which a few quick retries cannot cover.
+  bash "$root/infra/production/deploy/wait-for-https.sh" "$public_host" "$probe_port" \
+    "$probe_address" "$tls_wait" /api/health/ready ${probe_ca:+"$probe_ca"} ||
+    { log 'public HTTPS did not become ready; see wait-for-https output and Caddy logs'
+      compose logs --no-color --tail 20 caddy 2>&1 | grep -E 'tls|acme|certificate|error' >&2 || true
+      return 1; }
   for path in /api/health/ready /api/v1 /api/v1/stores; do
     curl --silent --show-error --fail --max-time 5 --retry 3 --retry-delay 1 --retry-all-errors \
       "${tls[@]}" --resolve "$public_host:$probe_port:$probe_address" --output /dev/null \
