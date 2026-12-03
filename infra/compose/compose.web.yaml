@@ -1,0 +1,26 @@
+# Local HTTPS edge for the frontends: one hostname per application, so each
+# gets its own host-only __Host- session cookie, exactly as in production.
+# Apps run on the host (pnpm web:dev); the API stays on http://localhost:4000.
+services:
+  edge:
+    image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+    restart: unless-stopped
+    environment:
+      # Proves to the Next.js proxies that X-Forwarded-For was set by this
+      # edge. Development value only; see .env.example in each app.
+      ORDERFLOW_EDGE_TOKEN: ${ORDERFLOW_EDGE_TOKEN:-local-edge-token-not-secret}
+    ports:
+      - '127.0.0.1:8443:8443'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    volumes:
+      - ./web/Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge-data:/data
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '--spider', 'http://127.0.0.1:2019/config/']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  edge-data:

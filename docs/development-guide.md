@@ -150,3 +150,25 @@ See [docs/performance/README.md](./performance/README.md) for dataset seeding, b
 - **Chaos & reliability verification:** Require `ORDERFLOW_CHAOS_ALLOW=true` alongside `ORDERFLOW_PERF_ENV=isolated` and `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true`. Run `pnpm chaos:smoke`, `pnpm chaos:infra`, `pnpm chaos:payments`, `pnpm chaos:verify`, `pnpm chaos:endurance`, or `pnpm chaos:backup-drill` exclusively against the isolated Compose stack (see [docs/reliability/chaos-verification-report.md](./reliability/chaos-verification-report.md)).
 - **Tests:** use `test/support/in-memory-tracing.ts`, `in-memory-metrics.ts` or `otlp-receiver.ts`; keep telemetry assertions deterministic.
 
+
+## 8. Frontend Applications
+
+Three Next.js applications share the KAF-derived design system (`packages/ui`) and the generated API client (`packages/api-client`). Design system: [docs/frontend/design-system.md](./frontend/design-system.md).
+
+| Application | Package | Local port | Local HTTPS origin |
+|---|---|---|---|
+| Storefront | `@app/storefront` | 3101 | https://shop.orderflow.localhost:8443 |
+| Merchant Dashboard | `@app/merchant` | 3102 | https://merchant.orderflow.localhost:8443 |
+| Platform Admin | `@app/admin` | 3103 | https://admin.orderflow.localhost:8443 |
+
+Each application has its own hostname so that it gets its own host-only `__Host-` session cookie, as in production; different `localhost` ports would share cookies. `*.localhost` names resolve to the loopback address in current browsers, curl and Node.js.
+
+```bash
+pnpm infra:dev:up && pnpm dev:api   # PostgreSQL, Redis and the API on :4000
+pnpm web:dev                       # the three applications on 3101-3103
+pnpm web:edge                      # Caddy HTTPS edge on :8443 (local CA)
+```
+
+Copy each `apps/<app>/.env.example` to `.env.local`. The edge uses Caddy's own certificate authority; trust it once with `docker compose -f infra/compose/compose.web.yaml exec edge caddy trust`, or accept the warning. Grafana's local port 3000 stays free.
+
+Checks: `pnpm test:scripts`, `pnpm frontend:check`, `pnpm architecture:check` (see AGENTS.md).
