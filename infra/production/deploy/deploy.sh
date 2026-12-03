@@ -333,7 +333,9 @@ deploy() {
       record "deploy-failed candidate=$app first-install"
     elif (( ${#replaced[@]} == 0 )); then
       record "deploy-failed candidate=$app replaced=none"
-    elif (( pending == 0 )) || schema_compatible_with "$current_migrator" "$migrator"; then
+    # Always check: "nothing pending" can mean an earlier failed deployment
+    # already applied a breaking migration the recorded release cannot run on.
+    elif schema_compatible_with "$current_migrator" "$migrator"; then
       if restore_previous "${replaced[@]}"; then
         record "rollback-succeeded candidate=$app restored=$current_app"
         log "rolled back ${replaced[*]} to $current_app; migrations were not reversed"

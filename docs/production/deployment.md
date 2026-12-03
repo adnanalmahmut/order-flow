@@ -115,10 +115,11 @@ Any failure after replacement starts stops further replacement and stores
 `/var/lib/orderflow/deploy/failures/<UTC time>/`. The controller then decides
 whether the recorded release may run on the current schema:
 
-- If the deployment applied no migration, or the recorded release's migrator
-  reports that every migration it does not know is classified `compatible` by
-  the candidate, the replaced services return to the recorded release and the
-  probes run again.
+- If the recorded release's migrator reports that every migration it does
+  not know is classified `compatible` by the candidate, the replaced services
+  return to the recorded release and the probes run again. This check runs
+  even when the deployment applied nothing, because an earlier failed
+  deployment may already have applied a breaking migration.
 - Otherwise, including when the recorded release cannot report the schema,
   every API and worker is stopped and left stopped, `rollback-refused` is
   written to `history.log`, and the deployment exits non-zero. Old code,
@@ -232,4 +233,6 @@ exercises:
 - a crashing candidate applying M2, rolled back automatically;
 - M3 refused under `rolling`; under `maintenance` with a crashing candidate,
   rollback refused and every API and worker left stopped;
+- two further failing deployments (rolling, then maintenance) with nothing
+  pending, both refusing rollback and keeping every API and worker stopped;
 - a forward fix with `maintenance`, then refusal of a manual rollback across M3.
