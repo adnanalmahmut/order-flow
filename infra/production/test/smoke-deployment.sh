@@ -308,7 +308,8 @@ expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-in
 event_id=$(cat /proc/sys/kernel/random/uuid)
 publish_outbox_event "$event_id"
 outbox_completed "$event_id"
-echo "Rolling upgrade took ${rolling_seconds}s; ${failed} of ${total} requests did not return 200; longest failure window ${outage}s"
+statuses=$(awk '$2 != 200 { print ($2 == "" ? "none" : $2) }' "$traffic_log" | sort | uniq -c | xargs)
+echo "Rolling upgrade took ${rolling_seconds}s; ${failed} of ${total} requests did not return 200 (${statuses:-none}); longest failure window ${outage}s"
 
 step 'Failing candidate is rolled back automatically'
 if "${controller[@]}" deploy rehearsal rolling "$broken_app" "$next_migrator"; then
