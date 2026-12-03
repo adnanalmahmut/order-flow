@@ -7,41 +7,49 @@ const countries = new Set(
   ),
 );
 
-export const submissionSchema = z.strictObject({
-  proposedStoreName: z.string().trim().min(3).max(100),
-  businessDescription: z.string().trim().min(10).max(2000),
-  contactPhone: z
-    .string()
-    .trim()
-    .regex(/^\+[1-9]\d{1,14}$/),
-  countryCode: z
-    .string()
-    .trim()
-    .toUpperCase()
-    .refine((code) => countries.has(code), 'Invalid country code'),
-});
+export const submissionSchema = z
+  .strictObject({
+    proposedStoreName: z.string().trim().min(3).max(100),
+    businessDescription: z.string().trim().min(10).max(2000),
+    contactPhone: z
+      .string()
+      .trim()
+      .regex(/^\+[1-9]\d{1,14}$/),
+    countryCode: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .refine((code) => countries.has(code), 'Invalid country code'),
+  })
+  .meta({ id: 'MerchantApplicationRequestDto' });
 
-export const rejectionSchema = z.strictObject({
-  rejectionReason: z.string().trim().min(5).max(1000),
-});
+export const rejectionSchema = z
+  .strictObject({
+    rejectionReason: z.string().trim().min(5).max(1000),
+  })
+  .meta({ id: 'RejectMerchantApplicationRequestDto' });
 
-export const applicationSchema = z.object({
-  id: z.uuid(),
-  applicantUserId: z.string(),
-  ...submissionSchema.shape,
-  status: z.enum(['pending', 'approved', 'rejected']),
-  reviewerUserId: z.string().nullable(),
-  reviewedAt: z.iso.datetime().nullable(),
-  rejectionReason: z.string().nullable(),
-  approvedStoreId: z.uuid().nullable(),
-  createdAt: z.iso.datetime(),
-  updatedAt: z.iso.datetime(),
-});
+export const applicationSchema = z
+  .object({
+    id: z.uuid(),
+    applicantUserId: z.string(),
+    ...submissionSchema.shape,
+    status: z.enum(['pending', 'approved', 'rejected']),
+    reviewerUserId: z.string().nullable(),
+    reviewedAt: z.iso.datetime().nullable(),
+    rejectionReason: z.string().nullable(),
+    approvedStoreId: z.uuid().nullable(),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime(),
+  })
+  .meta({ id: 'MerchantApplicationDto' });
 
-export const applicationPageSchema = z.object({
-  items: z.array(applicationSchema),
-  nextCursor: z.uuid().nullable(),
-});
+export const applicationPageSchema = z
+  .object({
+    items: z.array(applicationSchema),
+    nextCursor: z.uuid().nullable(),
+  })
+  .meta({ id: 'MerchantApplicationPageDto' });
 
 export const historyQuerySchema = z.strictObject({
   cursor: z.uuid().optional(),
@@ -52,18 +60,20 @@ export const applicationQuerySchema = historyQuerySchema.extend({
   status: applicationSchema.shape.status.optional(),
 });
 
-export const approvalSchema = applicationSchema.extend({
-  status: z.literal('approved'),
-  approvedStoreId: z.uuid(),
-  reviewerUserId: z.string(),
-  reviewedAt: z.iso.datetime(),
-  organizationId: z.string(),
-  store: z.object({
-    id: z.uuid(),
-    slug: z.string(),
-    name: z.string(),
-    description: z.string(),
-    currency: z.literal('USD'),
-    status: z.literal('draft'),
-  }),
-});
+export const approvalSchema = applicationSchema
+  .extend({
+    status: z.literal('approved'),
+    approvedStoreId: z.uuid(),
+    reviewerUserId: z.string(),
+    reviewedAt: z.iso.datetime(),
+    organizationId: z.string(),
+    store: z.object({
+      id: z.uuid(),
+      slug: z.string(),
+      name: z.string(),
+      description: z.string(),
+      currency: z.literal('USD'),
+      status: z.literal('draft'),
+    }),
+  })
+  .meta({ id: 'MerchantApplicationApprovalDto' });
