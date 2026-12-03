@@ -24,6 +24,8 @@ import * as schema from '../database/schema/index.js';
 import type { AuthMailService } from '../mail/auth-mail.service.js';
 import { createAuthRateLimitStorage } from './auth-rate-limit.storage.js';
 
+export const AUTH_CLIENT_IP_HEADER = 'x-orderflow-auth-client-ip';
+
 type AuthConfig = ConfigType<typeof authConfig> &
   Pick<ConfigType<typeof securityConfig>, 'trustedOrigins'>;
 
@@ -180,6 +182,7 @@ export const createAuth = (
     ],
 
     advanced: {
+      ipAddress: { ipAddressHeaders: [AUTH_CLIENT_IP_HEADER] },
       // The session name carries its prefix; enforce Secure on every cookie via attributes.
       useSecureCookies: false,
       defaultCookieAttributes: { secure: true },

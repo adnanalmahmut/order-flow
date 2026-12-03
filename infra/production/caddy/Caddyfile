@@ -1,0 +1,103 @@
+(cloudflare_trust_dns-only) {
+}
+
+(cloudflare_trust_proxied) {
+	trusted_proxies static {$ORDERFLOW_CLOUDFLARE_PROXY_RANGES}
+	trusted_proxies_strict
+	client_ip_headers CF-Connecting-IP
+}
+
+(cloudflare_ingress_dns-only) {
+}
+
+(cloudflare_ingress_proxied) {
+	@direct_origin not remote_ip {$ORDERFLOW_CLOUDFLARE_PROXY_RANGES}
+	respond @direct_origin 403
+}
+
+{
+	admin off
+	skip_install_trust
+
+	# Access logs below record error statuses without the raw request.
+	log {
+		exclude http.log.error
+	}
+
+	servers {
+		protocols h1 h2
+		strict_sni_host on
+		timeouts {
+			read_header 5s
+			read_body 15s
+			write 35s
+			idle 60s
+		}
+		import cloudflare_trust_{$ORDERFLOW_CLOUDFLARE_MODE:dns-only}
+	}
+}
+
+{$ORDERFLOW_PUBLIC_HOST} {
+	tls {
+		issuer {$ORDERFLOW_TLS_ISSUER:acme}
+	}
+
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri delete
+				request>host delete
+				request>headers delete
+				request>tls delete
+				resp_headers delete
+			}
+		}
+	}
+
+	route {
+		import cloudflare_ingress_{$ORDERFLOW_CLOUDFLARE_MODE:dns-only}
+
+		@declared_body_too_large expression `{http.request.header.Content-Length} != "" && int({http.request.header.Content-Length}) > 102400`
+		respond @declared_body_too_large 413
+		request_body {
+			max_size 102400
+		}
+
+		# Reading the bounded body here lets Caddy return 413 before proxying
+		# a request whose length was unknown. The placeholder restores the bytes.
+		@bounded_body vars_regexp {http.request.body} ^
+		reverse_proxy @bounded_body api-proxy-1:4000 api-proxy-2:4000 {
+			lb_policy round_robin
+			health_uri /api/health/ready
+			health_status 200
+			health_interval 5s
+			health_timeout 2s
+			fail_duration 10s
+			max_fails 1
+
+			header_up Host {$ORDERFLOW_PUBLIC_HOST}
+			header_up X-Forwarded-Host {$ORDERFLOW_PUBLIC_HOST}
+			header_up X-Forwarded-Proto https
+			header_up X-Forwarded-For {client_ip}
+			header_up -Forwarded
+			header_up -X-Forwarded-Port
+			header_up -X-Real-IP
+			header_up -True-Client-IP
+			header_up -CF-Connecting-IP
+			header_up -X-OrderFlow-Auth-Client-IP
+
+			# Disable proxy retries and transport replays on reused connections.
+			lb_retries 0
+			transport http {
+				versions 1.1
+				keepalive off
+				dial_timeout 2s
+				response_header_timeout 20s
+				read_timeout 25s
+				write_timeout 20s
+			}
+		}
+	}
+}
