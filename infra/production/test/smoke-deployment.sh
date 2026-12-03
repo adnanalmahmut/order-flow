@@ -69,8 +69,13 @@ next_migrator=$(publish "$candidate_migrator" "$repo/orderflow-migrator:candidat
 broken_app=$(publish orderflow-rehearsal-app:broken "$repo/orderflow-application:broken")
 
 # The deployment checkout: an independent clone at the release revision.
-git clone --quiet --shared --no-checkout "$repo_root" "$work/checkout"
-git -C "$work/checkout" -c advice.detachedHead=false checkout --quiet --detach "$revision"
+# Mounted configuration must stay readable by container users, as in /srv/orderflow.
+(
+  umask 022
+  git clone --quiet --shared --no-checkout "$repo_root" "$work/checkout"
+  git -C "$work/checkout" -c advice.detachedHead=false checkout --quiet --detach "$revision"
+)
+chmod 0755 "$work"
 
 fixtures="$work/secrets"
 install -d "$fixtures" "$work/state" "$work/caddy/caddy/pki/authorities/local"
