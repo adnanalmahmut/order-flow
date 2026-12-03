@@ -4,7 +4,7 @@ The `application` target in [the production Dockerfile](../../infra/production/d
 builds the API and worker from the same commit. Its command is `api` by
 default. Pass `worker` for the background runtime or `operator` followed by
 a messaging CLI command. The `migrator` target uses the matching Drizzle ORM
-and SQL migrations. Supply its database URL as `MIGRATION_DATABASE_URL`
+and SQL migrations. Supply its database URL through `MIGRATION_DATABASE_URL_FILE`
 using a dedicated migration identity and run it once per deployment.
 
 Both images run as UID and GID 1000 under Tini. Use a read-only root
@@ -23,7 +23,8 @@ The build sets the OpenTelemetry `service.version` to the OCI version.
 Use the [production](../../infra/production/.env.production.example)
 or [staging](../../infra/production/.env.staging.example) configuration
 as a reference. Generate separate Better Auth secrets with
-`openssl rand -hex 32` and store them in protected host-side configuration.
+`openssl rand -hex 32` and mount them with the other
+[deployment secrets](secrets.md).
 Set the HTTPS API URL and only the HTTPS origins that may call the service.
 Session cookies use the `__Host-` prefix, Secure, and a host-only scope.
 Use separate endpoints for application Redis and queue Redis.
@@ -37,6 +38,6 @@ explicitly and configure the collector endpoint when enabled. Keep
 
 The [runtime rehearsal](../../infra/production/test/smoke-runtime.sh) uses
 local disposable PostgreSQL and two Redis databases on a private Docker
-network. It verifies account sign-up through the Resend transport using a test-only
-fetch stub on that private network. External mail and payment delivery
-require separate verification.
+network. It verifies sign-up, email verification and password reset through
+the Resend transport using a test-only fetch stub. See the
+[provider checks](integrations.md) for live service prerequisites.

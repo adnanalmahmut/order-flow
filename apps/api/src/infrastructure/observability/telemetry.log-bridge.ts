@@ -128,7 +128,10 @@ function activeRoute(): string | undefined {
  * write, so `context.active()` is the caller's context and the record carries
  * the same trace/span IDs that the mixin wrote into the stdout line.
  */
-export function createPinoLogBridge(logger: Logger): (line: string) => void {
+export function createPinoLogBridge(
+  logger: Logger,
+  strict = false,
+): (line: string) => void {
   return (line: string) => {
     let entry: Record<string, unknown>;
     try {
@@ -141,14 +144,16 @@ export function createPinoLogBridge(logger: Logger): (line: string) => void {
     ] ?? [SeverityNumber.UNSPECIFIED, 'UNSPECIFIED'];
 
     const attributes: AnyValueMap = {};
-    for (const [key, kind] of EXPORTED_FIELDS) {
-      if (key in entry) field(attributes, key, kind, entry[key]);
+    if (!strict) {
+      for (const [key, kind] of EXPORTED_FIELDS) {
+        if (key in entry) field(attributes, key, kind, entry[key]);
+      }
     }
 
     const req = entry.req as Record<string, unknown> | undefined;
     const res = entry.res as Record<string, unknown> | undefined;
     const err = entry.err as Record<string, unknown> | undefined;
-    if (req && typeof req === 'object') {
+    if (!strict && req && typeof req === 'object') {
       // The raw URL is never exported: only the matched route template.
       const method = conformValue('classification', req.method);
       if (method !== undefined) attributes['http.request.method'] = method;
@@ -158,7 +163,7 @@ export function createPinoLogBridge(logger: Logger): (line: string) => void {
     if (res && typeof res === 'object') {
       field(attributes, 'http.response.status_code', 'number', res.statusCode);
     }
-    if (err && typeof err === 'object') {
+    if (!strict && err && typeof err === 'object') {
       // Error class and code only; messages and stacks stay on stdout.
       attributes['error.type'] =
         (conformValue('token', err.code) as string | undefined) ??
@@ -166,11 +171,17 @@ export function createPinoLogBridge(logger: Logger): (line: string) => void {
         OTHER;
     }
 
+    const message = typeof entry.msg === 'string' ? entry.msg : '';
+    const body = strict
+      ? req && PINO_HTTP_BODIES.has(message)
+        ? message
+        : 'OrderFlow application event'
+      : exportedBody(entry);
     logger.emit({
       timestamp: typeof entry.time === 'number' ? entry.time : Date.now(),
       severityNumber,
       severityText,
-      body: exportedBody(entry),
+      body,
       attributes,
       context: context.active(),
     });

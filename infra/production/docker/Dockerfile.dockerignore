@@ -19,6 +19,7 @@
 !infra/production/docker/runtime.mjs
 !infra/production/docker/runtime-config.mjs
 !infra/production/docker/migrate.mjs
+!infra/production/docker/secret-files.mjs
 **/*.spec.ts
 **/*.test.ts
 **/.env*

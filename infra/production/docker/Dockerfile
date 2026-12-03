@@ -41,6 +41,7 @@ COPY --from=prod-deps /workspace/node_modules /workspace/node_modules
 COPY --from=prod-deps /workspace/apps/api/node_modules ./node_modules
 COPY apps/api/package.json ./package.json
 COPY apps/api/drizzle ./drizzle
+COPY infra/production/docker/secret-files.mjs ./secret-files.mjs
 USER 1000:1000
 ENTRYPOINT ["/sbin/tini", "--", "node"]
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=OrderFlow encrypted logical PostgreSQL backup
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/orderflow/logical-backup.conf
+ExecStart=/usr/bin/bash /srv/orderflow/infra/production/backup/logical/backup.sh
+TimeoutStartSec=70min
+UMask=0077
+NoNewPrivileges=true

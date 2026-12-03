@@ -1,0 +1,176 @@
+extensions:
+  basicauth/grafana_cloud:
+    client_auth:
+      username_file: /run/secrets/grafana_instance_id
+      password_file: /run/secrets/grafana_otlp_token
+
+receivers:
+  http_check:
+    collection_interval: 30s
+    targets:
+      - endpoint: https://${env:ORDERFLOW_PUBLIC_HOST}/api/health/ready
+        timeout: 5s
+    metrics:
+      httpcheck.error:
+        enabled: false
+      httpcheck.tls.cert_remaining:
+        enabled: true
+  postgresql:
+    endpoint: ${env:ORDERFLOW_MONITOR_POSTGRES_ENDPOINT}
+    username: orderflow_monitor
+    password: ${file:/run/secrets/postgres_monitor_password}
+    connect_database: ${env:ORDERFLOW_MONITOR_POSTGRES_DATABASE}
+    databases: ["${env:ORDERFLOW_MONITOR_POSTGRES_DATABASE}"]
+    collection_interval: 30s
+    connection_pool:
+      max_open: 2
+      max_idle: 1
+    # PostgreSQL traffic traverses WireGuard or the internal single-host network.
+    tls:
+      insecure: true
+    metrics:
+      postgresql.deadlocks:
+        enabled: true
+    events:
+      db.server.query_sample:
+        enabled: false
+      db.server.top_query:
+        enabled: false
+      db.server.query_plan:
+        enabled: false
+  redis/application:
+    endpoint: app-redis:6379
+    password: ${file:/run/secrets/app_redis_password}
+    collection_interval: 30s
+    metrics:
+      redis.maxmemory:
+        enabled: true
+  redis/queue:
+    endpoint: queue-redis:6379
+    password: ${file:/run/secrets/queue_redis_password}
+    collection_interval: 30s
+    metrics:
+      redis.maxmemory:
+        enabled: true
+  prometheus/hosts:
+    config:
+      global:
+        scrape_interval: 30s
+        scrape_timeout: 5s
+      scrape_configs:
+        - job_name: orderflow-hosts
+          sample_limit: 1000
+          label_limit: 20
+          body_size_limit: 2MB
+          static_configs:
+            - targets: ["${env:ORDERFLOW_MONITOR_APP_NODE_EXPORTER}"]
+              labels:
+                instance: app-host
+            - targets: ["${env:ORDERFLOW_MONITOR_DATABASE_NODE_EXPORTER}"]
+              labels:
+                instance: database-host
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: 'node_cpu_seconds_total|node_memory_(MemTotal|MemAvailable)_bytes|node_filesystem_(avail|size)_bytes|node_textfile_(mtime_seconds|scrape_error)|orderflow_pgbackrest_(backup_age_seconds|repository_healthy|metrics_collection_success)|orderflow_postgres_wal_archive_(pending_segments|oldest_pending_seconds|failed_total|last_(success|failure)_timestamp_seconds)|orderflow_logical_(backup|restore)_last_(success_timestamp|duration)_seconds'
+              action: keep
+            - source_labels: [__name__, file]
+              regex: 'node_textfile_mtime_seconds;.*/(orderflow_pgbackrest|orderflow_logical_backup|orderflow_logical_restore)\.prom'
+              target_label: backup_report
+              replacement: '$${1}'
+            - source_labels: [__name__, backup_report]
+              regex: 'node_textfile_mtime_seconds;'
+              action: drop
+            - source_labels: [__name__, mountpoint]
+              regex: 'node_filesystem_.*;/(?:|var/lib/postgresql|var/lib/pgbackrest|var/lib/orderflow)'
+              target_label: orderflow_filesystem
+              replacement: 'monitored'
+            - source_labels: [__name__, orderflow_filesystem]
+              regex: 'node_filesystem_.*;'
+              action: drop
+            - regex: '__name__|job|instance|cpu|mode|mountpoint|repository|backup_report'
+              action: labelkeep
+
+processors:
+  resource/postgresql:
+    attributes:
+      - key: service.name
+        value: orderflow-postgresql
+        action: upsert
+  resource/redis_application:
+    attributes:
+      - key: service.name
+        value: orderflow-redis-application
+        action: upsert
+  resource/redis_queue:
+    attributes:
+      - key: service.name
+        value: orderflow-redis-queue
+        action: upsert
+  resource/availability:
+    attributes:
+      - key: service.name
+        value: orderflow-availability
+        action: upsert
+  filter/infrastructure:
+    error_mode: propagate
+    metric_conditions:
+      - 'not IsMatch(metric.name, "^(postgresql\\.(backends|db_size|commits|rollbacks|deadlocks|connection\\.max)|redis\\.(clients\\.(blocked|connected)|memory\\.(used|rss)|maxmemory|keys\\.evicted|connections\\.rejected|uptime)|httpcheck\\.(status|duration|tls\\.cert_remaining)|node_.+|orderflow_pgbackrest_.+|orderflow_postgres_wal_archive_.+|orderflow_logical_.+|up|scrape_samples_(scraped|post_metric_relabeling))$")'
+  transform/infrastructure:
+    error_mode: propagate
+    metric_statements:
+      - context: resource
+        statements:
+          - 'keep_keys(resource.attributes, ["service.name", "service.instance.id"])'
+      - context: scope
+        statements:
+          - 'keep_keys(scope.attributes, [])'
+      - context: datapoint
+        statements:
+          - 'keep_keys(datapoint.attributes, ["cpu", "mode", "mountpoint", "repository", "backup_report", "http.status_class"])'
+
+exporters:
+  otlp_http/grafana_cloud:
+    endpoint: https://${env:ORDERFLOW_GRAFANA_OTLP_HOST}/otlp
+    compression: gzip
+    timeout: 8s
+    auth:
+      authenticator: basicauth/grafana_cloud
+    sending_queue:
+      enabled: true
+      queue_size: 32
+      num_consumers: 2
+    retry_on_failure:
+      enabled: true
+      initial_interval: 2s
+      max_interval: 10s
+      max_elapsed_time: 30s
+
+service:
+  extensions: [health_check, basicauth/grafana_cloud]
+  pipelines:
+    traces:
+      exporters: [otlp_http/grafana_cloud]
+    metrics:
+      exporters: [otlp_http/grafana_cloud]
+    logs:
+      exporters: [otlp_http/grafana_cloud]
+    metrics/hosts:
+      receivers: [prometheus/hosts]
+      processors: [memory_limiter, filter/infrastructure, transform/infrastructure, batch]
+      exporters: [otlp_http/grafana_cloud]
+    metrics/postgresql:
+      receivers: [postgresql]
+      processors: [memory_limiter, resource/postgresql, filter/infrastructure, transform/infrastructure, batch]
+      exporters: [otlp_http/grafana_cloud]
+    metrics/redis_application:
+      receivers: [redis/application]
+      processors: [memory_limiter, resource/redis_application, filter/infrastructure, transform/infrastructure, batch]
+      exporters: [otlp_http/grafana_cloud]
+    metrics/redis_queue:
+      receivers: [redis/queue]
+      processors: [memory_limiter, resource/redis_queue, filter/infrastructure, transform/infrastructure, batch]
+      exporters: [otlp_http/grafana_cloud]
+    metrics/availability:
+      receivers: [http_check]
+      processors: [memory_limiter, resource/availability, filter/infrastructure, transform/infrastructure, batch]
+      exporters: [otlp_http/grafana_cloud]

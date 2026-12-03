@@ -1,0 +1,37 @@
+# Add this file explicitly to opt into Grafana Cloud export.
+services:
+  collector:
+    command:
+      - --config=/etc/otelcol-contrib/config.yaml
+      - --config=/etc/otelcol-contrib/grafana-cloud.yaml
+    networks: [private, observability-egress]
+    group_add: ["1000"]
+    environment:
+      ORDERFLOW_PUBLIC_HOST: ${ORDERFLOW_PUBLIC_HOST:?Set the API hostname}
+      ORDERFLOW_GRAFANA_OTLP_HOST: ${ORDERFLOW_GRAFANA_OTLP_HOST:?Set the Grafana Cloud OTLP hostname}
+      ORDERFLOW_MONITOR_POSTGRES_ENDPOINT: ${ORDERFLOW_MONITOR_POSTGRES_ENDPOINT:-10.77.0.1:5432}
+      ORDERFLOW_MONITOR_POSTGRES_DATABASE: ${ORDERFLOW_MONITOR_POSTGRES_DATABASE:-orderflow}
+      ORDERFLOW_MONITOR_APP_NODE_EXPORTER: ${ORDERFLOW_MONITOR_APP_NODE_EXPORTER:-10.77.0.2:9100}
+      ORDERFLOW_MONITOR_DATABASE_NODE_EXPORTER: ${ORDERFLOW_MONITOR_DATABASE_NODE_EXPORTER:-10.77.0.1:9100}
+    volumes:
+      - ./collector/grafana-cloud.yaml:/etc/otelcol-contrib/grafana-cloud.yaml:ro
+    secrets:
+      - grafana_instance_id
+      - grafana_otlp_token
+      - postgres_monitor_password
+      - app_redis_password
+      - queue_redis_password
+
+networks:
+  observability-egress:
+    ipam:
+      config:
+        - subnet: ${ORDERFLOW_MONITOR_EGRESS_SUBNET:-172.30.63.0/29}
+
+secrets:
+  grafana_instance_id:
+    file: ${ORDERFLOW_GRAFANA_INSTANCE_ID_FILE:-/etc/orderflow/secrets/grafana_instance_id}
+  grafana_otlp_token:
+    file: ${ORDERFLOW_GRAFANA_OTLP_TOKEN_FILE:-/etc/orderflow/secrets/grafana_otlp_token}
+  postgres_monitor_password:
+    file: ${ORDERFLOW_POSTGRES_MONITOR_PASSWORD_FILE:-/etc/orderflow/secrets/postgres_monitor_password}

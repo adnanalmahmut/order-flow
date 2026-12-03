@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: ${ORDERFLOW_PGBACKREST_IMAGE:-orderflow-postgres-pgbackrest:pg17-2.58.0}
+    build:
+      context: ../backup/physical
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/orderflow/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-64}
+      - -c
+      - reserved_connections=5
+      - -c
+      - superuser_reserved_connections=3
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_timeout=60s
+      - -c
+      - archive_command=timeout -k 5 45 /usr/local/bin/orderflow-pgbackrest archive-push "%p"
+    environment:
+      # pgBackRest gives environment options precedence over the config file.
+      PGBACKREST_REPO1_RETENTION_FULL: ${ORDERFLOW_PGBACKREST_RETENTION_DAYS:-14}
+      PGBACKREST_REPO1_RETENTION_HISTORY: ${ORDERFLOW_PGBACKREST_RETENTION_DAYS:-14}
+    volumes:
+      - type: bind
+        source: ${ORDERFLOW_PGBACKREST_REPO_DIR:-/srv/orderflow/pgbackrest}
+        target: /var/lib/pgbackrest
+        bind:
+          create_host_path: false
+    secrets:
+      - pgbackrest_repo1_cipher_pass
+
+secrets:
+  pgbackrest_repo1_cipher_pass:
+    file: ${ORDERFLOW_PGBACKREST_REPO1_CIPHER_FILE:-/etc/orderflow/secrets/pgbackrest_repo1_cipher_pass}

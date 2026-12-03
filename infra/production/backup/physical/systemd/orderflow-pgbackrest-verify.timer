@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly OrderFlow PostgreSQL physical repository integrity check
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 UTC
+Persistent=true
+Unit=orderflow-pgbackrest@verify.service
+
+[Install]
+WantedBy=timers.target

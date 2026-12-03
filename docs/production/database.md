@@ -48,8 +48,8 @@ bash infra/production/database/bootstrap.sh prepare /etc/orderflow/secrets -- \
   -f infra/production/database/compose.yaml
 ```
 
-Set `MIGRATION_DATABASE_URL` in the migrator's protected deployment
-configuration to the `orderflow` database at `10.77.0.1:5432` with
+Write the migration URL to the protected `migration_database_url` file.
+Use the `orderflow` database at `10.77.0.1:5432` with
 `orderflow_migrator` and its password. Run the one-shot migration service from
 the application VPS. Once it finishes, apply the remaining grants on the
 database VPS before starting the API or workers.
@@ -68,7 +68,7 @@ version. Both bootstrap steps are repeatable. The prepare step sets all four
 login passwords from the files, so plan client credential changes before
 using it for rotation.
 
-Set `DATABASE_URL` in the protected API and worker configuration to the same
+Write the runtime URL to the protected `database_url` file. Use the same
 database with `orderflow_runtime` and its password. Give the application
 processes only that credential. Configure backup and monitoring clients
 independently. For the single-host profile, use `postgres:5432` in all client
@@ -82,7 +82,7 @@ Use `sslmode=verify-full` with the provider CA for external PostgreSQL over TLS.
 | WireGuard   | `postgresql://orderflow_runtime:replace@10.77.0.1:5432/orderflow?sslmode=disable` |
 | Single host | `postgresql://orderflow_runtime:replace@postgres:5432/orderflow?sslmode=disable`  |
 
-Use the matching migration identity and password for `MIGRATION_DATABASE_URL`.
+Use the matching migration identity and password in `migration_database_url`.
 For staging, use a dedicated database service or cluster and separate secrets.
 The supplied single-host profile uses the database name `orderflow` in each
 isolated Compose project.
