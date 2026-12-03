@@ -153,7 +153,8 @@ jobs:
           jq -n --arg version "$VERSION" --arg revision "$GITHUB_SHA" \
             --arg application "$APPLICATION_REF" --arg migrator "$MIGRATOR_REF" \
             --argjson attested "$ATTESTED" \
-            '{version: $version, revision: $revision, application: $application, migrator: $migrator, attested: $attested}' \
+            --argjson run_id "$GITHUB_RUN_ID" --argjson run_attempt "$GITHUB_RUN_ATTEMPT" \
+            '{version: $version, revision: $revision, application: $application, migrator: $migrator, attested: $attested, run_id: $run_id, run_attempt: $run_attempt}' \
             > "$RUNNER_TEMP/release/release.json"
           {
             echo "### OrderFlow $VERSION"

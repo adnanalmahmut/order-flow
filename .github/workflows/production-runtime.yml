@@ -16,7 +16,7 @@ jobs:
   runtime:
     name: Production Images & Configuration
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
