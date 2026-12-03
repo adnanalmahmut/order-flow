@@ -1,0 +1,217 @@
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: *logging
+
+x-app: &app
+  <<: *hardened
+  image: ${ORDERFLOW_APP_IMAGE:?Set an application image reference}
+  env_file: ${ORDERFLOW_RUNTIME_ENV_FILE:-/etc/orderflow/runtime.env}
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+  networks: [private, egress]
+  restart: unless-stopped
+  stop_grace_period: 25s
+  depends_on:
+    app-redis:
+      condition: service_healthy
+    queue-redis:
+      condition: service_healthy
+
+x-api: &api
+  <<: *app
+  command: [api]
+  environment:
+    PORT: "4000"
+    DATABASE_POOL_MAX: ${ORDERFLOW_API_POOL_MAX:-12}
+    HTTP_TRUSTED_PROXY_ADDRESSES: ${ORDERFLOW_CADDY_PRIVATE_IP:-172.30.61.2}
+  cpus: ${ORDERFLOW_API_CPUS:-1.0}
+  mem_limit: ${ORDERFLOW_API_MEMORY:-512m}
+  healthcheck:
+    test: [CMD, node, -e, "fetch('http://127.0.0.1:4000/api/health/ready',{signal:AbortSignal.timeout(1500)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+    interval: 5s
+    timeout: 3s
+    start_period: 20s
+    retries: 5
+
+x-worker: &worker
+  <<: *app
+  command: [worker]
+  environment:
+    WORKER_DATABASE_POOL_MAX: ${ORDERFLOW_WORKER_POOL_MAX:-8}
+    WORKER_SHUTDOWN_TIMEOUT_MS: "15000"
+    QUEUE_CONCURRENCY: ${ORDERFLOW_WORKER_CONCURRENCY:-5}
+    ORDERFLOW_WORKER_HEARTBEAT_FILE: /tmp/orderflow-worker.heartbeat
+  cpus: ${ORDERFLOW_WORKER_CPUS:-0.5}
+  mem_limit: ${ORDERFLOW_WORKER_MEMORY:-512m}
+  healthcheck:
+    test: [CMD, node, -e, "try{if(Date.now()-require('fs').statSync('/tmp/orderflow-worker.heartbeat').mtimeMs>15000)process.exitCode=1}catch{process.exitCode=1}"]
+    interval: 5s
+    timeout: 3s
+    start_period: 20s
+    retries: 3
+
+x-redis: &redis
+  <<: *hardened
+  image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+  user: "999:1000"
+  entrypoint: [/bin/sh, /etc/orderflow/start-redis.sh]
+  command: []
+  networks: [private]
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777
+  restart: unless-stopped
+  stop_grace_period: 20s
+  healthcheck:
+    test: [CMD-SHELL, 'REDISCLI_AUTH=$$(cat /run/secrets/redis_password) redis-cli --raw ping | grep -qx PONG']
+    interval: 5s
+    timeout: 3s
+    start_period: 10s
+    retries: 5
+
+services:
+  caddy:
+    <<: *hardened
+    image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      ORDERFLOW_PUBLIC_HOST: ${ORDERFLOW_PUBLIC_HOST:?Set the API hostname}
+      ORDERFLOW_TLS_ISSUER: ${ORDERFLOW_TLS_ISSUER:-acme}
+      ORDERFLOW_CLOUDFLARE_MODE: ${ORDERFLOW_CLOUDFLARE_MODE:-dns-only}
+      ORDERFLOW_CLOUDFLARE_PROXY_RANGES: ${ORDERFLOW_CLOUDFLARE_PROXY_RANGES:-}
+    depends_on:
+      api-1:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+    ports:
+      - "${ORDERFLOW_PUBLIC_BIND_IP:-0.0.0.0}:80:80"
+      - "${ORDERFLOW_PUBLIC_BIND_IP:-0.0.0.0}:443:443"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
+    networks:
+      egress: {}
+      proxy:
+        ipv4_address: ${ORDERFLOW_CADDY_PRIVATE_IP:-172.30.61.2}
+    cpus: ${ORDERFLOW_CADDY_CPUS:-0.5}
+    mem_limit: ${ORDERFLOW_CADDY_MEMORY:-256m}
+    restart: unless-stopped
+    stop_grace_period: 25s
+
+  api-1:
+    <<: *api
+    networks:
+      proxy:
+        aliases: [api-proxy-1]
+      private: {}
+      egress: {}
+
+  api-2:
+    <<: *api
+    networks:
+      proxy:
+        aliases: [api-proxy-2]
+      private: {}
+      egress: {}
+
+  worker-1:
+    <<: *worker
+
+  worker-2:
+    <<: *worker
+
+  app-redis:
+    <<: *redis
+    environment:
+      REDIS_MAXMEMORY: ${ORDERFLOW_APP_REDIS_MAXMEMORY:-128mb}
+    volumes:
+      - ./redis/start.sh:/etc/orderflow/start-redis.sh:ro
+      - app_redis_data:/data
+    secrets:
+      - source: app_redis_password
+        target: redis_password
+    cpus: ${ORDERFLOW_APP_REDIS_CPUS:-0.5}
+    mem_limit: ${ORDERFLOW_APP_REDIS_MEMORY:-256m}
+
+  queue-redis:
+    <<: *redis
+    environment:
+      REDIS_MAXMEMORY: ${ORDERFLOW_QUEUE_REDIS_MAXMEMORY:-256mb}
+    volumes:
+      - ./redis/start.sh:/etc/orderflow/start-redis.sh:ro
+      - queue_redis_data:/data
+    secrets:
+      - source: queue_redis_password
+        target: redis_password
+    cpus: ${ORDERFLOW_QUEUE_REDIS_CPUS:-0.5}
+    mem_limit: ${ORDERFLOW_QUEUE_REDIS_MEMORY:-512m}
+
+  collector:
+    <<: *hardened
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+    command: [--config=/etc/otelcol-contrib/config.yaml]
+    volumes:
+      - ./collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks: [private]
+    cpus: ${ORDERFLOW_COLLECTOR_CPUS:-0.5}
+    mem_limit: ${ORDERFLOW_COLLECTOR_MEMORY:-192m}
+    restart: unless-stopped
+    stop_grace_period: 20s
+
+  migrate:
+    <<: *hardened
+    image: ${ORDERFLOW_MIGRATOR_IMAGE:?Set a migration image reference}
+    profiles: [migrate]
+    env_file: ${ORDERFLOW_MIGRATOR_ENV_FILE:-/etc/orderflow/migrator.env}
+    networks: [private, egress]
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
+    mem_limit: 256m
+    cpus: 0.5
+    restart: "no"
+    stop_grace_period: 20s
+
+  postgres:
+    extends:
+      file: ./database/compose.base.yaml
+      service: postgres
+    profiles: [database]
+    networks: [private]
+    logging: *logging
+
+networks:
+  egress: {}
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${ORDERFLOW_PROXY_SUBNET:-172.30.61.0/24}
+          ip_range: ${ORDERFLOW_PROXY_DYNAMIC_RANGE:-172.30.61.128/25}
+  private:
+    internal: true
+
+secrets:
+  app_redis_password:
+    file: ${ORDERFLOW_APP_REDIS_PASSWORD_FILE:-/etc/orderflow/secrets/app_redis_password}
+  queue_redis_password:
+    file: ${ORDERFLOW_QUEUE_REDIS_PASSWORD_FILE:-/etc/orderflow/secrets/queue_redis_password}
+  postgres_admin_password:
+    file: ${POSTGRES_ADMIN_PASSWORD_FILE:-/etc/orderflow/secrets/postgres_admin_password}
+
+volumes:
+  caddy_data: {}
+  caddy_config: {}
+  app_redis_data: {}
+  queue_redis_data: {}
+  postgres_data: {}

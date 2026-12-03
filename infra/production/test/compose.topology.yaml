@@ -1,0 +1,41 @@
+x-api-test: &api-test
+  environment:
+    NODE_OPTIONS: --import=/test/resend-stub.mjs
+  volumes:
+    - ./test/resend-stub.mjs:/test/resend-stub.mjs:ro
+
+services:
+  api-1:
+    <<: *api-test
+  api-2:
+    <<: *api-test
+  caddy:
+    ports: !reset []
+    volumes: !override
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - /data:rw,nosuid,nodev,noexec,size=16m
+      - /config:rw,nosuid,nodev,noexec,size=16m
+    networks:
+      proxy:
+        aliases:
+          - api.example.test
+  postgres:
+    volumes: !override
+      - ./database/pg_hba.local.conf:/etc/orderflow/pg_hba.conf:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+  app-redis:
+    volumes: !override
+      - ./redis/start.sh:/etc/orderflow/start-redis.sh:ro
+    tmpfs:
+      - /data:rw,nosuid,nodev,noexec,size=32m,uid=999,gid=1000
+  queue-redis:
+    volumes: !override
+      - ./redis/start.sh:/etc/orderflow/start-redis.sh:ro
+    tmpfs:
+      - /data:rw,nosuid,nodev,noexec,size=32m,uid=999,gid=1000
+
+networks:
+  egress:
+    internal: true
