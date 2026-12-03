@@ -167,3 +167,31 @@ targets and dedicated volumes remain available for evidence collection.
 ORDERFLOW_REHEARSAL_MIGRATOR_IMAGE=orderflow-migrator:rehearsal \
   bash infra/production/backup/logical/rehearse.sh
 ```
+
+## Recovery objectives
+
+Proposed objectives for the small single-host deployment, not yet
+demonstrated at production scale:
+
+| Objective | Target       | Basis                                                                                                                |
+| --------- | ------------ | -------------------------------------------------------------------------------------------------------------------- |
+| RPO       | ≤ 15 minutes | WAL archived to pgBackRest with `archive_timeout=60s`; alert when WAL waits longer than 2 minutes                    |
+| RTO       | ≤ 2 hours    | Isolated PITR or logical restore, validation, payment reconciliation and cutover by an operator following this guide |
+
+The RPO holds only while archiving succeeds and the repository survives the
+incident. Loss of the host and its local repository falls back to the off-host
+R2 repository or the last replicated logical bundle. The RTO excludes provider
+reconciliation that needs external parties.
+
+Measured on December 3, 2026 with the repository rehearsals on a 4-CPU
+workstation and a small synthetic dataset:
+
+| Rehearsal                                      | Measurement                                      |
+| ---------------------------------------------- | ------------------------------------------------ |
+| Physical PITR, retained commit to archived WAL | 59.6 s (bounded by `archive_timeout`)            |
+| Physical PITR, restore start to validated data | 1.4 s                                            |
+| Logical backup and isolated restore            | 1–3 s backup, 5–7 s restore including validation |
+
+These timings show the mechanisms work. They do not predict recovery time for
+a real database size, disk or network path; measure a restore of the actual
+deployment's backup before relying on the RTO.

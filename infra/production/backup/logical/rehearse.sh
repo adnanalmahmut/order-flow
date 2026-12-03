@@ -17,6 +17,13 @@ cleanup() {
   for file in age.identity pgpass; do
     [[ ! -f "$scratch/$file" ]] || unlink -- "$scratch/$file"
   done
+  # A leaked network keeps its auto-assigned subnet and can collide with the
+  # fixed production subnets. The source container is removed asynchronously.
+  for _ in {1..20}; do
+    docker network rm "$network" >/dev/null 2>&1 && break
+    docker network inspect "$network" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
 }
 trap cleanup EXIT
 trap 'printf "Logical rehearsal failed at line %s\n" "$LINENO" >&2' ERR
