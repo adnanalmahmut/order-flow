@@ -450,6 +450,19 @@ grep -q "rollback-refused candidate=$broken_app" "$work/state/history.log"
 [[ "$(api -o /dev/null -w '%{http_code}' "https://api.example.test:$https_port/api/health/live" || true)" != 200 ]]
 echo 'APIs and workers stayed stopped; the earlier release was not restarted on the breaking schema'
 
+step 'Consecutive failed deployments keep the application held'
+# M3 is already applied, so nothing is pending: the rollback guard must still
+# refuse to restart the recorded release on the breaking schema.
+refuse 'second failed rolling deployment after a breaking migration' 'ROLLBACK REFUSED' \
+  deploy rehearsal rolling "$broken_app" "$migrator_m123"
+app_stopped
+refuse 'third failed maintenance deployment after a breaking migration' 'ROLLBACK REFUSED' \
+  deploy rehearsal maintenance "$broken_app" "$migrator_m123"
+app_stopped
+[[ "$(grep -c "rollback-refused candidate=$broken_app" "$work/state/history.log")" == 3 ]]
+[[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$next_app" ]]
+echo 'APIs and workers stayed stopped after consecutive failed deployments on the breaking schema'
+
 step 'Forward fix with the maintenance strategy'
 "${controller[@]}" deploy rehearsal maintenance "$fix_app" "$migrator_m123"
 expect_images "$fix_app"
