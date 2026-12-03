@@ -1,8 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { REPO_ROOT } from '../lib/env.mjs';
-import { probeHealthOnce, runChaosExperiment } from '../lib/chaos.mjs';
-import { runK6Scenario } from '../scripts/run-k6.mjs';
+import {
+  createChaosK6WorkloadStarter,
+  probeHealthOnce,
+  runChaosExperiment,
+} from '../lib/chaos.mjs';
 
 function getServiceContainerIds(composeArgs, env, service) {
   const raw = execFileSync(
@@ -144,9 +148,20 @@ export const apiGracefulSingleFailureSpec = {
     scenario: 'mixed-commerce',
     rate: 12,
     warmupDuration: '2s',
-    measureDuration: '10s',
+    measureDuration: '22s',
     vus: 6,
     maxVUs: 12,
+  },
+  workloadPolicy: {
+    mode: 'allow_expected_during_disruption',
+    allowedFailureKinds: ['http_502', 'http_504', 'network_error'],
+    allowedFailureRoutes: ['*'],
+    inFlightDrainGraceMs: 2_500,
+    allowDroppedIterationsDuringFault: true,
+    minPreFaultRequests: 8,
+    minFaultActiveRequests: 5,
+    minPostRecoveryRequests: 10,
+    minPostRecoveryWorkflows: 3,
   },
   target: {
     component: 'perf-api',
@@ -164,7 +179,6 @@ export const apiGracefulSingleFailureSpec = {
     signal: 'SIGTERM',
     preFaultDelayMs: 4_500,
     durationMs: 4_000,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Gracefully stop perf-api replica 1 via docker stop under mixed-commerce traffic, then start it again.',
   },
@@ -190,12 +204,15 @@ export const apiAbruptSingleFailureSpec = {
   id: 'api-abrupt-single-loss',
   hypothesis:
     'Abruptly killing one API replica with SIGKILL behind Nginx under traffic produces bounded connection errors without proxy-replaying unsafe POSTs; stable idempotency keys safely resolve ambiguous outcomes and replica restart restores full capacity.',
+  workloadPolicy: {
+    ...apiGracefulSingleFailureSpec.workloadPolicy,
+    allowDroppedIterationsDuringFault: true,
+  },
   fault: {
     kind: 'container_kill_single',
     signal: 'SIGKILL',
     preFaultDelayMs: 4_500,
     durationMs: 2_000,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Abruptly kill perf-api replica 1 via SIGKILL under mixed-commerce traffic, test stable Idempotency-Key replay, then restart.',
   },
@@ -210,16 +227,26 @@ export const apiTotalOutageSpec = {
     scenario: 'mixed-commerce',
     rate: 8,
     warmupDuration: '2s',
-    measureDuration: '10s',
+    measureDuration: '22s',
     vus: 4,
     maxVUs: 8,
+  },
+  workloadPolicy: {
+    mode: 'allow_expected_during_disruption',
+    allowedFailureKinds: ['http_502', 'http_504', 'network_error'],
+    allowedFailureRoutes: ['*'],
+    inFlightDrainGraceMs: 2_500,
+    allowDroppedIterationsDuringFault: true,
+    minPreFaultRequests: 5,
+    minFaultActiveRequests: 5,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 2,
   },
   fault: {
     kind: 'container_stop_all',
     signal: 'SIGTERM',
     preFaultDelayMs: 4_500,
     durationMs: 3_000,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Stop all perf-api replicas temporarily after steady traffic, verify 502 readiness, then restart all replicas.',
   },
@@ -228,6 +255,12 @@ export const apiTotalOutageSpec = {
 
 function makeApiFailureCallbacks(mode, options = {}) {
   let stoppedIds = [];
+  const spec =
+    mode === 'total'
+      ? apiTotalOutageSpec
+      : mode === 'abrupt'
+        ? apiAbruptSingleFailureSpec
+        : apiGracefulSingleFailureSpec;
   return {
     preCheck: async ({ env, composeArgs }) => {
       const ids = getServiceContainerIds(composeArgs, env, 'perf-api');
@@ -238,29 +271,8 @@ function makeApiFailureCallbacks(mode, options = {}) {
       }
       await waitForHealthStatus(env.PERF_BASE_URL, true, 10_000);
     },
-    startWorkload: ({ runId, markWorkloadStarted }) => {
-      const spec =
-        mode === 'total'
-          ? apiTotalOutageSpec
-          : mode === 'abrupt'
-            ? apiAbruptSingleFailureSpec
-            : apiGracefulSingleFailureSpec;
-      return runK6Scenario({
-        scenario: spec.workload.scenario,
-        dataset: spec.dataset.profile,
-        runId: `${runId}-k6`,
-        rate: String(spec.workload.rate),
-        warmupDuration: spec.workload.warmupDuration,
-        measureDuration: spec.workload.measureDuration,
-        preAllocatedVUs: String(spec.workload.vus),
-        maxVUs: String(spec.workload.maxVUs),
-        noDeps: true,
-        allowFailure: Boolean(spec.fault.allowWorkloadErrorsDuringFault),
-        onK6Starting: markWorkloadStarted,
-        envOverrides: options.envOverrides,
-      });
-    },
-    injectFault: async ({ composeArgs, env, runDir }) => {
+    startWorkload: createChaosK6WorkloadStarter(spec, options.envOverrides),
+    injectFault: async ({ composeArgs, env, dataset, recordTrackedCheckout }) => {
       const ids = getServiceContainerIds(composeArgs, env, 'perf-api');
       if (mode === 'total') {
         stoppedIds = ids;
@@ -274,26 +286,25 @@ function makeApiFailureCallbacks(mode, options = {}) {
           execFileSync('docker', ['kill', '--signal', 'SIGKILL', ...stoppedIds], {
             stdio: 'inherit',
           });
-          // Wait until Nginx passive health check fails once on killed backend and routes to survivor.
           await waitForHealthStatus(env.PERF_BASE_URL, true, 5_000);
-          // Verify idempotent checkout replay on surviving replica after abrupt replica kill.
           const manifest = JSON.parse(
-            (await import('node:fs')).readFileSync(
-              `${REPO_ROOT}/.perf-results/manifests/smoke.json`,
+            readFileSync(
+              `${REPO_ROOT}/.perf-results/manifests/${dataset ?? spec.dataset.profile}.json`,
               'utf8',
             ),
           );
-          await runIdempotentCheckoutProbe(
+          const probe = await runIdempotentCheckoutProbe(
             env.PERF_BASE_URL,
-            manifest.customers[manifest.customers.length - 1],
+            manifest.customers[manifest.customers.length - 2] ??
+              manifest.customers[0],
           );
+          recordTrackedCheckout?.(probe);
         } else {
           execFileSync('docker', ['stop', '-t', '5', ...stoppedIds], {
             stdio: 'inherit',
           });
         }
       }
-      void runDir;
     },
     recover: async ({ env }) => {
       if (stoppedIds.length > 0) {

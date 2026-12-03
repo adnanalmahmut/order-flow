@@ -170,6 +170,16 @@ test('evaluateBacklogDrainWithPool detects dispatching, expired leases, overdue 
     );
     assert.equal(res.remaining, 1, `Expected remaining=1 when ${field}=1`);
   }
+
+  let capturedSql = '';
+  await evaluateBacklogDrainWithPool({
+    async query(sql) {
+      capturedSql = String(sql);
+      return { rows: [makeDrainRow()] };
+    },
+  });
+  assert.match(capturedSql, /interval '5 seconds'/);
+  assert.match(capturedSql, /p\.reconcile_claim_until <= t\.now/);
 });
 
 test('evaluateTerminalOutcomes rejects unexpected dead letters/reviews and permits explicit expected escalation', async () => {
@@ -256,6 +266,7 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
         {
           id: 'p1',
           checkout_id: 'c1',
+          provider_scope: 'sim_perf',
           provider_payment_id: 'pi_sim_1',
           expected_amount_minor: 2500,
           captured_amount_minor: 2500,
@@ -269,7 +280,7 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
         {
           id: 'r1',
           payment_id: 'p1',
-          provider_payment_id: 'pi_sim_1',
+          provider_scope: 'sim_perf',
           provider_refund_id: 're_sim_1',
           amount_minor: 2500,
           currency: 'USD',
@@ -278,22 +289,27 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
       ],
     }),
     {
+      scope: 'sim_perf',
       intents: [
         {
+          providerScope: 'sim_perf',
           providerPaymentId: 'pi_sim_1',
           correlationPaymentId: 'p1',
           correlationCheckoutId: 'c1',
           amountMinor: 2500,
+          capturedAmountMinor: 2500,
           currency: 'usd',
           collectionStatus: 'captured',
         },
       ],
       refunds: [
         {
+          providerScope: 'sim_perf',
           providerRefundId: 're_sim_1',
           providerPaymentId: 'pi_sim_1',
           correlationPaymentId: 'p1',
           correlationRefundId: 'r1',
+          correlationCheckoutId: 'c1',
           amountMinor: 2500,
           currency: 'usd',
           status: 'succeeded',
@@ -302,6 +318,8 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
     },
   );
   assert.equal(aligned.passed, true);
+  assert.equal(aligned.financialRecoveryStatus, 'fully_recovered');
+  assert.equal(aligned.pendingReconciliationCount, 0);
   assert.deepEqual(aligned.failures, []);
 
   const drifted = await evaluateFinancialAuditWithPool(
@@ -310,6 +328,7 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
         {
           id: 'p1',
           checkout_id: 'c1',
+          provider_scope: 'sim_perf',
           provider_payment_id: 'pi_sim_1',
           expected_amount_minor: 2500,
           captured_amount_minor: 2500,
@@ -322,17 +341,23 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
       dbRefunds: [],
     }),
     {
+      scope: 'sim_perf',
       intents: [
         {
+          providerScope: 'sim_perf',
           providerPaymentId: 'pi_sim_1',
           correlationPaymentId: 'p1',
+          correlationCheckoutId: 'c1',
           amountMinor: 2500,
+          capturedAmountMinor: 2500,
           currency: 'usd',
           collectionStatus: 'captured',
         },
         {
+          providerScope: 'sim_perf',
           providerPaymentId: 'pi_sim_dup',
           correlationPaymentId: 'p1',
+          correlationCheckoutId: 'c1',
           amountMinor: 2500,
           currency: 'usd',
           collectionStatus: 'awaiting_payment',
@@ -340,6 +365,7 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
       ],
       refunds: [
         {
+          providerScope: 'sim_perf',
           providerRefundId: 're_sim_orphan',
           providerPaymentId: 'pi_sim_1',
           correlationPaymentId: 'p1',
@@ -352,6 +378,241 @@ test('evaluateFinancialAuditWithPool verifies 1-to-1 PostgreSQL and simulator pa
     },
   );
   assert.equal(drifted.passed, false);
+  assert.equal(drifted.financialRecoveryStatus, 'failed');
   assert.ok(drifted.failures.some((f) => f.includes('duplicate_simulator_intent_for_payment=p1')));
   assert.ok(drifted.failures.some((f) => f.includes('orphaned_simulator_refund=re_sim_orphan')));
+});
+
+test('evaluateFinancialAuditWithPool detects equal-count identity, scope, currency, amount, terminal state, and refund parent mismatches', async () => {
+  const auditPool = ({ dbPayments, dbRefunds }) => ({
+    async query(sql) {
+      if (sql.includes('FROM payments')) return { rows: dbPayments };
+      if (sql.includes('FROM payment_refunds')) return { rows: dbRefunds };
+      return { rows: [] };
+    },
+  });
+
+  // Equal counts: 1 DB payment vs 1 sim intent, 1 DB refund vs 1 sim refund, all corrupted fields.
+  const mismatchAudit = await evaluateFinancialAuditWithPool(
+    auditPool({
+      dbPayments: [
+        {
+          id: 'p1',
+          checkout_id: 'c1',
+          provider_scope: 'sim_perf',
+          provider_payment_id: 'pi_sim_1',
+          expected_amount_minor: 2500,
+          captured_amount_minor: 2400,
+          currency: 'USD',
+          collection_status: 'captured',
+          application_status: 'applied',
+          review_required: false,
+        },
+      ],
+      dbRefunds: [
+        {
+          id: 'r1',
+          payment_id: 'p1',
+          provider_scope: 'sim_perf',
+          provider_refund_id: 're_sim_1',
+          amount_minor: 2500,
+          currency: 'USD',
+          status: 'succeeded',
+        },
+      ],
+    }),
+    {
+      scope: 'sim_perf',
+      intents: [
+        {
+          providerScope: 'sim_wrong_scope',
+          providerPaymentId: 'pi_sim_1',
+          correlationPaymentId: 'p_other',
+          correlationCheckoutId: 'c_other',
+          amountMinor: 2500,
+          capturedAmountMinor: 2500,
+          currency: 'eur',
+          collectionStatus: 'cancelled',
+        },
+      ],
+      refunds: [
+        {
+          providerScope: 'sim_wrong_scope',
+          providerRefundId: 're_sim_1',
+          providerPaymentId: 'pi_sim_wrong_parent',
+          correlationPaymentId: 'p1',
+          correlationRefundId: 'r_other',
+          correlationCheckoutId: 'c_wrong',
+          amountMinor: 2400,
+          currency: 'eur',
+          status: 'failed',
+        },
+      ],
+    },
+  );
+  assert.equal(mismatchAudit.passed, false);
+  for (const needle of [
+    'payment_correlation_id_mismatch=',
+    'payment_checkout_id_mismatch=',
+    'payment_provider_scope_mismatch=',
+    'payment_currency_mismatch=',
+    'cancelled_simulator_vs_captured_db=',
+    'db_captured_mismatch_in_simulator=',
+    'refund_correlation_id_mismatch=',
+    'refund_parent_provider_payment_mismatch=',
+    'refund_checkout_id_mismatch=',
+    'refund_provider_scope_mismatch=',
+    'refund_currency_mismatch=',
+    'refund_amount_mismatch=',
+    'db_succeeded_refund_mismatch_in_simulator=',
+  ]) {
+    assert.ok(
+      mismatchAudit.failures.some((f) => f.includes(needle)),
+      `Expected failure including "${needle}", got: ${mismatchAudit.failures.join(', ')}`,
+    );
+  }
+
+  // Equal count: missing locally referenced simulator objects & cancelled DB mismatch
+  const missingLocal = await evaluateFinancialAuditWithPool(
+    auditPool({
+      dbPayments: [
+        {
+          id: 'p2',
+          checkout_id: 'c2',
+          provider_scope: 'sim_perf',
+          provider_payment_id: 'pi_sim_missing',
+          expected_amount_minor: 1500,
+          captured_amount_minor: null,
+          currency: 'USD',
+          collection_status: 'cancelled',
+          application_status: 'pending',
+          review_required: false,
+        },
+      ],
+      dbRefunds: [
+        {
+          id: 'r2',
+          payment_id: 'p2',
+          provider_scope: 'sim_perf',
+          provider_refund_id: 're_sim_missing',
+          amount_minor: 1500,
+          currency: 'USD',
+          status: 'succeeded',
+        },
+      ],
+    }),
+    { scope: 'sim_perf', intents: [], refunds: [] },
+  );
+  assert.equal(missingLocal.passed, false);
+  assert.ok(missingLocal.failures.some((f) => f.includes('missing_simulator_intent_for_db_payment=p2')));
+  assert.ok(missingLocal.failures.some((f) => f.includes('missing_simulator_refund_for_db_refund=r2')));
+
+  // Future-scheduled reconciliation vs strict final checkpoint, and review_required preservation
+  const nowMs = Date.now();
+  const futureAudit = await evaluateFinancialAuditWithPool(
+    auditPool({
+      dbPayments: [
+        {
+          id: 'p_future',
+          checkout_id: 'c_future',
+          provider_scope: 'sim_perf',
+          provider_payment_id: 'pi_sim_future',
+          expected_amount_minor: 3000,
+          captured_amount_minor: null,
+          currency: 'USD',
+          collection_status: 'awaiting_payment',
+          application_status: 'pending',
+          review_required: false,
+          next_reconcile_at: new Date(nowMs + 10_000).toISOString(),
+          db_now: new Date(nowMs).toISOString(),
+        },
+        {
+          id: 'p_review',
+          checkout_id: 'c_review',
+          provider_scope: 'sim_perf',
+          provider_payment_id: 'pi_sim_review',
+          expected_amount_minor: 2000,
+          captured_amount_minor: null,
+          currency: 'USD',
+          collection_status: 'awaiting_payment',
+          application_status: 'pending',
+          review_required: true,
+        },
+      ],
+      dbRefunds: [],
+    }),
+    {
+      scope: 'sim_perf',
+      intents: [
+        {
+          providerScope: 'sim_perf',
+          providerPaymentId: 'pi_sim_future',
+          correlationPaymentId: 'p_future',
+          correlationCheckoutId: 'c_future',
+          amountMinor: 3000,
+          capturedAmountMinor: 3000,
+          currency: 'usd',
+          collectionStatus: 'captured',
+        },
+        {
+          providerScope: 'sim_perf',
+          providerPaymentId: 'pi_sim_review',
+          correlationPaymentId: 'p_review',
+          correlationCheckoutId: 'c_review',
+          amountMinor: 2000,
+          capturedAmountMinor: 2000,
+          currency: 'usd',
+          collectionStatus: 'captured',
+        },
+      ],
+      refunds: [],
+    },
+    { allowFutureReconcile: true },
+  );
+  assert.equal(futureAudit.passed, true);
+  assert.equal(futureAudit.financialRecoveryStatus, 'pending_reconciliation');
+  assert.equal(futureAudit.pendingReconciliationCount, 1);
+  assert.equal(futureAudit.reviewRequiredCount, 1);
+
+  // Strict final checkpoint rejects future-scheduled pending reconciliation.
+  const strictReject = await evaluateFinancialAuditWithPool(
+    auditPool({
+      dbPayments: [
+        {
+          id: 'p_future',
+          checkout_id: 'c_future',
+          provider_scope: 'sim_perf',
+          provider_payment_id: 'pi_sim_future',
+          expected_amount_minor: 3000,
+          captured_amount_minor: null,
+          currency: 'USD',
+          collection_status: 'awaiting_payment',
+          application_status: 'pending',
+          review_required: false,
+          next_reconcile_at: new Date(nowMs + 10_000).toISOString(),
+          db_now: new Date(nowMs).toISOString(),
+        },
+      ],
+      dbRefunds: [],
+    }),
+    {
+      scope: 'sim_perf',
+      intents: [
+        {
+          providerScope: 'sim_perf',
+          providerPaymentId: 'pi_sim_future',
+          correlationPaymentId: 'p_future',
+          correlationCheckoutId: 'c_future',
+          amountMinor: 3000,
+          capturedAmountMinor: 3000,
+          currency: 'usd',
+          collectionStatus: 'captured',
+        },
+      ],
+      refunds: [],
+    },
+    { allowFutureReconcile: false },
+  );
+  assert.equal(strictReject.passed, false);
+  assert.ok(strictReject.failures.some((f) => f.includes('captured_intent_not_captured_in_db=p_future')));
 });

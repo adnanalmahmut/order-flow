@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { REPO_ROOT } from '../lib/env.mjs';
-import { runChaosExperiment } from '../lib/chaos.mjs';
-import { runK6Scenario } from '../scripts/run-k6.mjs';
+import {
+  createChaosK6WorkloadStarter,
+  runChaosExperiment,
+} from '../lib/chaos.mjs';
 import { waitForPerfStackReady } from '../scripts/stack.mjs';
 
 export const smokeWorkerRestartSpec = {
@@ -32,9 +34,17 @@ export const smokeWorkerRestartSpec = {
     scenario: 'single-store-checkout',
     rate: 4,
     warmupDuration: '2s',
-    measureDuration: '8s',
+    measureDuration: '16s',
     vus: 4,
     maxVUs: 8,
+  },
+  workloadPolicy: {
+    mode: 'zero_errors',
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 5,
+    minFaultActiveRequests: 4,
+    minPostRecoveryRequests: 5,
+    minPostRecoveryWorkflows: 2,
   },
   target: {
     component: 'perf-worker',
@@ -49,11 +59,10 @@ export const smokeWorkerRestartSpec = {
   fault: {
     kind: 'container_kill',
     signal: 'SIGKILL',
-    preFaultDelayMs: 2_500,
+    preFaultDelayMs: 4_000,
     durationMs: 4_500,
     description:
       'Kill perf-worker with SIGKILL during checkout creation so durable outbox deliveries accumulate, then restart perf-worker.',
-    allowWorkloadErrorsDuringFault: false,
   },
   expectedDegradedBehavior:
     'API remains ready and creates checkouts/outbox events; outbox_due climbs in PostgreSQL while perf-worker is down.',
@@ -95,20 +104,10 @@ export async function runSmokeWorkerRestart(options = {}) {
           throw new Error(`Pre-check /api/health/ready returned ${res.status}`);
         }
       },
-      startWorkload: ({ runId, markWorkloadStarted }) =>
-        runK6Scenario({
-          scenario: smokeWorkerRestartSpec.workload.scenario,
-          dataset: smokeWorkerRestartSpec.dataset.profile,
-          runId: `${runId}-k6`,
-          rate: String(smokeWorkerRestartSpec.workload.rate),
-          warmupDuration: smokeWorkerRestartSpec.workload.warmupDuration,
-          measureDuration: smokeWorkerRestartSpec.workload.measureDuration,
-          preAllocatedVUs: String(smokeWorkerRestartSpec.workload.vus),
-          maxVUs: String(smokeWorkerRestartSpec.workload.maxVUs),
-          noDeps: true,
-          onK6Starting: markWorkloadStarted,
-          envOverrides: options.envOverrides,
-        }),
+      startWorkload: createChaosK6WorkloadStarter(
+        smokeWorkerRestartSpec,
+        options.envOverrides,
+      ),
       injectFault: async ({ composeArgs, env }) => {
         runComposeAction(composeArgs, env, [
           'kill',

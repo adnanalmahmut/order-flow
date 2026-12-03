@@ -2,7 +2,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPerfEnvFilePath, loadPerfEnv, REPO_ROOT } from '../lib/env.mjs';
-import { assertPerfOptIn, verifyLiveSimulatorIdentity } from '../lib/safety.mjs';
+import {
+  acquireOperationLock,
+  assertPerfOptIn,
+  verifyLiveSimulatorIdentity,
+} from '../lib/safety.mjs';
 import { buildPerfRuntime } from './build-runtime.mjs';
 
 const COMPOSE_FILE = resolve(
@@ -123,7 +127,12 @@ export async function waitForPerfStackReady(env) {
   );
 }
 
-export async function stackCommand(command, extraArgs = [], envOverrides = {}) {
+export async function stackCommand(
+  command,
+  extraArgs = [],
+  envOverrides = {},
+  options = {},
+) {
   const env = loadPerfEnv(envOverrides);
 
   switch (command) {
@@ -161,7 +170,16 @@ export async function stackCommand(command, extraArgs = [], envOverrides = {}) {
     }
     case 'clean': {
       assertPerfOptIn(env);
-      runCompose(env, ['down', '-v', '--remove-orphans', ...extraArgs]);
+      const lock = acquireOperationLock(
+        resolve(REPO_ROOT, '.perf-results'),
+        'stack-clean',
+        { operation: 'stack_clean', lockToken: options.lockToken },
+      );
+      try {
+        runCompose(env, ['down', '-v', '--remove-orphans', ...extraArgs]);
+      } finally {
+        lock.release();
+      }
       return;
     }
     case 'ps': {

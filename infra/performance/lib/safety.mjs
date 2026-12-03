@@ -1,4 +1,14 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { resolve } from 'node:path';
 
 export const PERF_DB_IDENTITY_MARKER = 'orderflow:perf:isolated:v1';
 export const PERF_SIMULATOR_SERVICE_NAME = 'orderflow-perf-payment-simulator';
@@ -366,4 +376,122 @@ export async function verifyLiveRedisNamespace(redis, expectedPrefix) {
     '100',
   );
   return { prefix: expectedPrefix, matchedPrefixKeys: expectedKeys.length };
+}
+
+const ACTIVE_LOCK_TOKENS = new Map();
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+export function acquireOperationLock(
+  lockDir,
+  ownerId,
+  options = {},
+) {
+  const lockToken = options.lockToken;
+  if (lockToken && ACTIVE_LOCK_TOKENS.has(lockToken)) {
+    return {
+      lockToken,
+      release: () => undefined,
+    };
+  }
+
+  const operation = options.operation ?? 'chaos_experiment';
+  const lockFileName = options.lockFileName ?? '.chaos-experiment.lock';
+  mkdirSync(lockDir, { recursive: true });
+  const lockPath = resolve(lockDir, lockFileName);
+  const newToken = randomUUID();
+
+  const tryCreate = () => {
+    const fd = openSync(lockPath, 'wx');
+    try {
+      const payload = JSON.stringify({
+        ownerId,
+        experimentId: ownerId,
+        operation,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      });
+      writeFileSync(fd, payload, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+  };
+
+  try {
+    tryCreate();
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    let existing = null;
+    try {
+      existing = JSON.parse(readFileSync(lockPath, 'utf8'));
+    } catch {
+      existing = null;
+    }
+    if (existing && isPidAlive(existing.pid)) {
+      const label =
+        operation === 'chaos_experiment'
+          ? 'overlapping chaos experiment blocked'
+          : `overlapping ${operation} blocked (overlapping chaos experiment blocked)`;
+      throw new Error(
+        `Fail-closed: ${label} ("${existing.operation ?? 'operation'}:${existing.ownerId ?? existing.experimentId}" running under pid ${existing.pid}).`,
+      );
+    }
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      // Next tryCreate fails closed if another process won the race.
+    }
+    tryCreate();
+  }
+
+  ACTIVE_LOCK_TOKENS.set(newToken, lockPath);
+  let released = false;
+  return {
+    lockToken: newToken,
+    release() {
+      if (released) return;
+      released = true;
+      ACTIVE_LOCK_TOKENS.delete(newToken);
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        // Ignore if already removed.
+      }
+    },
+  };
+}
+
+export function assertSafeRestoreDatabaseName(sourceDbName, restoreDbName) {
+  if (sourceDbName !== 'order_flow_perf') {
+    throw new Error(
+      `Fail-closed: refusing backup/restore drill against unexpected source DB "${sourceDbName}".`,
+    );
+  }
+  if (
+    !restoreDbName ||
+    typeof restoreDbName !== 'string' ||
+    restoreDbName === sourceDbName ||
+    !/^order_flow_perf_restore_drill_[a-z0-9_]+$/.test(restoreDbName)
+  ) {
+    throw new Error(
+      `Fail-closed: invalid isolated restore DB name "${restoreDbName ?? ''}".`,
+    );
+  }
+  return restoreDbName;
+}
+
+export function execFileSyncBounded(command, args, options = {}) {
+  return execFileSync(command, args, {
+    timeout: options.timeoutMs ?? 60_000,
+    killSignal: 'SIGKILL',
+    ...options,
+  });
 }

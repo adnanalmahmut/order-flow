@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { REPO_ROOT } from '../lib/env.mjs';
-import { probeHealthOnce, runChaosExperiment } from '../lib/chaos.mjs';
-import { runK6Scenario } from '../scripts/run-k6.mjs';
+import {
+  createChaosK6WorkloadStarter,
+  probeHealthOnce,
+  runChaosExperiment,
+} from '../lib/chaos.mjs';
 
 function getServiceContainerIds(composeArgs, env, service) {
   const raw = execFileSync(
@@ -22,9 +25,17 @@ export const workerGracefulSingleFailureSpec = {
     scenario: 'mixed-commerce',
     rate: 12,
     warmupDuration: '2s',
-    measureDuration: '10s',
+    measureDuration: '18s',
     vus: 6,
     maxVUs: 12,
+  },
+  workloadPolicy: {
+    mode: 'zero_errors',
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 8,
+    minFaultActiveRequests: 5,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
   },
   target: {
     component: 'perf-worker',
@@ -41,7 +52,6 @@ export const workerGracefulSingleFailureSpec = {
     signal: 'SIGTERM',
     preFaultDelayMs: 4_500,
     durationMs: 4_000,
-    allowWorkloadErrorsDuringFault: false,
     description:
       'Gracefully stop perf-worker replica 1 under active checkout and payment traffic, then restart.',
   },
@@ -72,7 +82,6 @@ export const workerAbruptSingleFailureSpec = {
     signal: 'SIGKILL',
     preFaultDelayMs: 4_500,
     durationMs: 4_000,
-    allowWorkloadErrorsDuringFault: false,
     description:
       'Abruptly SIGKILL perf-worker replica 1 during active mixed-commerce traffic, then restart.',
   },
@@ -88,16 +97,23 @@ export const workerTotalOutageSpec = {
     scenario: 'single-store-checkout',
     rate: 8,
     warmupDuration: '2s',
-    measureDuration: '8s',
+    measureDuration: '16s',
     vus: 4,
     maxVUs: 8,
+  },
+  workloadPolicy: {
+    mode: 'zero_errors',
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 6,
+    minFaultActiveRequests: 4,
+    minPostRecoveryRequests: 6,
+    minPostRecoveryWorkflows: 2,
   },
   fault: {
     kind: 'worker_total_kill',
     signal: 'SIGKILL',
-    preFaultDelayMs: 2_000,
+    preFaultDelayMs: 4_000,
     durationMs: 4_500,
-    allowWorkloadErrorsDuringFault: false,
     description:
       'SIGKILL all perf-worker replicas while checkouts generate durable outbox deliveries, then restart all workers.',
   },
@@ -130,21 +146,7 @@ function makeWorkerCallbacks(mode, options = {}) {
         }
       }
     },
-    startWorkload: ({ runId, markWorkloadStarted }) =>
-      runK6Scenario({
-        scenario: spec.workload.scenario,
-        dataset: spec.dataset.profile,
-        runId: `${runId}-k6`,
-        rate: String(spec.workload.rate),
-        warmupDuration: spec.workload.warmupDuration,
-        measureDuration: spec.workload.measureDuration,
-        preAllocatedVUs: String(spec.workload.vus),
-        maxVUs: String(spec.workload.maxVUs),
-        noDeps: true,
-        allowFailure: Boolean(spec.fault.allowWorkloadErrorsDuringFault),
-        onK6Starting: markWorkloadStarted,
-        envOverrides: options.envOverrides,
-      }),
+    startWorkload: createChaosK6WorkloadStarter(spec, options.envOverrides),
     injectFault: async ({ composeArgs, env }) => {
       const ids = getServiceContainerIds(composeArgs, env, 'perf-worker');
       if (mode === 'total') {

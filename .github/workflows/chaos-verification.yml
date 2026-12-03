@@ -15,10 +15,18 @@ on:
           - endurance-quick
           - all
       endurance_minutes:
-        description: Endurance duration in minutes (when running endurance-quick or all)
+        description: Active endurance duration in minutes (1-90 when running endurance or all)
         required: false
         type: string
         default: '10'
+      endurance_mode:
+        description: Endurance mode (persistent preserves DB/simulator state across cycles; independent resets per cycle)
+        required: false
+        type: choice
+        default: persistent
+        options:
+          - persistent
+          - independent
 
 permissions:
   contents: read
@@ -27,7 +35,7 @@ jobs:
   chaos:
     name: Run Chaos Campaign (${{ inputs.campaign }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     env:
       ORDERFLOW_PERF_ENV: isolated
       ORDERFLOW_PERF_ALLOW_DESTRUCTIVE: 'true'
@@ -56,6 +64,11 @@ jobs:
 
       - name: Run selected chaos suites
         run: |
+          ENDURANCE_MINS="${{ inputs.endurance_minutes }}"
+          if ! [[ "$ENDURANCE_MINS" =~ ^[0-9]+$ ]] || [ "$ENDURANCE_MINS" -lt 1 ] || [ "$ENDURANCE_MINS" -gt 90 ]; then
+            echo "Invalid endurance_minutes '$ENDURANCE_MINS' (must be integer 1..90 so setup, endurance, and cleanup finish within job timeout)"
+            exit 1
+          fi
           case "${{ inputs.campaign }}" in
             infra)
               pnpm chaos:infra
@@ -67,13 +80,13 @@ jobs:
               pnpm chaos:verify
               ;;
             endurance-quick)
-              pnpm chaos:endurance -- --duration-minutes "${{ inputs.endurance_minutes }}"
+              pnpm chaos:endurance -- --mode "${{ inputs.endurance_mode }}" --duration-minutes "$ENDURANCE_MINS"
               ;;
             all)
               pnpm chaos:infra
               pnpm chaos:payments
               pnpm chaos:verify
-              pnpm chaos:endurance -- --duration-minutes "${{ inputs.endurance_minutes }}"
+              pnpm chaos:endurance -- --mode "${{ inputs.endurance_mode }}" --duration-minutes "$ENDURANCE_MINS"
               ;;
           esac
 

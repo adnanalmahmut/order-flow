@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { REPO_ROOT } from '../lib/env.mjs';
-import { probeHealthOnce, runChaosExperiment } from '../lib/chaos.mjs';
+import {
+  createChaosK6WorkloadStarter,
+  probeHealthOnce,
+  runChaosExperiment,
+} from '../lib/chaos.mjs';
 import { assertSafeChaosQueuePrefix } from '../lib/safety.mjs';
-import { runK6Scenario } from '../scripts/run-k6.mjs';
 
 function composeExec(composeArgs, env, args) {
   execFileSync('docker', [...composeArgs, ...args], {
@@ -33,24 +36,6 @@ async function simPost(env, path, body) {
   return res.json();
 }
 
-function makeWorkloadStarter(spec, envOverrides) {
-  return ({ runId, markWorkloadStarted }) =>
-    runK6Scenario({
-      scenario: spec.workload.scenario,
-      dataset: spec.dataset.profile,
-      runId: `${runId}-k6`,
-      rate: String(spec.workload.rate),
-      warmupDuration: spec.workload.warmupDuration,
-      measureDuration: spec.workload.measureDuration,
-      preAllocatedVUs: String(spec.workload.vus),
-      maxVUs: String(spec.workload.maxVUs),
-      noDeps: true,
-      allowFailure: Boolean(spec.fault.allowWorkloadErrorsDuringFault),
-      onK6Starting: markWorkloadStarted,
-      envOverrides,
-    });
-}
-
 export const combinedWorkerKillAndQueueFlushSpec = {
   id: 'combined-worker-kill-and-queue-flush',
   hypothesis:
@@ -66,9 +51,17 @@ export const combinedWorkerKillAndQueueFlushSpec = {
     scenario: 'mixed-commerce',
     rate: 14,
     warmupDuration: '2s',
-    measureDuration: '10s',
+    measureDuration: '18s',
     vus: 6,
     maxVUs: 12,
+  },
+  workloadPolicy: {
+    mode: 'zero_errors',
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 8,
+    minFaultActiveRequests: 5,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
   },
   target: {
     component: 'perf-worker,perf-queue-redis',
@@ -85,7 +78,6 @@ export const combinedWorkerKillAndQueueFlushSpec = {
     kind: 'combined_worker_sigkill_and_queue_flushdb',
     preFaultDelayMs: 4_500,
     durationMs: 3_000,
-    allowWorkloadErrorsDuringFault: false,
     description:
       'SIGKILL perf-worker replica 1 and immediately FLUSHDB isolated perf-queue-redis under 14/s mixed-commerce load.',
   },
@@ -93,7 +85,11 @@ export const combinedWorkerKillAndQueueFlushSpec = {
     'HTTP traffic stays 100% healthy while queue jobs rebuild from PostgreSQL outbox/repair sweeps.',
   recoveryAction: 'Restart killed worker replica and drain backlog.',
   recoveryDeadlineMs: 90_000,
-  invariantChecks: { allowOrphanedSimulatorObjects: false, financialAudit: true },
+  invariantChecks: {
+    allowOrphanedSimulatorObjects: false,
+    financialAudit: true,
+    strictFinalReconciliation: true,
+  },
   expectedTerminals: {
     outboxDeadLettered: 0,
     paymentsReviewRequired: 0,
@@ -113,11 +109,24 @@ export const combinedApiKillAndPaymentOutageSpec = {
     'Abruptly killing one API replica while injected 503 payment simulator unavailability occurs degrades only in-flight requests; clearing provider faults and restarting the killed API replica restores readiness and achieves 1-to-1 PostgreSQL-to-simulator parity.',
   workload: {
     scenario: 'full-purchase',
-    rate: 4,
+    rate: 1,
     warmupDuration: '2s',
-    measureDuration: '10s',
-    vus: 6,
-    maxVUs: 14,
+    measureDuration: '48s',
+    vus: 10,
+    maxVUs: 19,
+    extraEnv: { PERF_CONFIRM_POLL_ATTEMPTS: '16' },
+  },
+  workloadPolicy: {
+    mode: 'allow_expected_during_disruption',
+    allowedFailureKinds: ['http_502', 'http_503', 'http_504', 'network_error'],
+    allowedFailureRoutes: ['*'],
+    inFlightDrainGraceMs: 2_500,
+    asyncRecoveryWindowMs: 40_000,
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 5,
+    minFaultActiveRequests: 3,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
   },
   target: {
     component: 'perf-api,perf-payment-sim',
@@ -133,16 +142,15 @@ export const combinedApiKillAndPaymentOutageSpec = {
   },
   fault: {
     kind: 'combined_api_sigkill_and_sim_503',
-    preFaultDelayMs: 4_000,
+    preFaultDelayMs: 4_500,
     durationMs: 3_500,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'SIGKILL perf-api replica 1 and inject sticky 503 unavailability across simulator routes under full-purchase load.',
   },
   expectedDegradedBehavior:
     'API errors occur briefly on dead peer + 503 payments while survivor API & PostgreSQL remain consistent.',
   recoveryAction: 'Clear simulator faults, restart API replica 1, wait for healthy ready & drain.',
-  recoveryDeadlineMs: 60_000,
+  recoveryDeadlineMs: 90_000,
 };
 
 export const combinedWorkerKillAndPaymentAmbiguousSpec = {
@@ -150,6 +158,18 @@ export const combinedWorkerKillAndPaymentAmbiguousSpec = {
   id: 'combined-worker-kill-and-payment-ambiguous',
   hypothesis:
     'Injecting timeout_after and drop_after ambiguous payment mutations while killing a worker replica recovers every uncertain operation via stable idempotency keys without duplicate provider intents or refunds.',
+  workloadPolicy: {
+    mode: 'allow_expected_during_disruption',
+    allowedFailureKinds: ['http_502', 'http_503', 'http_504', 'network_error'],
+    allowedFailureRoutes: ['POST /api/v1/checkouts/:checkoutId/payment'],
+    inFlightDrainGraceMs: 2_500,
+    asyncRecoveryWindowMs: 34_000,
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 5,
+    minFaultActiveRequests: 3,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
+  },
   target: {
     component: 'perf-worker,perf-payment-sim',
     services: [
@@ -163,16 +183,15 @@ export const combinedWorkerKillAndPaymentAmbiguousSpec = {
   },
   fault: {
     kind: 'combined_worker_sigkill_and_ambiguous_payments',
-    preFaultDelayMs: 3_500,
+    preFaultDelayMs: 4_500,
     durationMs: 3_500,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Queue timeout_after + drop_after faults on create_intent and SIGKILL perf-worker replica 1 simultaneously.',
   },
   expectedDegradedBehavior:
     'Ambiguous operations stay uncertain in PostgreSQL until survivor/restarted worker idempotently reconciles them.',
   recoveryAction: 'Clear simulator faults, start killed worker replica, and drain.',
-  recoveryDeadlineMs: 60_000,
+  recoveryDeadlineMs: 75_000,
 };
 
 export const combinedTelemetryCollectorOutageSpec = {
@@ -190,7 +209,7 @@ export const combinedTelemetryCollectorOutageSpec = {
     scenario: 'mixed-commerce',
     rate: 12,
     warmupDuration: '2s',
-    measureDuration: '10s',
+    measureDuration: '18s',
     vus: 6,
     maxVUs: 12,
   },
@@ -198,7 +217,6 @@ export const combinedTelemetryCollectorOutageSpec = {
     kind: 'otel_collector_outage',
     preFaultDelayMs: 4_500,
     durationMs: 4_000,
-    allowWorkloadErrorsDuringFault: false,
     description:
       'Stop local lgtm container while OTEL_SDK_DISABLED=false under mixed-commerce traffic, verify readiness=200 and zero workflow failures.',
   },
@@ -214,7 +232,10 @@ export function runCombinedWorkerKillAndQueueFlush(options = {}) {
   return runChaosExperiment(
     combinedWorkerKillAndQueueFlushSpec,
     {
-      startWorkload: makeWorkloadStarter(combinedWorkerKillAndQueueFlushSpec, envOverrides),
+      startWorkload: createChaosK6WorkloadStarter(
+        combinedWorkerKillAndQueueFlushSpec,
+        envOverrides,
+      ),
       injectFault: async ({ composeArgs, env, queueRedis }) => {
         assertSafeChaosQueuePrefix(env.PERF_QUEUE_PREFIX);
         const workerIds = getServiceContainerIds(composeArgs, env, 'perf-worker');
@@ -250,7 +271,10 @@ export function runCombinedApiKillAndPaymentOutage(options = {}) {
   return runChaosExperiment(
     combinedApiKillAndPaymentOutageSpec,
     {
-      startWorkload: makeWorkloadStarter(combinedApiKillAndPaymentOutageSpec, envOverrides),
+      startWorkload: createChaosK6WorkloadStarter(
+        combinedApiKillAndPaymentOutageSpec,
+        envOverrides,
+      ),
       injectFault: async ({ composeArgs, env }) => {
         const apiIds = getServiceContainerIds(composeArgs, env, 'perf-api');
         killedIds = [apiIds[0]];
@@ -290,7 +314,7 @@ export function runCombinedApiKillAndPaymentOutage(options = {}) {
               }
             });
             if (ready) break;
-            await new Promise((r) => setTimeout(r, 400));
+            await new Promise((r) => setTimeout(r, 1_000));
           }
         }
       },
@@ -318,7 +342,7 @@ export function runCombinedWorkerKillAndPaymentAmbiguous(options = {}) {
   return runChaosExperiment(
     combinedWorkerKillAndPaymentAmbiguousSpec,
     {
-      startWorkload: makeWorkloadStarter(
+      startWorkload: createChaosK6WorkloadStarter(
         combinedWorkerKillAndPaymentAmbiguousSpec,
         envOverrides,
       ),
@@ -373,7 +397,7 @@ export function runCombinedTelemetryCollectorOutage(options = {}) {
   return runChaosExperiment(
     combinedTelemetryCollectorOutageSpec,
     {
-      startWorkload: makeWorkloadStarter(
+      startWorkload: createChaosK6WorkloadStarter(
         combinedTelemetryCollectorOutageSpec,
         envOverrides,
       ),

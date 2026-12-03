@@ -1,5 +1,9 @@
 import { check } from 'k6';
-import { batchSignIn } from '../lib/auth.js';
+import {
+  batchSignIn,
+  notifySetupComplete,
+  selectCustomerSlice,
+} from '../lib/auth.js';
 import { getConfig } from '../lib/config.js';
 import { apiRequest, safeJson } from '../lib/http.js';
 import {
@@ -38,8 +42,9 @@ export function setup() {
   const count = Math.min(config.maxVUs, manifest.customers.length);
   const customerSessions = batchSignIn(
     config,
-    manifest.customers.slice(0, count),
+    selectCustomerSlice(manifest, count),
   );
+  notifySetupComplete();
   return { customerSessions };
 }
 
@@ -64,6 +69,10 @@ export function runMultiStoreCheckout(data) {
     );
     putsOk = putsOk && check(putRes, { 'cart put 200': (r) => r.status === 200 });
   }
+  if (!putsOk) {
+    recordWorkflowOutcome('multi-store-checkout', 'error', Date.now() - workflowStart);
+    return;
+  }
 
   const quoteRes = apiRequest(config, 'POST', '/api/v1/checkout/quote', {
     route: 'POST /api/v1/checkout/quote',
@@ -72,13 +81,25 @@ export function runMultiStoreCheckout(data) {
     expectedStatuses: [200],
   });
   const quoteBody = safeJson(quoteRes);
+  if (
+    !check(quoteRes, {
+      'multi-store quote 200': (r) => r.status === 200,
+      'multi-store quote groups >= 2': () =>
+        Boolean(quoteBody && quoteBody.stores && quoteBody.stores.length >= 2),
+    }) ||
+    !quoteBody ||
+    !quoteBody.quoteToken
+  ) {
+    recordWorkflowOutcome('multi-store-checkout', 'error', Date.now() - workflowStart);
+    return;
+  }
 
   const checkoutStart = Date.now();
   const createRes = apiRequest(config, 'POST', '/api/v1/checkouts', {
     route: 'POST /api/v1/checkouts',
     cookie: customer.cookie,
     idempotencyKey: createIdempotencyKey(),
-    body: { quoteToken: quoteBody ? quoteBody.quoteToken : '' },
+    body: { quoteToken: quoteBody.quoteToken },
     expectedStatuses: [201],
     conflictStatuses: [409],
   });

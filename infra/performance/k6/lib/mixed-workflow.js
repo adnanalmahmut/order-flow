@@ -1,5 +1,9 @@
 import { check } from 'k6';
-import { batchSignIn } from './auth.js';
+import {
+  batchSignIn,
+  notifySetupComplete,
+  selectCustomerSlice,
+} from './auth.js';
 import { apiRequest, safeJson, simulatorControlRequest } from './http.js';
 import {
   recordCheckoutSuccess,
@@ -19,7 +23,7 @@ export function setupMixedCommerceSessions(config, manifest) {
   const merchantCount = Math.min(20, manifest.merchants.length);
   const customerSessions = batchSignIn(
     config,
-    manifest.customers.slice(0, customerCount),
+    selectCustomerSlice(manifest, customerCount),
     4,
   );
   const merchantSessions = batchSignIn(
@@ -27,6 +31,7 @@ export function setupMixedCommerceSessions(config, manifest) {
     manifest.merchants.slice(0, merchantCount),
     4,
   );
+  notifySetupComplete();
   return { customerSessions, merchantSessions };
 }
 
@@ -133,6 +138,10 @@ export function executeMixedCommerceIteration(
       body: { quantity: 1 },
       expectedStatuses: [200],
     });
+    if (!check(putRes, { 'mixed cart put 200': (r) => r.status === 200 })) {
+      recordWorkflowOutcome(workflowLabel, 'error', Date.now() - started);
+      return;
+    }
     const quoteRes = apiRequest(config, 'POST', '/api/v1/checkout/quote', {
       route: 'POST /api/v1/checkout/quote',
       cookie: customer.cookie,
@@ -146,7 +155,6 @@ export function executeMixedCommerceIteration(
       expectedStatuses: [200],
     });
     const ok =
-      check(putRes, { 'mixed cart put 200': (r) => r.status === 200 }) &&
       check(quoteRes, { 'mixed quote 200': (r) => r.status === 200 }) &&
       check(clearRes, { 'mixed cart clear 200': (r) => r.status === 200 });
     recordWorkflowOutcome(workflowLabel, ok ? 'cart_quote' : 'error', Date.now() - started);
@@ -169,6 +177,10 @@ export function executeMixedCommerceIteration(
     });
     putsOk = putsOk && check(putRes, { 'mixed checkout cart put 200': (r) => r.status === 200 });
   }
+  if (!putsOk) {
+    recordWorkflowOutcome(workflowLabel, 'error', Date.now() - started);
+    return;
+  }
 
   const quoteRes = apiRequest(config, 'POST', '/api/v1/checkout/quote', {
     route: 'POST /api/v1/checkout/quote',
@@ -177,23 +189,28 @@ export function executeMixedCommerceIteration(
     expectedStatuses: [200],
   });
   const quoteBody = safeJson(quoteRes);
+  if (
+    !check(quoteRes, { 'mixed checkout quote 200': (r) => r.status === 200 }) ||
+    !quoteBody ||
+    !quoteBody.quoteToken
+  ) {
+    recordWorkflowOutcome(workflowLabel, 'error', Date.now() - started);
+    return;
+  }
 
   const checkoutStart = Date.now();
   const createRes = apiRequest(config, 'POST', '/api/v1/checkouts', {
     route: 'POST /api/v1/checkouts',
     cookie: customer.cookie,
     idempotencyKey: createIdempotencyKey(),
-    body: { quoteToken: quoteBody ? quoteBody.quoteToken : '' },
+    body: { quoteToken: quoteBody.quoteToken },
     expectedStatuses: [201],
     conflictStatuses: [409],
   });
   const checkoutElapsed = Date.now() - checkoutStart;
   const checkoutBody = safeJson(createRes);
 
-  let ok =
-    putsOk &&
-    check(quoteRes, { 'mixed checkout quote 200': (r) => r.status === 200 }) &&
-    check(createRes, { 'mixed checkout 201': (r) => r.status === 201 });
+  let ok = check(createRes, { 'mixed checkout 201': (r) => r.status === 201 });
 
   if (createRes.status === 201 && checkoutBody && checkoutBody.id) {
     recordCheckoutSuccess(workflowLabel, checkoutElapsed);
