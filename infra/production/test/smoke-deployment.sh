@@ -94,8 +94,9 @@ chmod 0444 "$fixtures/postgres_admin_password" "$fixtures/app_redis_password" \
   "$fixtures/migration_database_url" "$fixtures/better_auth_secret" "$fixtures/resend_api_key"
 
 ca="$work/caddy/caddy/pki/authorities/local"
+# Caddy requires the root to outlive its seven-day intermediate.
 openssl ecparam -name prime256v1 -genkey -noout -out "$ca/root.key" 2>/dev/null
-openssl req -x509 -new -key "$ca/root.key" -sha256 -days 2 -subj '/CN=OrderFlow Rehearsal Root' \
+openssl req -x509 -new -key "$ca/root.key" -sha256 -days 30 -subj '/CN=OrderFlow Rehearsal Root' \
   -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign \
   -out "$ca/root.crt" 2>/dev/null
 # Caddy runs without DAC_OVERRIDE and must create its intermediate CA here.
