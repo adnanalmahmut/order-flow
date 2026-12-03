@@ -150,6 +150,14 @@ export const burnRate = (window) =>
 const poolUtilization = `max by (instance, job) (sum by (instance, job) (db_client_connection_count{db_client_connection_state="used"}) / sum by (instance, job) (db_client_connection_max))`;
 const CHECKOUT = `${API},http_route="/api/v1/checkouts",http_request_method="POST",http_response_status_code=~"2.."`;
 
+const HOST_CPU = '1 - avg by (instance) (rate(node_cpu_seconds_total{job="orderflow-hosts",mode="idle"}[5m]))';
+const HOST_MEMORY = 'node_memory_MemAvailable_bytes{job="orderflow-hosts"} / node_memory_MemTotal_bytes{job="orderflow-hosts"}';
+const HOST_DISK = 'node_filesystem_avail_bytes{job="orderflow-hosts"} / node_filesystem_size_bytes{job="orderflow-hosts"}';
+const HTTPS_READY = 'min(httpcheck_status{job="orderflow-availability",http_status_class="2xx"})';
+const PHYSICAL_BACKUP_AGE = 'max by (repository) (orderflow_pgbackrest_backup_age_seconds)';
+const LOGICAL_BACKUP_AGE = 'time() - max(orderflow_logical_backup_last_success_timestamp_seconds)';
+const LOGICAL_RESTORE_AGE = 'time() - max(orderflow_logical_restore_last_success_timestamp_seconds)';
+
 // --- Dashboards --------------------------------------------------------------
 panelId = 0;
 const overview = dashboard(
@@ -248,6 +256,15 @@ const overview = dashboard(
         '{{job}} {{instance}}',
       ),
     ),
+    panel('HTTPS readiness probe', HTTPS_READY, { type: 'stat' }),
+    panel('TLS certificate remaining', 'min(httpcheck_tls_cert_remaining_seconds)', { unit: 's' }),
+    panel('Host CPU use', q(HOST_CPU, '{{instance}}'), { unit: 'percentunit' }),
+    panel('Host memory available', q(HOST_MEMORY, '{{instance}}'), {
+      unit: 'percentunit',
+    }),
+    panel('Host disk available', q(HOST_DISK, '{{instance}} {{mountpoint}}'), {
+      unit: 'percentunit',
+    }),
   ]),
 );
 
@@ -461,6 +478,27 @@ const dataStores = dashboard(
       'Redis connections',
       q('sum by (job) (redis_client_connection_count)', '{{job}}'),
     ),
+    panel('PostgreSQL server connections', [
+      q('postgresql_backends', 'active backends'),
+      q('postgresql_connection_max', 'connection limit'),
+    ]),
+    panel('PostgreSQL database size', 'postgresql_db_size_bytes', { unit: 'bytes' }),
+    panel('Redis memory use', [
+      q('redis_memory_used_bytes', '{{job}} used'),
+      q('redis_maxmemory_bytes', '{{job}} limit'),
+    ], { unit: 'bytes' }),
+    panel('Redis evictions and rejected connections', [
+      q('rate(redis_keys_evicted_total[$__rate_interval])', '{{job}} evictions'),
+      q('rate(redis_connections_rejected_total[$__rate_interval])', '{{job}} rejected connections'),
+    ]),
+    panel('Physical backup age by repository', q(PHYSICAL_BACKUP_AGE, 'repo {{repository}}'), { unit: 's' }),
+    panel('Logical backup and restore age', [
+      q(LOGICAL_BACKUP_AGE, 'backup'),
+      q(LOGICAL_RESTORE_AGE, 'verified restore'),
+    ], { unit: 's' }),
+    panel('WAL archive backlog', 'orderflow_postgres_wal_archive_pending_segments'),
+    panel('Oldest pending WAL file', 'orderflow_postgres_wal_archive_oldest_pending_seconds', { unit: 's' }),
+    panel('WAL archive failures', 'increase(orderflow_postgres_wal_archive_failed_total[$__rate_interval])'),
   ]),
 );
 
@@ -996,6 +1034,7 @@ function rule(
     summary,
     description,
     runbook,
+    runbookUrl,
   },
 ) {
   return {
@@ -1044,7 +1083,7 @@ function rule(
     annotations: {
       summary,
       description,
-      runbook_url: `${RUNBOOKS}/${runbook}.md`,
+      runbook_url: runbookUrl ?? `${RUNBOOKS}/${runbook}.md`,
     },
     isPaused: false,
   };
@@ -1284,6 +1323,42 @@ const alertRules = {
   ],
 };
 
+const productionRules = {
+  apiVersion: 1,
+  groups: [
+    {
+      orgId: 1,
+      name: 'orderflow-production-infrastructure',
+      interval: '1m',
+      folder: 'OrderFlow',
+      rules: [
+        ['https-probe', 'HTTPS readiness unavailable', HTTPS_READY, 1, 'lt', '2m', 'critical'],
+        ['tls-expiry', 'TLS certificate expiry close', 'min(httpcheck_tls_cert_remaining_seconds)', 14 * 86400, 'lt', '15m', 'warning'],
+        ['host-cpu', 'Host CPU use high', HOST_CPU, 0.90, 'gt', '15m', 'warning'],
+        ['host-memory', 'Host available memory low', HOST_MEMORY, 0.10, 'lt', '10m', 'warning'],
+        ['host-disk', 'Host available disk low', HOST_DISK, 0.15, 'lt', '10m', 'critical'],
+        ['hosts-missing', 'Host exporter unreachable', 'min(up{job="orderflow-hosts"} or (absent(up{job="orderflow-hosts",instance="app-host"}) * 0) or (absent(up{job="orderflow-hosts",instance="database-host"}) * 0))', 1, 'lt', '5m', 'critical'],
+        ['postgres-missing', 'PostgreSQL metrics unavailable', 'count(postgresql_backends)', 1, 'lt', '5m', 'critical'],
+        ['redis-missing', 'Redis metrics unavailable', 'count(redis_memory_used_bytes{job=~"orderflow-redis-(application|queue)"})', 2, 'lt', '5m', 'critical'],
+        ['pgbackrest-missing', 'Physical backup monitoring failed', 'min(orderflow_pgbackrest_metrics_collection_success)', 1, 'lt', '5m', 'critical'],
+        ['pgbackrest-freshness', 'Physical backup metrics stale', 'time() - max(node_textfile_mtime_seconds{backup_report="orderflow_pgbackrest"})', 300, 'gt', '5m', 'critical'],
+        ['pgbackrest-unhealthy', 'Physical backup repository unhealthy', 'min(orderflow_pgbackrest_repository_healthy)', 1, 'lt', '5m', 'critical'],
+        ['pgbackrest-age', 'Physical backup overdue', PHYSICAL_BACKUP_AGE, 26 * 3600, 'gt', '5m', 'critical'],
+        ['wal-backlog', 'WAL archive backlog aging', 'max(orderflow_postgres_wal_archive_oldest_pending_seconds)', 300, 'gt', '5m', 'critical'],
+        ['logical-backup-age', 'Logical backup overdue', LOGICAL_BACKUP_AGE, 26 * 3600, 'gt', '5m', 'critical'],
+        ['logical-restore-age', 'Logical restore rehearsal overdue', LOGICAL_RESTORE_AGE, 8 * 86400, 'gt', '5m', 'warning'],
+      ].map(([id, title, expr, threshold, op, forDuration, severity]) =>
+        rule(`of-prod-${id}`, title, expr, {
+          threshold, op, forDuration, severity, noData: 'Alerting',
+          summary: title,
+          description: 'Review the affected series and the production observability runbook.',
+          runbookUrl: 'https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md',
+        }),
+      ),
+    },
+  ],
+};
+
 // Local placeholder receiver: notifications only, never automated actions.
 // Replace the webhook URL with the team's paging integration per environment.
 const policies = {
@@ -1334,6 +1409,7 @@ const outputs = {
   'dashboards/06-slo-reliability.json': slo,
   'dashboards/07-performance-load.json': perfLoad,
   'alerting/orderflow-alert-rules.json': alertRules,
+  'alerting/orderflow-production-alert-rules.json': productionRules,
   'alerting/orderflow-notification-policies.json': policies,
 };
 for (const [file, content] of Object.entries(outputs)) {

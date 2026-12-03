@@ -27,7 +27,7 @@ jobs:
           node-version-file: .nvmrc
 
       - name: Test runtime policy
-        run: node --test infra/production/test/runtime-config.test.mjs
+        run: node --test infra/production/test/*.test.mjs
 
       - name: Build application and migration images
         env:
@@ -51,6 +51,22 @@ jobs:
 
       - name: Rehearse private production topology
         run: bash infra/production/test/smoke-topology.sh orderflow-application:ci orderflow-migrator:ci
+
+      - name: Rehearse encrypted logical backup and isolated restore
+        env:
+          ORDERFLOW_REHEARSAL_MIGRATOR_IMAGE: orderflow-migrator:ci
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends age
+          bash infra/production/backup/logical/rehearse.sh
+
+      - name: Rehearse encrypted PostgreSQL point-in-time recovery
+        run: |
+          docker build -t orderflow-postgres-pgbackrest:pg17-2.58.0 infra/production/backup/physical
+          bash infra/production/backup/physical/rehearse.sh
+
+      - name: Rehearse Collector export and check signal privacy
+        run: node infra/production/collector/smoke.mjs
 
       - name: Generate SBOM and vulnerability report for each image
         env:

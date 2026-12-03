@@ -1,0 +1,1018 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "orderflow-production-infrastructure",
+      "interval": "1m",
+      "folder": "OrderFlow",
+      "rules": [
+        {
+          "uid": "of-prod-https-probe",
+          "title": "HTTPS readiness unavailable",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "min(httpcheck_status{job=\"orderflow-availability\",http_status_class=\"2xx\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "2m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "HTTPS readiness unavailable",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-tls-expiry",
+          "title": "TLS certificate expiry close",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "min(httpcheck_tls_cert_remaining_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1209600
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "15m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "TLS certificate expiry close",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-host-cpu",
+          "title": "Host CPU use high",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "1 - avg by (instance) (rate(node_cpu_seconds_total{job=\"orderflow-hosts\",mode=\"idle\"}[5m]))",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.9
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "15m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Host CPU use high",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-host-memory",
+          "title": "Host available memory low",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "node_memory_MemAvailable_bytes{job=\"orderflow-hosts\"} / node_memory_MemTotal_bytes{job=\"orderflow-hosts\"}",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        0.1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "10m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Host available memory low",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-host-disk",
+          "title": "Host available disk low",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "node_filesystem_avail_bytes{job=\"orderflow-hosts\"} / node_filesystem_size_bytes{job=\"orderflow-hosts\"}",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        0.15
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "10m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Host available disk low",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-hosts-missing",
+          "title": "Host exporter unreachable",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "min(up{job=\"orderflow-hosts\"} or (absent(up{job=\"orderflow-hosts\",instance=\"app-host\"}) * 0) or (absent(up{job=\"orderflow-hosts\",instance=\"database-host\"}) * 0))",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Host exporter unreachable",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-postgres-missing",
+          "title": "PostgreSQL metrics unavailable",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "count(postgresql_backends)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "PostgreSQL metrics unavailable",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-redis-missing",
+          "title": "Redis metrics unavailable",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "count(redis_memory_used_bytes{job=~\"orderflow-redis-(application|queue)\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        2
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Redis metrics unavailable",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-pgbackrest-missing",
+          "title": "Physical backup monitoring failed",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "min(orderflow_pgbackrest_metrics_collection_success)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Physical backup monitoring failed",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-pgbackrest-freshness",
+          "title": "Physical backup metrics stale",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "time() - max(node_textfile_mtime_seconds{backup_report=\"orderflow_pgbackrest\"})",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        300
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Physical backup metrics stale",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-pgbackrest-unhealthy",
+          "title": "Physical backup repository unhealthy",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "min(orderflow_pgbackrest_repository_healthy)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "lt",
+                      "params": [
+                        1
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Physical backup repository unhealthy",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-pgbackrest-age",
+          "title": "Physical backup overdue",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max by (repository) (orderflow_pgbackrest_backup_age_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        93600
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Physical backup overdue",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-wal-backlog",
+          "title": "WAL archive backlog aging",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "max(orderflow_postgres_wal_archive_oldest_pending_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        300
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "WAL archive backlog aging",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-logical-backup-age",
+          "title": "Logical backup overdue",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "time() - max(orderflow_logical_backup_last_success_timestamp_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        93600
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "critical",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Logical backup overdue",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "of-prod-logical-restore-age",
+          "title": "Logical restore rehearsal overdue",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "prometheus",
+              "model": {
+                "refId": "A",
+                "expr": "time() - max(orderflow_logical_restore_last_success_timestamp_seconds)",
+                "instant": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "reduce",
+                "expression": "A",
+                "reducer": "last",
+                "settings": {
+                  "mode": "dropNN"
+                }
+              }
+            },
+            {
+              "refId": "C",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "B",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        691200
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Error",
+          "for": "5m",
+          "labels": {
+            "severity": "warning",
+            "service": "orderflow"
+          },
+          "annotations": {
+            "summary": "Logical restore rehearsal overdue",
+            "description": "Review the affected series and the production observability runbook.",
+            "runbook_url": "https://github.com/adnanalmahmut/order-flow/blob/main/docs/production/observability.md"
+          },
+          "isPaused": false
+        }
+      ]
+    }
+  ]
+}

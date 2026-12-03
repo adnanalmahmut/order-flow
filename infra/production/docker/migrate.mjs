@@ -2,7 +2,9 @@ import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
+import { loadSecretFile } from './secret-files.mjs';
 
+loadSecretFile(process.env, 'MIGRATION_DATABASE_URL');
 const connectionString = process.env.MIGRATION_DATABASE_URL;
 const target = connectionString && URL.parse(connectionString);
 if (

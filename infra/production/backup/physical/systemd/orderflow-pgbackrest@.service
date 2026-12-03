@@ -1,0 +1,9 @@
+[Unit]
+Description=OrderFlow PostgreSQL physical backup job (%i)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/orderflow/pgbackrest.env
+ExecStart=/srv/orderflow/infra/production/backup/physical/run-job.sh %i

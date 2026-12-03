@@ -169,3 +169,18 @@ Emitted only during isolated performance benchmarks when `PERF_OBSERVABILITY=tru
 | `k6_orderflow_workflow_iterations_total_total`, `k6_orderflow_workflow_duration_ms_p95` | Custom k6 business workflow counter and latency p95 |
 | `k6_orderflow_checkout_success_total_total`, `k6_orderflow_checkout_duration_ms_p95` | Successful checkout workflow counter and checkout latency p95 |
 | `k6_orderflow_unexpected_failures_total_total`, `k6_orderflow_business_conflicts_total_total`, `k6_orderflow_rate_limited_total_total` | Unexpected failures vs expected `409` conflicts vs `429` rate-limit responses |
+
+## Production Collector receivers
+
+The opt-in [production pipeline](../production/observability.md) adds:
+
+| Series | Source and purpose |
+| --- | --- |
+| `httpcheck_status`, `httpcheck_tls_cert_remaining_seconds` | HTTPS readiness and certificate lifetime |
+| `up`, `node_cpu_seconds_total`, `node_memory_MemAvailable_bytes`, `node_memory_MemTotal_bytes` | Per-host scrape health, CPU and memory |
+| `node_filesystem_avail_bytes`, `node_filesystem_size_bytes` | Per-host disk capacity on monitored mountpoints |
+| `postgresql_backends`, `postgresql_connection_max`, `postgresql_db_size_bytes` | PostgreSQL server connection and size measurements |
+| `redis_memory_used_bytes`, `redis_maxmemory_bytes`, `redis_keys_evicted_total`, `redis_connections_rejected_total` | Application and queue Redis server metrics |
+| `node_textfile_mtime_seconds`, `orderflow_pgbackrest_metrics_collection_success`, `orderflow_pgbackrest_repository_healthy`, `orderflow_pgbackrest_backup_age_seconds` | Report freshness, physical backup status and age |
+| `orderflow_logical_backup_last_success_timestamp_seconds`, `orderflow_logical_restore_last_success_timestamp_seconds` | Successful logical backup and restore timestamps |
+| `orderflow_postgres_wal_archive_pending_segments`, `orderflow_postgres_wal_archive_oldest_pending_seconds`, `orderflow_postgres_wal_archive_failed_total` | WAL archive backlog and failures |

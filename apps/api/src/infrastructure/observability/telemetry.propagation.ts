@@ -1,8 +1,9 @@
-import type {
-  Context,
-  TextMapGetter,
-  TextMapPropagator,
-  TextMapSetter,
+import {
+  type Context,
+  type TextMapGetter,
+  type TextMapPropagator,
+  type TextMapSetter,
+  trace,
 } from '@opentelemetry/api';
 import { W3CTraceContextPropagator } from '@opentelemetry/core';
 
@@ -20,6 +21,8 @@ const UNTRUSTED_INBOUND_MARKERS = ['stripe-signature'];
 export class OrderflowPropagator implements TextMapPropagator {
   private readonly delegate = new W3CTraceContextPropagator();
 
+  constructor(private readonly stripTracestate = false) {}
+
   inject(context: Context, carrier: unknown, setter: TextMapSetter): void {
     this.delegate.inject(context, carrier, setter);
   }
@@ -30,7 +33,11 @@ export class OrderflowPropagator implements TextMapPropagator {
         return context;
       }
     }
-    return this.delegate.extract(context, carrier, getter);
+    const extracted = this.delegate.extract(context, carrier, getter);
+    const span = trace.getSpanContext(extracted);
+    return this.stripTracestate && span?.traceState
+      ? trace.setSpanContext(extracted, { ...span, traceState: undefined })
+      : extracted;
   }
 
   fields(): string[] {

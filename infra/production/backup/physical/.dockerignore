@@ -1,0 +1,5 @@
+*
+!Dockerfile
+!pgbackrest.conf
+!pgbackrest.sh
+!metrics.sh

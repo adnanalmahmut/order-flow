@@ -7,28 +7,144 @@ receivers:
     protocols:
       http:
         endpoint: 0.0.0.0:4318
+        max_request_body_size: 4194304
+        read_timeout: 5s
+        write_timeout: 5s
 
 processors:
   memory_limiter:
     check_interval: 1s
-    limit_mib: 96
+    limit_mib: 128
     spike_limit_mib: 32
+  batch:
+    timeout: 2s
+    send_batch_size: 256
+    send_batch_max_size: 512
+  filter/application:
+    error_mode: propagate
+    trace_conditions:
+      - 'not IsMatch(resource.attributes["service.name"], "^orderflow-(api|worker|cli)$")'
+      # Exception text and link attributes are unnecessary for cross-span correlation.
+      - 'spanevent.name != "" or spanevent.name == ""'
+    metric_conditions:
+      - 'not IsMatch(resource.attributes["service.name"], "^orderflow-(api|worker|cli)$")'
+      - 'not IsMatch(metric.name, "^(orderflow[.](backlog[.]capped|backlog[.]observation[.]duration|backlog[.]observation[.]errors|backlog[.]observation[.]last_success|checkout[.]expiration[.]lateness|checkout[.]expiration[.]oldest_overdue_age|checkout[.]expiration[.]overdue|checkout[.]transitions|db[.]pool[.]acquire[.]duration|db[.]transaction[.]failures|db[.]transaction[.]retries|gateway[.]call[.]duration|gateway[.]calls|gateway[.]circuit[.]open[.]duration|gateway[.]circuit[.]probes|gateway[.]circuit[.]rejections|gateway[.]circuit[.]state|gateway[.]circuit[.]transitions|invariant[.]unguarded|inventory[.]outcomes|messaging[.]events|outbox[.]dead_lettered|outbox[.]deliveries|outbox[.]dispatch[.]latency|outbox[.]dispatch_recovery[.]latency|outbox[.]early_dispatches|outbox[.]eligible|outbox[.]end_to_end[.]latency|outbox[.]oldest_eligible_age|outbox[.]oldest_expired_lease_age|outbox[.]oldest_overdue_age|payment[.]operations|payment[.]operations[.]oldest_due_age|payment[.]operations[.]overdue|payment[.]operations[.]pending|payment[.]provider_events|payment[.]provider_events[.]escalated|payment[.]provider_events[.]exhausted|payment[.]provider_events[.]oldest_due_age|payment[.]reconciliations|payment[.]review_required|payment[.]transitions|queue[.]enqueue[.]duration|queue[.]job[.]duration|queue[.]job[.]outcomes|queue[.]job[.]stalled|queue[.]jobs|queue[.]worker[.]active_jobs|queue[.]worker[.]concurrency|redis[.]connection[.]errors|refund[.]oldest_unresolved_age|refund[.]pending|refund[.]transitions|refunds|worker[.]heartbeat|worker[.]loop[.]duration|worker[.]loop[.]failures)|http[.](server|client)[.](request[.]duration|active_requests)|db[.]client[.](connection[.](count|max|pending_requests|create_time|wait_time|use_time|idle[.](max|min))|operation[.]duration)|redis[.]client[.](connection[.](count|close[.]reason)|errors)|process[.](cpu[.]time|memory[.]usage)|v8js[.](memory[.]heap[.](used|limit|space[.](size|available_size|physical_size))|gc[.]duration)|nodejs[.]eventloop[.](delay[.](min|max|mean|stddev|p50|p90|p99)|utilization|time|active|idle))$")'
+    log_conditions:
+      - 'not IsMatch(resource.attributes["service.name"], "^orderflow-(api|worker|cli)$")'
+  transform/application:
+    error_mode: propagate
+    trace_statements:
+      - context: resource
+        statements: &application_resource
+          - 'keep_keys(resource.attributes, ["service.name", "service.namespace", "service.version", "service.instance.id", "deployment.environment.name"])'
+          - 'set(resource.attributes["service.namespace"], "orderflow")'
+          - 'delete_key(resource.attributes, "service.version") where not IsMatch(resource.attributes["service.version"], "^([a-f0-9]{7,64}|v?[0-9]+([.][0-9]+){1,3}([+-][A-Za-z0-9.-]{1,32})?)$")'
+          - 'delete_key(resource.attributes, "service.instance.id") where not IsMatch(resource.attributes["service.instance.id"], "^([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(api|worker)-[12])$")'
+          - 'delete_key(resource.attributes, "deployment.environment.name") where not IsMatch(resource.attributes["deployment.environment.name"], "^(production|staging)$")'
+      - context: scope
+        statements: &application_scope
+          - 'keep_keys(scope.attributes, [])'
+          - 'set(scope.name, "orderflow")'
+          - 'set(scope.version, "")'
+      - context: span
+        statements:
+          - 'keep_keys(span.attributes, ["http.request.method", "http.response.status_code", "db.system.name", "orderflow.redis.role", "orderflow.payment.provider", "orderflow.outcome"])'
+          - 'set(span.trace_state, "")'
+          - 'set(span.status.message, "")'
+          - 'set(span.links, nil)'
+          - 'set(span.name, "http.request") where span.kind == SPAN_KIND_SERVER'
+          - 'set(span.name, "dependency.request") where span.kind == SPAN_KIND_CLIENT'
+          - 'set(span.name, "orderflow.operation") where not IsMatch(span.name, "^(http\\.request|dependency\\.request|(checkout|inventory|payment|refund|outbox|inbox|worker|queue|db)\\.(create|cancel|confirm|expire|reserve|release|consume|apply|reconcile|webhook\\.process|event\\.process|operation\\.execute|gateway\\.execute|request|execute|relay|dispatch|replay|process|repair|schedule|job\\.stalled|transaction))$")'
+          - 'delete_key(span.attributes, "http.request.method") where not IsMatch(span.attributes["http.request.method"], "^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|_OTHER)$")'
+          - 'delete_key(span.attributes, "http.response.status_code") where not IsInt(span.attributes["http.response.status_code"])'
+          - 'delete_key(span.attributes, "db.system.name") where not IsMatch(span.attributes["db.system.name"], "^(postgresql|redis)$")'
+          - 'delete_key(span.attributes, "orderflow.redis.role") where not IsMatch(span.attributes["orderflow.redis.role"], "^(application|queue)$")'
+          - 'delete_key(span.attributes, "orderflow.payment.provider") where not IsMatch(span.attributes["orderflow.payment.provider"], "^(stripe_test|simulated|disabled|other)$")'
+          - 'delete_key(span.attributes, "orderflow.outcome") where not IsMatch(span.attributes["orderflow.outcome"], "^(success|failure)$")'
+    metric_statements:
+      - context: resource
+        statements: *application_resource
+      - context: scope
+        statements: *application_scope
+      - context: metric
+        statements:
+          - 'set(metric.description, "")'
+          - 'set(metric.unit, "") where not IsMatch(metric.unit, "^(|1|s|By|\\{[A-Za-z_]+\\})$")'
+      - context: datapoint
+        statements:
+          - 'keep_keys(datapoint.attributes, ["http.request.method", "http.route", "http.response.status_code", "error.type", "db.system.name", "db.operation.name", "db.namespace", "db.client.connection.state", "cpu.mode", "v8js.heap.space.name", "v8js.gc.type", "messaging.destination.name", "orderflow.runtime.role", "orderflow.outcome", "orderflow.db.scope", "orderflow.db.retry_reason", "orderflow.redis.role", "orderflow.queue.state", "orderflow.queue.job_outcome", "orderflow.worker.loop", "orderflow.transition", "orderflow.payment.provider", "orderflow.payment.operation_state", "orderflow.payment.event_state", "orderflow.refund.state", "orderflow.gateway.outcome", "orderflow.outbox.consumer", "orderflow.outbox.state", "orderflow.messaging.event", "orderflow.circuit.from", "orderflow.circuit.to", "orderflow.circuit.state", "orderflow.observation.scope", "orderflow.backlog.source", "orderflow.backlog.metric", "orderflow.invariant"])'
+          # A retained label name cannot carry arbitrary attribute values.
+          - 'delete_key(datapoint.attributes, "http.request.method") where datapoint.attributes["http.request.method"] != nil and not IsMatch(datapoint.attributes["http.request.method"], "^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|_OTHER|other)$")'
+          - 'delete_key(datapoint.attributes, "error.type") where datapoint.attributes["error.type"] != nil and not IsMatch(datapoint.attributes["error.type"], "^(_OTHER|Error|TypeError|AbortError|TimeoutError|SocketError|AggregateError|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|EPIPE|ERR_SOCKET_CLOSED|SocketClosedUnexpectedlyError|ConnectionTimeoutError|ClientClosedError|ReconnectStrategyError|[1-5][0-9]{2}|[0-9]{2}[A-Z0-9]{3})$")'
+          - 'delete_key(datapoint.attributes, "db.system.name") where datapoint.attributes["db.system.name"] != nil and not IsMatch(datapoint.attributes["db.system.name"], "^(postgresql|redis)$")'
+          - 'delete_key(datapoint.attributes, "db.operation.name") where datapoint.attributes["db.operation.name"] != nil and not IsMatch(datapoint.attributes["db.operation.name"], "^((?i:SELECT|INSERT|UPDATE|DELETE|BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE|SET|SHOW|EXPLAIN|WITH|GET|MGET|MSET|DEL|EXISTS|EVAL|EVALSHA|PING|INFO|AUTH|INCR|EXPIRE|PEXPIRE|TTL|PTTL|SADD|SREM|SMEMBERS|HGET|HSET|HDEL|MULTI|EXEC|DISCARD|WATCH|UNWATCH|CLIENT|HELLO|DISCONNECT|QUIT|UNKNOWN))$")'
+          - 'delete_key(datapoint.attributes, "db.client.connection.state") where datapoint.attributes["db.client.connection.state"] != nil and not IsMatch(datapoint.attributes["db.client.connection.state"], "^(idle|used)$")'
+          - 'delete_key(datapoint.attributes, "cpu.mode") where datapoint.attributes["cpu.mode"] != nil and not IsMatch(datapoint.attributes["cpu.mode"], "^(user|system)$")'
+          - 'delete_key(datapoint.attributes, "v8js.heap.space.name") where datapoint.attributes["v8js.heap.space.name"] != nil and not IsMatch(datapoint.attributes["v8js.heap.space.name"], "^(new_space|old_space|code_space|map_space|large_object_space|code_large_object_space|new_large_object_space|read_only_space|shared_space|shared_large_object_space|trusted_space|trusted_large_object_space|new|old|code|map|large_object|code_large_object|new_large_object|read_only|shared|shared_large_object|trusted|trusted_large_object)$")'
+          - 'delete_key(datapoint.attributes, "v8js.gc.type") where datapoint.attributes["v8js.gc.type"] != nil and not IsMatch(datapoint.attributes["v8js.gc.type"], "^(major|minor|incremental|weakcb|scavenge|mark_sweep_compact|incremental_marking|process_weak_callbacks)$")'
+          - 'delete_key(datapoint.attributes, "messaging.destination.name") where datapoint.attributes["messaging.destination.name"] != nil and not IsMatch(datapoint.attributes["messaging.destination.name"], "^(commerce-events|checkout-processing|payment-processing|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.runtime.role") where datapoint.attributes["orderflow.runtime.role"] != nil and not IsMatch(datapoint.attributes["orderflow.runtime.role"], "^(api|worker|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.outcome") where datapoint.attributes["orderflow.outcome"] != nil and not IsMatch(datapoint.attributes["orderflow.outcome"], "^(success|failure|reserved|rejected|released|consumed|progressed|unchanged|failed|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.db.scope") where datapoint.attributes["orderflow.db.scope"] != nil and not IsMatch(datapoint.attributes["orderflow.db.scope"], "^(checkout|payments|messaging|serializable|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.db.retry_reason") where datapoint.attributes["orderflow.db.retry_reason"] != nil and not IsMatch(datapoint.attributes["orderflow.db.retry_reason"], "^(serialization_failure|deadlock|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.redis.role") where datapoint.attributes["orderflow.redis.role"] != nil and not IsMatch(datapoint.attributes["orderflow.redis.role"], "^(application|queue)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.queue.state") where datapoint.attributes["orderflow.queue.state"] != nil and not IsMatch(datapoint.attributes["orderflow.queue.state"], "^(waiting|active|delayed|failed)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.queue.job_outcome") where datapoint.attributes["orderflow.queue.job_outcome"] != nil and not IsMatch(datapoint.attributes["orderflow.queue.job_outcome"], "^(completed|failed|retried)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.worker.loop") where datapoint.attributes["orderflow.worker.loop"] != nil and not IsMatch(datapoint.attributes["orderflow.worker.loop"], "^(outbox_relay|outbox_repair|checkout_repair|payment_scheduler|backlog_observer|queue_observer|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.transition") where datapoint.attributes["orderflow.transition"] != nil and not IsMatch(datapoint.attributes["orderflow.transition"], "^(created|confirmed|cancelled|expired|intent_created|captured|applied|application_rejected|review_required|requested|succeeded|failed|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.payment.provider") where datapoint.attributes["orderflow.payment.provider"] != nil and not IsMatch(datapoint.attributes["orderflow.payment.provider"], "^(disabled|simulated|stripe_test|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.payment.operation_state") where datapoint.attributes["orderflow.payment.operation_state"] != nil and not IsMatch(datapoint.attributes["orderflow.payment.operation_state"], "^(due|backoff|in_flight|claim_expired)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.payment.event_state") where datapoint.attributes["orderflow.payment.event_state"] != nil and not IsMatch(datapoint.attributes["orderflow.payment.event_state"], "^(due|backoff|in_flight|review_required)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.refund.state") where datapoint.attributes["orderflow.refund.state"] != nil and not IsMatch(datapoint.attributes["orderflow.refund.state"], "^(requested|processing|failed)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.gateway.outcome") where datapoint.attributes["orderflow.gateway.outcome"] != nil and not IsMatch(datapoint.attributes["orderflow.gateway.outcome"], "^(success|timeout|failure|circuit_rejected|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.outbox.consumer") where datapoint.attributes["orderflow.outbox.consumer"] != nil and not IsMatch(datapoint.attributes["orderflow.outbox.consumer"], "^(none|checkout[.]expiration|payments[.]checkout_lifecycle|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.outbox.state") where datapoint.attributes["orderflow.outbox.state"] != nil and not IsMatch(datapoint.attributes["orderflow.outbox.state"], "^(due|backoff|scheduled|in_flight|lease_expired|dead_lettered)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.messaging.event") where datapoint.attributes["orderflow.messaging.event"] != nil and not IsMatch(datapoint.attributes["orderflow.messaging.event"], "^(enqueued|dispatched|dispatch_failed|processed|duplicate|stale|retry_scheduled|rescheduled|dead_lettered|replayed|repaired|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.circuit.from") where datapoint.attributes["orderflow.circuit.from"] != nil and not IsMatch(datapoint.attributes["orderflow.circuit.from"], "^(closed|open|half_open|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.circuit.to") where datapoint.attributes["orderflow.circuit.to"] != nil and not IsMatch(datapoint.attributes["orderflow.circuit.to"], "^(closed|open|half_open|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.circuit.state") where datapoint.attributes["orderflow.circuit.state"] != nil and not IsMatch(datapoint.attributes["orderflow.circuit.state"], "^(closed|open|half_open|other)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.observation.scope") where datapoint.attributes["orderflow.observation.scope"] != nil and not IsMatch(datapoint.attributes["orderflow.observation.scope"], "^(global)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.backlog.source") where datapoint.attributes["orderflow.backlog.source"] != nil and not IsMatch(datapoint.attributes["orderflow.backlog.source"], "^(outbox|checkout|payments|invariants)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.backlog.metric") where datapoint.attributes["orderflow.backlog.metric"] != nil and not IsMatch(datapoint.attributes["orderflow.backlog.metric"], "^(due|backoff|scheduled|in_flight|lease_expired|dead_lettered|expiration_overdue|operations_(due|backoff|in_flight|claim_expired|overdue)|provider_events_(due|backoff|in_flight|review_required|exhausted)|refunds_(requested|processing|failed)|payment_review_required)$")'
+          - 'delete_key(datapoint.attributes, "orderflow.invariant") where datapoint.attributes["orderflow.invariant"] != nil and not IsMatch(datapoint.attributes["orderflow.invariant"], "^(duplicate_payment|duplicate_refund|duplicate_inventory_consumption)$")'
+          - 'delete_key(datapoint.attributes, "http.response.status_code") where not IsInt(datapoint.attributes["http.response.status_code"])'
+          - 'delete_key(datapoint.attributes, "db.namespace") where datapoint.attributes["db.namespace"] != "${env:ORDERFLOW_MONITOR_POSTGRES_DATABASE:-orderflow}"'
+          # Only framework templates on the business routes reported by the API.
+          - 'set(datapoint.attributes["http.route"], "(unrouted)") where datapoint.attributes["http.route"] != nil and not IsMatch(datapoint.attributes["http.route"], "^((\\(unrouted\\))|/api/(v1(?:/(?:problems(?:/:slug)?|merchant-applications(?:/me(?:/history)?)?|admin/(?:merchant-applications(?:/:id(?:/approve|/reject)?)?|stores(?:/:id(?:/suspend|/reactivate)?)?|categories(?:/:id(?:/archive)?)?|checkouts(?:/:checkoutId)?|payments(?:/:paymentId(?:/reconcile)?)?)|stores(?:/:slug(?:/products)?)?|categories|products(?:/:id)?|organizations/:organizationId/(?:store(?:/publish)?|products(?:/:id(?:/publish|/archive)?)?|inventory(?:/:productId(?:/movements|/adjustments)?)?|orders(?:/:orderId)?)|cart(?:/items(?:/:productId)?)?|checkouts(?:/:checkoutId(?:/cancel|/payment)?)?|checkout/quote))?|webhooks/stripe))$")'
+      - context: exemplar
+        statements:
+          - 'keep_keys(exemplar.filtered_attributes, [])'
+    log_statements:
+      - context: resource
+        statements: *application_resource
+      - context: scope
+        statements: *application_scope
+      - context: log
+        statements:
+          - 'keep_keys(log.attributes, ["http.response.status_code"])'
+          - 'delete_key(log.attributes, "http.response.status_code") where not IsInt(log.attributes["http.response.status_code"])'
+          - 'set(log.body, "OrderFlow application event") where log.body != "request completed" and log.body != "request errored" and log.body != "request aborted"'
+          - 'set(log.severity_text, "")'
 
 exporters:
   nop: {}
 
 service:
   extensions: [health_check]
+  telemetry:
+    logs:
+      output_paths: [/dev/null]
+      error_output_paths: [/dev/null]
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter]
+      processors: [memory_limiter, filter/application, transform/application, batch]
       exporters: [nop]
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter]
+      processors: [memory_limiter, filter/application, transform/application, batch]
       exporters: [nop]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter]
+      processors: [memory_limiter, filter/application, transform/application, batch]
       exporters: [nop]
