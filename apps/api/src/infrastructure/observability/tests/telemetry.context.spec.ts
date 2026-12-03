@@ -137,6 +137,38 @@ describe('trace context in structured logs', () => {
     await loggerProvider.shutdown();
   });
 
+  it('keeps arbitrary structured values out of production OTLP logs', async () => {
+    const records: ReadableLogRecord[] = [];
+    const loggerProvider = new LoggerProvider({
+      processors: [
+        {
+          onEmit: (record) => records.push(record),
+          forceFlush: () => Promise.resolve(),
+          shutdown: () => Promise.resolve(),
+        },
+      ],
+    });
+    const bridge = createPinoLogBridge(loggerProvider.getLogger('test'), true);
+    const marker = 'syntheticCanary19X8';
+    bridge(
+      JSON.stringify({
+        level: 40,
+        event: marker,
+        requestId: marker,
+        reason: marker,
+        msg: marker,
+        res: { statusCode: 503 },
+      }),
+    );
+    expect(records[0]?.severityText).toBe('WARN');
+    expect(records[0]?.attributes).toEqual({
+      'http.response.status_code': 503,
+    });
+    expect(records[0]?.body).toBe('OrderFlow application event');
+    expect(JSON.stringify(records)).not.toContain(marker);
+    await loggerProvider.shutdown();
+  });
+
   it('exports the route template from the request context, never the raw path', () => {
     const records: ReadableLogRecord[] = [];
     const loggerProvider = new LoggerProvider({

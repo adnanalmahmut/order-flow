@@ -11,7 +11,7 @@ instances for application state and BullMQ. Deploy PostgreSQL on an encrypted
 private link to a [separate database VPS](database.md), or start the
 `database` profile for a private single-host database. Prepare database
 roles, run the one-shot migrator, then finish schema grants before starting
-the API or workers. The migration service uses a dedicated env file.
+the API or workers. The migration service mounts its own database URL file.
 
 The defaults use 12 database connections per API and 8 per worker. At two
 replicas each, the total runtime limit is 40. Adjust the application pools
@@ -26,13 +26,10 @@ Recover queue transport from PostgreSQL outbox, inbox and lease state.
 Allow resident-memory headroom for AOF rewrite and reserve disk for
 durable Redis and PostgreSQL data.
 
-Mount the Redis password files from `/etc/orderflow/secrets`. Set each file's
-owner to UID 999 and mode to 0400. Keep the enclosing directory root-owned
-with mode 0700. If Docker remaps container UIDs, use the host UID mapped to 999. Create unique passwords with `openssl rand -hex 32` and set
-the matching application Redis and queue Redis URLs in the runtime env file.
-Keep `runtime.env` and `migrator.env` mode 0600. Use
-`docker compose config --quiet` to validate deployment configuration
-because full config rendering includes env-file values.
+Keep provider credentials and database URLs in the protected
+[deployment secret files](secrets.md). Use `docker compose config --quiet`
+to validate the deployment input. Use `runtime.env` for settings such as
+hostnames, Redis endpoints, pool sizes and the payment mode.
 
 The private collector accepts OTLP over HTTP and checks its memory budget.
 The initial configuration discards received signals. External export needs

@@ -1,0 +1,21 @@
+x-stripe-test: &stripe-test
+  environment:
+    STRIPE_SECRET_KEY_FILE: /run/secrets/stripe_test_key
+    STRIPE_WEBHOOK_SECRET_FILE: /run/secrets/stripe_webhook_secret
+  secrets: [stripe_test_key, stripe_webhook_secret]
+
+services:
+  api-1:
+    <<: *stripe-test
+  api-2:
+    <<: *stripe-test
+  worker-1:
+    <<: *stripe-test
+  worker-2:
+    <<: *stripe-test
+
+secrets:
+  stripe_test_key:
+    file: ${ORDERFLOW_STRIPE_TEST_KEY_FILE:-/etc/orderflow/secrets/stripe_test_key}
+  stripe_webhook_secret:
+    file: ${ORDERFLOW_STRIPE_WEBHOOK_SECRET_FILE:-/etc/orderflow/secrets/stripe_webhook_secret}

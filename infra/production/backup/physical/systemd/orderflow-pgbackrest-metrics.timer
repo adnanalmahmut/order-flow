@@ -1,0 +1,10 @@
+[Unit]
+Description=OrderFlow PostgreSQL physical backup metrics
+
+[Timer]
+OnBootSec=1m
+OnUnitInactiveSec=1m
+Unit=orderflow-pgbackrest@metrics.service
+
+[Install]
+WantedBy=timers.target

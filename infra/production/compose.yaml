@@ -10,10 +10,18 @@ x-hardened: &hardened
   security_opt: [no-new-privileges:true]
   logging: *logging
 
+x-app-env: &app-env
+  BETTER_AUTH_SECRET_FILE: /run/secrets/better_auth_secret
+  DATABASE_URL_FILE: /run/secrets/database_url
+  RESEND_API_KEY_FILE: /run/secrets/resend_api_key
+  REDIS_PASSWORD_FILE: /run/secrets/app_redis_password
+  QUEUE_REDIS_PASSWORD_FILE: /run/secrets/queue_redis_password
+
 x-app: &app
   <<: *hardened
   image: ${ORDERFLOW_APP_IMAGE:?Set an application image reference}
   env_file: ${ORDERFLOW_RUNTIME_ENV_FILE:-/etc/orderflow/runtime.env}
+  secrets: [better_auth_secret, database_url, resend_api_key, app_redis_password, queue_redis_password]
   tmpfs:
     - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
   networks: [private, egress]
@@ -29,6 +37,7 @@ x-api: &api
   <<: *app
   command: [api]
   environment:
+    <<: *app-env
     PORT: "4000"
     DATABASE_POOL_MAX: ${ORDERFLOW_API_POOL_MAX:-12}
     HTTP_TRUSTED_PROXY_ADDRESSES: ${ORDERFLOW_CADDY_PRIVATE_IP:-172.30.61.2}
@@ -45,6 +54,7 @@ x-worker: &worker
   <<: *app
   command: [worker]
   environment:
+    <<: *app-env
     WORKER_DATABASE_POOL_MAX: ${ORDERFLOW_WORKER_POOL_MAX:-8}
     WORKER_SHUTDOWN_TIMEOUT_MS: "15000"
     QUEUE_CONCURRENCY: ${ORDERFLOW_WORKER_CONCURRENCY:-5}
@@ -173,7 +183,9 @@ services:
     <<: *hardened
     image: ${ORDERFLOW_MIGRATOR_IMAGE:?Set a migration image reference}
     profiles: [migrate]
-    env_file: ${ORDERFLOW_MIGRATOR_ENV_FILE:-/etc/orderflow/migrator.env}
+    environment:
+      MIGRATION_DATABASE_URL_FILE: /run/secrets/migration_database_url
+    secrets: [migration_database_url]
     networks: [private, egress]
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
@@ -202,6 +214,14 @@ networks:
     internal: true
 
 secrets:
+  better_auth_secret:
+    file: ${ORDERFLOW_BETTER_AUTH_SECRET_FILE:-/etc/orderflow/secrets/better_auth_secret}
+  database_url:
+    file: ${ORDERFLOW_DATABASE_URL_FILE:-/etc/orderflow/secrets/database_url}
+  migration_database_url:
+    file: ${ORDERFLOW_MIGRATION_DATABASE_URL_FILE:-/etc/orderflow/secrets/migration_database_url}
+  resend_api_key:
+    file: ${ORDERFLOW_RESEND_API_KEY_FILE:-/etc/orderflow/secrets/resend_api_key}
   app_redis_password:
     file: ${ORDERFLOW_APP_REDIS_PASSWORD_FILE:-/etc/orderflow/secrets/app_redis_password}
   queue_redis_password:

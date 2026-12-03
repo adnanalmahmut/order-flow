@@ -76,19 +76,45 @@ reject DATABASE_URL '' DATABASE_URL
 "${compose[@]}" exec -T api node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { access } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 
-const response = await fetch('http://127.0.0.1:4000/api/auth/sign-up/email', {
-  method: 'POST',
-  headers: { 'content-type': 'application/json', origin: 'https://api.example.test' },
-  body: JSON.stringify({
-    name: 'Runtime Rehearsal',
-    email: 'rehearsal@example.test',
-    password: randomBytes(24).toString('hex'),
-  }),
+const origin = 'https://api.example.test';
+const local = 'http://127.0.0.1:4000';
+const email = 'rehearsal@example.test';
+const password = randomBytes(24).toString('hex');
+const newPassword = randomBytes(24).toString('hex');
+const headers = { 'content-type': 'application/json', origin };
+const post = (path, data) => fetch(`${local}/api/auth/${path}`, {
+  method: 'POST', headers, body: JSON.stringify(data),
+  signal: AbortSignal.timeout(6000),
 });
+
+let response = await post('sign-up/email', { name: 'Runtime Rehearsal', email, password });
 assert.equal(response.status, 200, 'production sign-up');
-await access('/tmp/resend-verification-observed');
+
+async function openMailLink(file) {
+  const link = new URL(await readFile(file, 'utf8'));
+  assert.equal(link.origin, origin, 'email links use the configured HTTPS origin');
+  return fetch(`${local}${link.pathname}${link.search}`, {
+    redirect: 'manual', signal: AbortSignal.timeout(6000),
+  });
+}
+
+response = await openMailLink('/tmp/resend-verification-observed');
+assert.ok([200, 302].includes(response.status), 'email verification');
+assert.equal((await post('sign-in/email', { email, password })).status, 200, 'verified sign-in');
+
+response = await post('request-password-reset', { email, redirectTo: `${origin}/account/reset` });
+assert.equal(response.status, 200, 'password reset request');
+response = await openMailLink('/tmp/resend-reset-observed');
+assert.equal(response.status, 302, 'password reset link redirect');
+const redirect = new URL(response.headers.get('location'));
+assert.equal(redirect.origin, origin, 'password reset stays on the trusted origin');
+const token = redirect.searchParams.get('token');
+assert.ok(token, 'password reset redirect includes a token');
+assert.equal((await post('reset-password', { token, newPassword })).status, 200, 'password reset');
+assert.equal((await post('sign-in/email', { email, password })).status, 401, 'old password rejected');
+assert.equal((await post('sign-in/email', { email, password: newPassword })).status, 200, 'new password accepted');
 JS
 for attempt in {1..45}; do
   if "${compose[@]}" logs --no-color worker | grep 'worker_consumers_started' >/dev/null; then

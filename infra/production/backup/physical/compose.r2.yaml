@@ -1,0 +1,22 @@
+services:
+  postgres:
+    environment:
+      ORDERFLOW_PGBACKREST_R2: '1'
+      PGBACKREST_REPO2_S3_BUCKET: ${ORDERFLOW_PGBACKREST_R2_BUCKET:?Set the private backup bucket}
+      PGBACKREST_REPO2_S3_ENDPOINT: ${ORDERFLOW_PGBACKREST_R2_ENDPOINT:?Set the R2 S3 endpoint hostname}
+      PGBACKREST_REPO2_RETENTION_FULL: ${ORDERFLOW_PGBACKREST_OFFSITE_RETENTION_DAYS:-14}
+      PGBACKREST_REPO2_RETENTION_HISTORY: ${ORDERFLOW_PGBACKREST_OFFSITE_RETENTION_DAYS:-14}
+    volumes:
+      - ../backup/physical/repo2.conf:/etc/orderflow/pgbackrest.d/repo2.conf:ro
+    secrets:
+      - pgbackrest_repo2_cipher_pass
+      - pgbackrest_repo2_s3_key
+      - pgbackrest_repo2_s3_key_secret
+
+secrets:
+  pgbackrest_repo2_cipher_pass:
+    file: ${ORDERFLOW_PGBACKREST_REPO2_CIPHER_FILE:-/etc/orderflow/secrets/pgbackrest_repo2_cipher_pass}
+  pgbackrest_repo2_s3_key:
+    file: ${ORDERFLOW_PGBACKREST_R2_KEY_FILE:-/etc/orderflow/secrets/pgbackrest_repo2_s3_key}
+  pgbackrest_repo2_s3_key_secret:
+    file: ${ORDERFLOW_PGBACKREST_R2_SECRET_FILE:-/etc/orderflow/secrets/pgbackrest_repo2_s3_key_secret}

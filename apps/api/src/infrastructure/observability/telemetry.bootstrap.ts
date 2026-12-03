@@ -211,6 +211,9 @@ export function startTelemetry(
   }
 
   const serviceName = TELEMETRY_SERVICE_NAMES[options.role];
+  const strict =
+    settings.deploymentEnvironment === 'staging' ||
+    settings.deploymentEnvironment === 'production';
   const diagnostics = new RateLimitedDiagnostics(
     serviceName,
     TELEMETRY_DIAGNOSTIC_WINDOW_MS,
@@ -277,7 +280,7 @@ export function startTelemetry(
 
   context.setGlobalContextManager(new AsyncLocalStorageContextManager());
   // W3C trace context only: baggage is deliberately not propagated.
-  propagation.setGlobalPropagator(new OrderflowPropagator());
+  propagation.setGlobalPropagator(new OrderflowPropagator(strict));
   trace.setGlobalTracerProvider(tracerProvider);
   metrics.setGlobalMeterProvider(meterProvider);
   if (loggerProvider) {
@@ -296,7 +299,10 @@ export function startTelemetry(
   preloadInstrumentedModules(diagnostics);
 
   const logSink = loggerProvider
-    ? createPinoLogBridge(loggerProvider.getLogger(TELEMETRY_SCOPE_NAME))
+    ? createPinoLogBridge(
+        loggerProvider.getLogger(TELEMETRY_SCOPE_NAME),
+        strict,
+      )
     : null;
 
   const deadlineMs = settings.exporter.timeoutMs;
