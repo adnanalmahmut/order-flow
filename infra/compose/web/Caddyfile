@@ -1,0 +1,28 @@
+{
+	# Caddy's own local CA; browsers in tests ignore it, people may trust it
+	# with `docker compose -f infra/compose/compose.web.yaml exec edge caddy trust`.
+	local_certs
+	skip_install_trust
+	admin 127.0.0.1:2019
+	auto_https disable_redirects
+}
+
+(app) {
+	# Caddy discards client-supplied X-Forwarded-* (no trusted_proxies) and
+	# sets them from the real peer; the token tells the app to believe them.
+	reverse_proxy {args[0]} {
+		header_up X-OrderFlow-Edge-Token {$ORDERFLOW_EDGE_TOKEN}
+	}
+}
+
+https://shop.orderflow.localhost:8443 {
+	import app host.docker.internal:3101
+}
+
+https://merchant.orderflow.localhost:8443 {
+	import app host.docker.internal:3102
+}
+
+https://admin.orderflow.localhost:8443 {
+	import app host.docker.internal:3103
+}

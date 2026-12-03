@@ -1,0 +1,4 @@
+@import 'tailwindcss';
+
+/* Scan this package's components for utilities wherever the CSS is imported. */
+@source '../';

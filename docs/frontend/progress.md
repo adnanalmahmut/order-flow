@@ -11,9 +11,9 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 
 | Stage | State | PR | Merge commit |
 |---|---|---|---|
-| Docs: plan and staging status | In progress | | |
-| F0 Backend contract preparation | Pending | | |
-| F1 Workspace, tooling and CI | Pending | | |
+| Docs: plan and staging status | Merged | #57 | `bd1655a` |
+| F0 Backend contract preparation | In review | #58 | |
+| F1 Workspace, tooling and CI | In progress | | |
 | F2 Design system | Pending | | |
 | F3 API client, auth modals, shells | Pending | | |
 | F4-F6 Storefront | Pending | | |
@@ -26,6 +26,18 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 
 - Baseline: backend `v0.9.4` (`1b80f6e`).
 - Required status check on `main`: `API & Contract CI (Backend)` (strict).
+- F0: schemas named with `.meta({ id })`; dereferenced paths identical, so no
+  wire change. Client-IP trust needs no API change:
+  `HTTP_TRUSTED_PROXY_ADDRESSES` already limits forwarded-header trust to exact
+  addresses. The frontend proxies forward `X-Forwarded-For` only when the edge
+  token matches.
+- F1: pnpm `12.16.1` everywhere (`packageManager`, CI, Docker images). Frontend
+  dependencies pinned to the newest stable release at least two weeks old
+  (Next.js 16.4.6, React 19.3.1, Tailwind CSS 4.3.5, Storybook 10.6.7). Vitest
+  stays on the repository's major 4; `@testing-library/jest-dom` was dropped
+  because its non-deprecated release needs Vitest 5.
+- Local HTTPS edge: Caddy on `:8443` with `shop`, `merchant` and `admin`
+  `.orderflow.localhost` hosts.
 
 ## Capability gaps
 
@@ -33,4 +45,4 @@ Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
 ## Next step
 
-Merge the documentation PR, then start F0.
+Merge F0 (#58) and F1, then build the design system (F2).

@@ -2,7 +2,7 @@ FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43dd
 
 FROM node-base AS workspace
 WORKDIR /workspace
-RUN npm install --global pnpm@10.34.9
+RUN npm install --global pnpm@12.16.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc ./
 COPY apps/api/package.json apps/api/
 COPY packages/authz-policy/package.json packages/authz-policy/

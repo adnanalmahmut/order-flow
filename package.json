@@ -2,6 +2,7 @@
   "name": "order-flow",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.16.1",
   "scripts": {
     "dev": "pnpm --parallel run dev:api dev:worker",
     "build": "pnpm -r build",
@@ -18,7 +19,7 @@
     "test:e2e": "pnpm --filter @app/api test:e2e",
     "test:integration": "pnpm --filter @app/api test:integration",
     "lint": "pnpm --filter @app/api lint",
-    "architecture:check": "depcruise --config .dependency-cruiser.cjs apps/api/src packages",
+    "architecture:check": "depcruise --config .dependency-cruiser.cjs apps/api/src packages && pnpm architecture:web",
     "format": "pnpm --filter @app/api format",
     "format:check": "pnpm --filter @app/api format:check",
     "typecheck": "pnpm --filter @repo/authz-policy build && pnpm --filter @app/api exec tsc --noEmit && pnpm --filter @app/api exec tsc --noEmit -p test/tsconfig.json",
@@ -68,9 +69,23 @@
     "chaos:payments": "node infra/performance/scripts/run-payment-chaos.mjs",
     "chaos:verify": "node infra/performance/scripts/run-stage04-campaign.mjs",
     "chaos:endurance": "node infra/performance/scripts/run-endurance-chaos.mjs",
-    "chaos:backup-drill": "node infra/performance/scripts/pg-backup-restore-drill.mjs"
+    "chaos:backup-drill": "node infra/performance/scripts/pg-backup-restore-drill.mjs",
+    "web:dev": "pnpm --parallel --filter @app/storefront --filter @app/merchant --filter @app/admin dev",
+    "web:edge": "docker compose -f infra/compose/compose.web.yaml up -d --wait",
+    "web:edge:down": "docker compose -f infra/compose/compose.web.yaml down",
+    "frontend:format": "prettier --write \"apps/{admin,merchant,storefront}/**/*.{ts,tsx,css,json,md}\" \"packages/{ui,api-client}/**/*.{ts,tsx,css,json,md}\" \"scripts/**/*.mjs\" --ignore-path .gitignore --ignore-path .prettierignore",
+    "frontend:format:check": "prettier --check \"apps/{admin,merchant,storefront}/**/*.{ts,tsx,css,json,md}\" \"packages/{ui,api-client}/**/*.{ts,tsx,css,json,md}\" \"scripts/**/*.mjs\" --ignore-path .gitignore --ignore-path .prettierignore",
+    "frontend:direction": "node scripts/check-direction.mjs apps/admin/src apps/merchant/src apps/storefront/src packages/ui/src",
+    "frontend:typecheck": "pnpm --filter @repo/authz-policy build && pnpm --filter \"./packages/{ui,api-client}\" --filter \"./apps/{admin,merchant,storefront}\" typecheck",
+    "frontend:lint": "pnpm --filter \"./packages/{ui,api-client}\" --filter \"./apps/{admin,merchant,storefront}\" lint",
+    "frontend:test": "pnpm --filter \"./packages/{ui,api-client}\" --filter \"./apps/{admin,merchant,storefront}\" test",
+    "frontend:build": "pnpm --filter @repo/authz-policy build && pnpm --filter \"./apps/{admin,merchant,storefront}\" build",
+    "frontend:check": "pnpm frontend:format:check && pnpm frontend:direction && pnpm frontend:typecheck && pnpm frontend:lint && pnpm frontend:test && pnpm frontend:build",
+    "test:scripts": "node --test scripts/*.test.mjs",
+    "architecture:web": "for app in admin merchant storefront; do depcruise --config .dependency-cruiser.cjs --ts-config apps/$app/tsconfig.json apps/$app/src || exit 1; done"
   },
   "devDependencies": {
-    "dependency-cruiser": "^18.9.0"
+    "dependency-cruiser": "^18.9.0",
+    "prettier": "^3.4.2"
   }
 }
