@@ -87,9 +87,11 @@ done
 printf 'postgresql://orderflow_runtime:%s@postgres:5432/orderflow\n' "$(<"$fixtures/postgres_runtime_password")" > "$fixtures/database_url"
 printf 'postgresql://orderflow_migrator:%s@postgres:5432/orderflow\n' "$(<"$fixtures/postgres_migrator_password")" > "$fixtures/migration_database_url"
 printf 're_%s\n' "$(openssl rand -hex 24)" > "$fixtures/resend_api_key"
-# Mounted fixtures serve containers running as different UIDs.
-chmod 0755 "$work" "$fixtures"
-chmod 0444 "$fixtures"/*
+# Mounted fixtures serve containers running as different UIDs. Role passwords
+# read only by the bootstrap script stay private, as it requires.
+chmod 0444 "$fixtures/postgres_admin_password" "$fixtures/app_redis_password" \
+  "$fixtures/queue_redis_password" "$fixtures/database_url" \
+  "$fixtures/migration_database_url" "$fixtures/better_auth_secret" "$fixtures/resend_api_key"
 
 ca="$work/caddy/caddy/pki/authorities/local"
 openssl ecparam -name prime256v1 -genkey -noout -out "$ca/root.key" 2>/dev/null
