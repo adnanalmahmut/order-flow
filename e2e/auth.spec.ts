@@ -1,70 +1,14 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
+import {
+  expectNoAxeViolations,
+  PASSWORD,
+  signIn,
+  signUpAndVerify,
+} from './support/auth';
 import { edgeRequest } from './support/edge-request';
 import { waitForMailLink } from './support/mail';
 import { ADMIN, MERCHANT, SHOP, uniqueEmail } from './support/stack';
-
-const PASSWORD = 'Correct-Horse-9-Battery';
-
-async function expectNoAxeViolations(page: Page) {
-  const { violations } = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-    .analyze();
-  expect(
-    violations.map(
-      (v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`,
-    ),
-  ).toEqual([]);
-}
-
-async function signUpAndVerify(
-  page: Page,
-  origin: string,
-  name: string,
-  email: string,
-) {
-  await page.goto(origin);
-  await page.getByRole('button', { name: 'Create account' }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Create your account' });
-  await dialog.getByLabel('Full name').fill(name);
-  await dialog.getByLabel('Email').fill(email);
-  await dialog.getByLabel('Password', { exact: true }).fill(PASSWORD);
-  await dialog.getByRole('button', { name: 'Create account' }).click();
-  await expect(
-    page.getByRole('dialog', { name: 'Check your inbox' }),
-  ).toContainText(email);
-
-  // The real verification link from the captured email (no database edits).
-  const link = await waitForMailLink(email, 'Verify');
-  await page.goto(link);
-  await expect(page).toHaveURL(`${origin}/`);
-  const signIn = page.getByRole('dialog', { name: 'Sign in' });
-  await expect(signIn).toContainText('Your email address is verified');
-  return signIn;
-}
-
-async function signIn(page: Page, email: string, password = PASSWORD) {
-  const dialog = page.getByRole('dialog', { name: 'Sign in' });
-  await dialog.getByLabel('Email').fill(email);
-  await dialog.getByLabel('Password', { exact: true }).fill(password);
-  // Every test shares one client address, so Better Auth's sign-in rate limit
-  // (a real control, kept on) can trip; wait it out as a person would.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await dialog.getByRole('button', { name: 'Sign in' }).click();
-    const limited = dialog
-      .getByRole('alert')
-      .filter({ hasText: 'Too many attempts' });
-    await expect(dialog.or(limited)).toBeVisible();
-    await Promise.race([
-      dialog.waitFor({ state: 'hidden' }),
-      limited.waitFor({ state: 'visible' }),
-    ]);
-    if (!(await limited.isVisible())) return;
-    await page.waitForTimeout(11_000);
-  }
-  await expect(dialog).toBeHidden();
-}
 
 test('sign-up, email verification, sign-in and sign-out through the modal', async ({
   page,

@@ -6,6 +6,9 @@ const config: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
   typedRoutes: true,
+  // Resolve metadata before streaming so every page has its <title> in the
+  // initial HTML (screen readers announce it on load).
+  htmlLimitedBots: /.*/,
   transpilePackages: ['@repo/ui', '@repo/api-client'],
 };
 

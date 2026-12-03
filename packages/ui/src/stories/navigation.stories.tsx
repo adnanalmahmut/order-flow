@@ -6,6 +6,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '../components/accordion';
+import { FilterPills } from '../components/filter-pills';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/tabs';
 import { ThemeToggle } from '../theme/theme-toggle';
 
@@ -49,6 +50,16 @@ function Navigation() {
           </AccordionContent>
         </AccordionItem>
       </Accordion>
+      <FilterPills
+        label="Filter by status"
+        value="confirmed"
+        onChange={() => undefined}
+        options={[
+          { value: 'all', label: 'All' },
+          { value: 'confirmed', label: 'Confirmed' },
+          { value: 'cancelled', label: 'Cancelled' },
+        ]}
+      />
       <ThemeToggle />
     </div>
   );

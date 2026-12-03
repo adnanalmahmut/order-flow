@@ -33,12 +33,9 @@ export function AccountMenu({ children }: { children?: ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Account menu for ${user.name}`}
-          className="cursor-pointer rounded-full"
-        >
-          <Avatar name={user.name} className="size-8" />
+        <button type="button" className="cursor-pointer rounded-full">
+          <Avatar name={user.name} className="size-8" decorative />
+          <span className="sr-only">Account menu for {user.name}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-60">
