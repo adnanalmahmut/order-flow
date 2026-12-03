@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { REPO_ROOT } from '../lib/env.mjs';
-import { runChaosExperiment } from '../lib/chaos.mjs';
-import { runK6Scenario } from '../scripts/run-k6.mjs';
+import {
+  createChaosK6WorkloadStarter,
+  runChaosExperiment,
+} from '../lib/chaos.mjs';
 
 function composeExec(composeArgs, env, args) {
   execFileSync('docker', [...composeArgs, ...args], {
@@ -54,11 +56,24 @@ export const paymentSimOutageRecoverySpec = {
   dataset: { profile: 'smoke', seed: 20261203, seedOnStart: true },
   workload: {
     scenario: 'full-purchase',
-    rate: 3,
+    rate: 1,
     warmupDuration: '2s',
-    measureDuration: '10s',
-    vus: 4,
-    maxVUs: 12,
+    measureDuration: '46s',
+    vus: 10,
+    maxVUs: 19,
+    extraEnv: { PERF_CONFIRM_POLL_ATTEMPTS: '16' },
+  },
+  workloadPolicy: {
+    mode: 'allow_expected_during_disruption',
+    allowedFailureKinds: ['http_503', 'http_502', 'http_504', 'network_error'],
+    allowedFailureRoutes: ['POST /api/v1/checkouts/:checkoutId/payment'],
+    inFlightDrainGraceMs: 2_500,
+    asyncRecoveryWindowMs: 38_000,
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 5,
+    minFaultActiveRequests: 3,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
   },
   target: {
     component: 'perf-payment-sim',
@@ -73,19 +88,19 @@ export const paymentSimOutageRecoverySpec = {
   },
   fault: {
     kind: 'payment_provider_outage_503',
-    preFaultDelayMs: 4_000,
+    preFaultDelayMs: 4_500,
     durationMs: 3_500,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Inject sticky HTTP 503 PROVIDER_UNAVAILABLE across all simulator routes under full-purchase traffic, then clear.',
   },
   expectedDegradedBehavior:
     'Payment initiation/reconciliation returns transient 503 errors; no partial orders or duplicate intents are created.',
   recoveryAction: 'Clear simulator faults and let reconciler drain pending/uncertain operations.',
-  recoveryDeadlineMs: 60_000,
+  recoveryDeadlineMs: 75_000,
   invariantChecks: {
     allowOrphanedSimulatorObjects: false,
     financialAudit: true,
+    strictFinalReconciliation: true,
   },
   expectedTerminals: {
     outboxDeadLettered: 0,
@@ -104,11 +119,16 @@ export const paymentSimAmbiguousMutationsSpec = {
   id: 'payment-sim-ambiguous-mutations',
   hypothesis:
     'Deterministic timeout_after and socket drop_after faults on create_intent and transient retrieve failures converge cleanly via stable idempotency keys without duplicate provider intents or refunds.',
+  workloadPolicy: {
+    ...paymentSimOutageRecoverySpec.workloadPolicy,
+    allowedFailureKinds: ['http_503', 'http_502', 'http_504', 'network_error'],
+    allowedFailureRoutes: ['POST /api/v1/checkouts/:checkoutId/payment'],
+    allowDroppedIterationsDuringFault: true,
+  },
   fault: {
     kind: 'payment_provider_ambiguous_outcomes',
-    preFaultDelayMs: 3_500,
+    preFaultDelayMs: 4_000,
     durationMs: 4_000,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Queue timeout_after and drop_after faults on create_intent plus transient retrieve_intent 503s under full-purchase traffic.',
   },
@@ -120,11 +140,27 @@ export const paymentSimSlowDegradationSpec = {
   id: 'payment-sim-slow-degradation',
   hypothesis:
     'Injecting high provider latency (1200ms + 300ms jitter) degrades checkout throughput smoothly without duplicate intents/refunds or stuck locks; resetting latency restores baseline performance.',
+  workload: {
+    scenario: 'full-purchase',
+    rate: 1,
+    warmupDuration: '2s',
+    measureDuration: '24s',
+    vus: 8,
+    maxVUs: 18,
+    extraEnv: { PERF_CONFIRM_POLL_ATTEMPTS: '20' },
+  },
+  workloadPolicy: {
+    mode: 'zero_errors',
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 5,
+    minFaultActiveRequests: 3,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
+  },
   fault: {
     kind: 'payment_provider_slow_responses',
-    preFaultDelayMs: 4_000,
+    preFaultDelayMs: 4_500,
     durationMs: 3_500,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Raise simulator latency to 1200ms +/- 300ms under full-purchase traffic, then restore 15ms.',
   },
@@ -136,41 +172,47 @@ export const paymentSimRestartRecoverySpec = {
   id: 'payment-sim-restart-recovery',
   hypothesis:
     'Stopping and restarting the isolated perf-payment-sim container with SIM_STATE_FILE persistence preserves committed provider intents and idempotency keys, letting OrderFlow reconcile and maintain 1-to-1 PostgreSQL-to-simulator parity.',
+  workloadPolicy: {
+    mode: 'allow_expected_during_disruption',
+    allowedFailureKinds: [
+      'http_503',
+      'http_502',
+      'http_504',
+      'network_error',
+      'sim_http_0',
+      'sim_http_503',
+    ],
+    allowedFailureRoutes: [
+      'POST /api/v1/checkouts/:checkoutId/payment',
+      'SIM POST /control/intents/capture-by-correlation',
+    ],
+    inFlightDrainGraceMs: 2_500,
+    asyncRecoveryWindowMs: 38_000,
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 5,
+    minFaultActiveRequests: 3,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
+  },
   fault: {
     kind: 'payment_simulator_restart',
-    preFaultDelayMs: 4_000,
+    preFaultDelayMs: 4_500,
     durationMs: 2_500,
-    allowWorkloadErrorsDuringFault: true,
     description:
       'Stop and restart perf-payment-sim container during full-purchase traffic with durable SIM_STATE_FILE volume.',
   },
   recoveryAction: 'Start perf-payment-sim, wait for /health, and drain backlog.',
 };
 
-function makeWorkloadStarter(spec, envOverrides) {
-  return ({ runId, markWorkloadStarted }) =>
-    runK6Scenario({
-      scenario: spec.workload.scenario,
-      dataset: spec.dataset.profile,
-      runId: `${runId}-k6`,
-      rate: String(spec.workload.rate),
-      warmupDuration: spec.workload.warmupDuration,
-      measureDuration: spec.workload.measureDuration,
-      preAllocatedVUs: String(spec.workload.vus),
-      maxVUs: String(spec.workload.maxVUs),
-      noDeps: true,
-      allowFailure: Boolean(spec.fault.allowWorkloadErrorsDuringFault),
-      onK6Starting: markWorkloadStarted,
-      envOverrides,
-    });
-}
-
 export function runPaymentSimOutageRecovery(options = {}) {
   const envOverrides = { ...options.envOverrides, PERF_RELIABILITY: 'true' };
   return runChaosExperiment(
     paymentSimOutageRecoverySpec,
     {
-      startWorkload: makeWorkloadStarter(paymentSimOutageRecoverySpec, envOverrides),
+      startWorkload: createChaosK6WorkloadStarter(
+        paymentSimOutageRecoverySpec,
+        envOverrides,
+      ),
       injectFault: async ({ env }) => {
         await simPost(env, '/control/faults', {
           expectedIdentity: env.PERF_SIMULATOR_IDENTITY,
@@ -198,7 +240,10 @@ export function runPaymentSimAmbiguousMutations(options = {}) {
   return runChaosExperiment(
     paymentSimAmbiguousMutationsSpec,
     {
-      startWorkload: makeWorkloadStarter(paymentSimAmbiguousMutationsSpec, envOverrides),
+      startWorkload: createChaosK6WorkloadStarter(
+        paymentSimAmbiguousMutationsSpec,
+        envOverrides,
+      ),
       injectFault: async ({ env }) => {
         await simPost(env, '/control/faults', {
           expectedIdentity: env.PERF_SIMULATOR_IDENTITY,
@@ -230,7 +275,10 @@ export function runPaymentSimSlowDegradation(options = {}) {
   return runChaosExperiment(
     paymentSimSlowDegradationSpec,
     {
-      startWorkload: makeWorkloadStarter(paymentSimSlowDegradationSpec, envOverrides),
+      startWorkload: createChaosK6WorkloadStarter(
+        paymentSimSlowDegradationSpec,
+        envOverrides,
+      ),
       injectFault: async ({ env }) => {
         await simPost(env, '/control/config', {
           expectedIdentity: env.PERF_SIMULATOR_IDENTITY,
@@ -262,7 +310,10 @@ export function runPaymentSimRestartRecovery(options = {}) {
   return runChaosExperiment(
     paymentSimRestartRecoverySpec,
     {
-      startWorkload: makeWorkloadStarter(paymentSimRestartRecoverySpec, envOverrides),
+      startWorkload: createChaosK6WorkloadStarter(
+        paymentSimRestartRecoverySpec,
+        envOverrides,
+      ),
       injectFault: async ({ composeArgs, env }) => {
         composeExec(composeArgs, env, ['stop', '-t', '2', 'perf-payment-sim']);
       },

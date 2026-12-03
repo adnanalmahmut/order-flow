@@ -7,6 +7,7 @@ import { createPrng } from '../fixtures/prng.mjs';
 import { loadApiDependencies } from '../lib/api-deps.mjs';
 import { loadPerfEnv, REPO_ROOT } from '../lib/env.mjs';
 import {
+  acquireOperationLock,
   assertPerfOptIn,
   assertSafePerfDatabaseUrl,
   assertSafePerfRedisUrl,
@@ -105,6 +106,12 @@ export async function runSeed(options = {}) {
   const { dbName } = assertSafePerfDatabaseUrl(env.PERF_DATABASE_URL);
   assertSafePerfRedisUrl(env.PERF_REDIS_URL);
   assertSafePerfRedisUrl(env.PERF_QUEUE_REDIS_URL);
+
+  const opLock = acquireOperationLock(
+    resolve(REPO_ROOT, '.perf-results'),
+    `seed-${options.dataset ?? 'smoke'}`,
+    { operation: 'perf_seed', lockToken: options.lockToken },
+  );
 
   const profile = getDatasetProfile(options.dataset ?? 'smoke');
   const seedValue = Number.isFinite(options.seed) && options.seed !== null
@@ -751,6 +758,7 @@ export async function runSeed(options = {}) {
     }
     await redis.quit().catch(() => redis.disconnect());
     await pool.end();
+    opLock.release();
   }
 }
 

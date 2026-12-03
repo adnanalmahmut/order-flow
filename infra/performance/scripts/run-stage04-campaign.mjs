@@ -48,7 +48,8 @@ function evaluateObjectives(results) {
       experimentId: entry.experimentId,
       targetDrainMs,
       actualDrainMs,
-      actualHealthyMs: entry.durationsMs?.timeToHealthyMs ?? null,
+      actualHealthyMs: entry.durationsMs?.timeToReadinessMs ?? entry.durationsMs?.timeToHealthyMs ?? null,
+      actualStableServiceMs: entry.durationsMs?.timeToStableServiceMs ?? null,
       withinObjective,
     };
   });
@@ -107,9 +108,11 @@ export async function runStage04Campaign() {
         experimentId: id,
         runId: res.runId,
         passed: res.passed,
+        acceptanceFailures: res.report.acceptanceFailures,
         durationsMs: res.report.durationsMs,
         maxObservedBacklog: res.report.backlog.maxObservedBacklog,
         financialAudit: res.report.financialAudit,
+        trackedCheckouts: res.report.trackedCheckouts,
         workloadMetrics: res.report.workloadMetrics,
       });
     }
@@ -138,9 +141,11 @@ export async function runStage04Campaign() {
       experimentId: TELEMETRY_EXPERIMENT,
       runId: telRes.runId,
       passed: telRes.passed,
+      acceptanceFailures: telRes.report.acceptanceFailures,
       durationsMs: telRes.report.durationsMs,
       maxObservedBacklog: telRes.report.backlog.maxObservedBacklog,
       financialAudit: telRes.report.financialAudit,
+      trackedCheckouts: telRes.report.trackedCheckouts,
       workloadMetrics: telRes.report.workloadMetrics,
     });
 

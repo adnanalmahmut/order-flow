@@ -49,8 +49,11 @@ export async function runInfraChaosCampaign() {
         experimentId: id,
         runId: res.runId,
         passed: res.passed,
+        acceptanceFailures: res.report.acceptanceFailures,
         durationsMs: res.report.durationsMs,
         maxObservedBacklog: res.report.backlog.maxObservedBacklog,
+        financialAudit: res.report.financialAudit,
+        trackedCheckouts: res.report.trackedCheckouts,
         workloadMetrics: res.report.workloadMetrics,
       });
     }
@@ -71,8 +74,11 @@ export async function runInfraChaosCampaign() {
         experimentId: id,
         runId: res.runId,
         passed: res.passed,
+        acceptanceFailures: res.report.acceptanceFailures,
         durationsMs: res.report.durationsMs,
         maxObservedBacklog: res.report.backlog.maxObservedBacklog,
+        financialAudit: res.report.financialAudit,
+        trackedCheckouts: res.report.trackedCheckouts,
         workloadMetrics: res.report.workloadMetrics,
       });
     }
@@ -95,8 +101,11 @@ export async function runInfraChaosCampaign() {
         experimentId: id,
         runId: res.runId,
         passed: res.passed,
+        acceptanceFailures: res.report.acceptanceFailures,
         durationsMs: res.report.durationsMs,
         maxObservedBacklog: res.report.backlog.maxObservedBacklog,
+        financialAudit: res.report.financialAudit,
+        trackedCheckouts: res.report.trackedCheckouts,
         workloadMetrics: res.report.workloadMetrics,
       });
     }

@@ -97,6 +97,29 @@ export function getMerchantSession(config, merchant, opts = {}) {
   return getCachedSession(config, merchant, opts);
 }
 
+export function notifySetupComplete() {
+  console.log(`__ORDERFLOW_K6_SETUP_DONE__:${Date.now()}`);
+}
+
+export function selectCustomerSlice(manifest, count) {
+  const customers = Array.isArray(manifest && manifest.customers)
+    ? manifest.customers
+    : [];
+  if (customers.length === 0) return [];
+  const reserveTail = customers.length > count ? 1 : 0;
+  const usableLength = Math.max(1, customers.length - reserveTail);
+  const rawOffset = Number(__ENV.PERF_CUSTOMER_OFFSET || 0);
+  const offset = Number.isFinite(rawOffset) && rawOffset >= 0
+    ? Math.floor(rawOffset) % usableLength
+    : 0;
+  const take = Math.min(count, usableLength);
+  const selected = [];
+  for (let i = 0; i < take; i += 1) {
+    selected.push(customers[(offset + i) % usableLength]);
+  }
+  return selected;
+}
+
 export function getAdminSession(config, admin, opts = {}) {
   return getCachedSession(config, admin, opts);
 }

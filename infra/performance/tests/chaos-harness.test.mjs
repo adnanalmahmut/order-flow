@@ -34,16 +34,22 @@ import {
 } from '../experiments/worker-process-failure.mjs';
 import {
   acquireExperimentLock,
+  bucketK6TimelineEvents,
   computeBusinessEffectsDelta,
+  evaluateWorkloadAcceptance,
   validateExperimentSpec,
+  verifyTrackedCheckoutsWithPool,
 } from '../lib/chaos.mjs';
 import {
   assertChaosOptIn,
   assertSafeChaosQueuePrefix,
   assertSafeComposeProjectName,
+  assertSafeRestoreDatabaseName,
   verifyContainerIdentity,
   verifyLiveRedisNamespace,
 } from '../lib/safety.mjs';
+import { runPgBackupRestoreDrill } from '../scripts/pg-backup-restore-drill.mjs';
+import { validateEnduranceArgs } from '../scripts/run-endurance-chaos.mjs';
 
 test('assertChaosOptIn fails closed without explicit isolated + destructive + chaos flags', () => {
   assert.throws(
@@ -310,4 +316,376 @@ test('computeBusinessEffectsDelta reports committed deltas, technical recovery a
   assert.equal(res.technicalRecoveryAttempts.outboxProcessAttempts, 2);
   assert.equal(res.technicalRecoveryAttempts.paymentOpAttempts, 3);
   assert.equal(res.lostOrDuplicateEffects.duplicatePaymentsPerCheckout, 0);
+});
+
+test('validateExperimentSpec rejects deprecated allowWorkloadErrorsDuringFault and invalid workloadPolicy', () => {
+  assert.throws(
+    () =>
+      validateExperimentSpec({
+        ...apiGracefulSingleFailureSpec,
+        fault: {
+          ...apiGracefulSingleFailureSpec.fault,
+          allowWorkloadErrorsDuringFault: true,
+        },
+      }),
+    /deprecated fault\.allowWorkloadErrorsDuringFault/,
+  );
+
+  assert.throws(
+    () =>
+      validateExperimentSpec({
+        ...apiGracefulSingleFailureSpec,
+        workloadPolicy: { mode: 'allow_expected_during_disruption' },
+      }),
+    /allowedFailureKinds/,
+  );
+});
+
+function buildPoint(metric, value, timeMs, tags = {}) {
+  return JSON.stringify({
+    type: 'Point',
+    metric,
+    data: { time: new Date(timeMs).toISOString(), value, tags },
+  });
+}
+
+test('bucketK6TimelineEvents and evaluateWorkloadAcceptance fail closed on setup, preFault, postRecovery, disallowed fault errors, and non-overlapping faults', () => {
+  const baseMs = Date.parse('2026-12-03T00:00:00.000Z');
+  const windows = {
+    setupCompletedAtMs: baseMs + 1_000,
+    faultStartAtMs: baseMs + 5_000,
+    faultRemovedAtMs: baseMs + 8_000,
+    disruptionEndAtMs: baseMs + 10_000,
+  };
+
+  const healthyLines = [
+    buildPoint('http_reqs', 1, baseMs + 500, { traffic_class: 'setup', phase: 'setup' }),
+    ...Array.from({ length: 10 }, (_, i) =>
+      buildPoint('http_reqs', 1, baseMs + 2_000 + i * 200, { traffic_class: 'app', phase: 'measure' }),
+    ),
+    ...Array.from({ length: 6 }, (_, i) =>
+      buildPoint('http_reqs', 1, baseMs + 5_500 + i * 300, { traffic_class: 'app', phase: 'measure' }),
+    ),
+    buildPoint('orderflow_unexpected_failures_total', 1, baseMs + 6_000, {
+      traffic_class: 'app',
+      phase: 'measure',
+      kind: 'http_502',
+      route: 'GET /api/v1/products',
+    }),
+    ...Array.from({ length: 10 }, (_, i) =>
+      buildPoint('http_reqs', 1, baseMs + 11_000 + i * 200, { traffic_class: 'app', phase: 'measure' }),
+    ),
+    buildPoint('orderflow_workflow_iterations_total', 1, baseMs + 12_000, { outcome: 'browse' }),
+    buildPoint('orderflow_workflow_iterations_total', 1, baseMs + 12_500, { outcome: 'checkout' }),
+    buildPoint('orderflow_workflow_iterations_total', 1, baseMs + 13_000, { outcome: 'checkout' }),
+  ];
+
+  const healthyResult = { report: { exitCode: 99, k6Summary: { ok: true } } };
+  const validTimeline = bucketK6TimelineEvents(healthyLines.join('\n'), windows);
+  const passEval = evaluateWorkloadAcceptance(
+    apiGracefulSingleFailureSpec,
+    healthyResult,
+    validTimeline,
+  );
+  assert.equal(passEval.passed, true);
+
+  // 1. Setup error must fail even for allow_expected_during_disruption
+  const setupFailTimeline = bucketK6TimelineEvents(
+    [
+      ...healthyLines,
+      buildPoint('orderflow_unexpected_failures_total', 1, baseMs + 400, {
+        traffic_class: 'setup',
+        phase: 'setup',
+        kind: 'http_500',
+        route: 'POST /api/auth/sign-in/email',
+      }),
+    ].join('\n'),
+    windows,
+  );
+  const setupFail = evaluateWorkloadAcceptance(
+    apiGracefulSingleFailureSpec,
+    healthyResult,
+    setupFailTimeline,
+  );
+  assert.equal(setupFail.passed, false);
+  assert.ok(setupFail.failures.some((f) => f.includes('setup_failures')));
+
+  // 2. Pre-fault error must fail even when disruption policy allows errors during fault
+  const preFaultFail = evaluateWorkloadAcceptance(
+    apiGracefulSingleFailureSpec,
+    healthyResult,
+    bucketK6TimelineEvents(
+      [
+        ...healthyLines,
+        buildPoint('orderflow_unexpected_failures_total', 1, baseMs + 3_000, {
+          traffic_class: 'app',
+          phase: 'measure',
+          kind: 'http_502',
+          route: 'GET /api/v1/products',
+        }),
+      ].join('\n'),
+      windows,
+    ),
+  );
+  assert.equal(preFaultFail.passed, false);
+  assert.ok(preFaultFail.failures.some((f) => f.includes('prefault_workload_failures')));
+
+  // 3. Post-recovery error must fail
+  const postFail = evaluateWorkloadAcceptance(
+    apiGracefulSingleFailureSpec,
+    healthyResult,
+    bucketK6TimelineEvents(
+      [
+        ...healthyLines,
+        buildPoint('orderflow_unexpected_failures_total', 1, baseMs + 13_500, {
+          traffic_class: 'app',
+          phase: 'measure',
+          kind: 'http_502',
+          route: 'GET /api/v1/products',
+        }),
+      ].join('\n'),
+      windows,
+    ),
+  );
+  assert.equal(postFail.passed, false);
+  assert.ok(postFail.failures.some((f) => f.includes('post_recovery_workload_failures')));
+
+  // 4. Disallowed error kind/route during fault must fail
+  const wrongKind = evaluateWorkloadAcceptance(
+    paymentSimOutageRecoverySpec,
+    healthyResult,
+    bucketK6TimelineEvents(
+      [
+        ...healthyLines,
+        buildPoint('orderflow_unexpected_failures_total', 1, baseMs + 6_100, {
+          traffic_class: 'app',
+          phase: 'measure',
+          kind: 'http_404',
+          route: 'GET /api/v1/products',
+        }),
+      ].join('\n'),
+      windows,
+    ),
+  );
+  assert.equal(wrongKind.passed, false);
+  assert.ok(wrongKind.failures.some((f) => f.includes('disallowed_fault_active_failure')));
+
+  // 5. Non-overlapping fault (no traffic during faultActive window) must fail
+  const noOverlapLines = healthyLines.filter((l) => {
+    const t = Date.parse(JSON.parse(l).data.time);
+    return t < windows.faultStartAtMs || t > windows.disruptionEndAtMs;
+  });
+  const noOverlap = evaluateWorkloadAcceptance(
+    apiGracefulSingleFailureSpec,
+    { report: { exitCode: 0, k6Summary: { ok: true } } },
+    bucketK6TimelineEvents(noOverlapLines.join('\n'), windows),
+  );
+  assert.equal(noOverlap.passed, false);
+  assert.ok(noOverlap.failures.some((f) => f.includes('fault_did_not_overlap_traffic')));
+
+  // 6. Missing workload execution or missing post-recovery workflows must fail
+  const missingWorkload = evaluateWorkloadAcceptance(
+    apiGracefulSingleFailureSpec,
+    null,
+    validTimeline,
+  );
+  assert.equal(missingWorkload.passed, false);
+  assert.ok(missingWorkload.failures.includes('missing_workload_execution'));
+
+  // 7. Async recovery window permits worker-poll lag inside breaker cooldown,
+  //    but rejects workflow errors AFTER asyncRecoveryEndAtMs
+  const asyncWindows = {
+    setupCompletedAtMs: baseMs + 1_000,
+    faultStartAtMs: baseMs + 5_000,
+    faultRemovedAtMs: baseMs + 8_000,
+    disruptionEndAtMs: baseMs + 10_000,
+    asyncRecoveryEndAtMs: baseMs + 20_000,
+  };
+  const postAsyncErrLines = [
+    ...healthyLines,
+    buildPoint('orderflow_workflow_iterations_total', 1, baseMs + 15_000, { outcome: 'error' }),
+    buildPoint('orderflow_workflow_iterations_total', 1, baseMs + 22_000, { outcome: 'error' }),
+  ];
+  const asyncFailEval = evaluateWorkloadAcceptance(
+    {
+      ...apiGracefulSingleFailureSpec,
+      workloadPolicy: {
+        ...apiGracefulSingleFailureSpec.workloadPolicy,
+        asyncRecoveryWindowMs: 15_000,
+        minPostRecoveryWorkflows: 1,
+      },
+    },
+    healthyResult,
+    bucketK6TimelineEvents(postAsyncErrLines.join('\n'), asyncWindows),
+  );
+  assert.equal(asyncFailEval.passed, false);
+  assert.ok(asyncFailEval.failures.some((f) => f.includes('post_recovery_workflow_errors=1')));
+});
+
+test('verifyTrackedCheckoutsWithPool detects missing or altered acknowledged pre-fault checkouts', async () => {
+  const res = await verifyTrackedCheckoutsWithPool(
+    {
+      async query() {
+        return {
+          rows: [
+            {
+              id: 'chk-1',
+              customer_user_id: 'cust-1',
+              idempotency_key: 'idem-1',
+              status: 'confirmed',
+              total_amount_minor: 999,
+              currency: 'USD',
+              item_count: 1,
+              reservation_count: 1,
+            },
+          ],
+        };
+      },
+    },
+    [
+      {
+        checkoutId: 'chk-1',
+        customerUserId: 'cust-1',
+        idempotencyKey: 'idem-1',
+        totalAmountMinor: 1500,
+        currency: 'USD',
+      },
+      {
+        checkoutId: 'chk-missing',
+        customerUserId: 'cust-2',
+        idempotencyKey: 'idem-2',
+        totalAmountMinor: 1000,
+        currency: 'USD',
+      },
+    ],
+  );
+  assert.equal(res.passed, false);
+  assert.ok(res.failures.includes('tracked_checkout_amount_mismatch=chk-1'));
+  assert.ok(res.failures.includes('tracked_checkout_missing=chk-missing'));
+});
+
+test('pg backup/restore drill safety fails closed on invalid targets, failed identity, and pre-existing DBs without running DROP or rm', async () => {
+  assert.throws(
+    () => assertSafeRestoreDatabaseName('order_flow', 'order_flow_restore_drill_1'),
+    /unexpected source DB/,
+  );
+  assert.throws(
+    () => assertSafeRestoreDatabaseName('order_flow_perf', 'order_flow_perf'),
+    /invalid isolated restore DB name/,
+  );
+
+  const queriesExecuted = [];
+  const execCalls = [];
+  const baseEnvOverrides = {
+    ORDERFLOW_PERF_ENV: 'isolated',
+    ORDERFLOW_PERF_ALLOW_DESTRUCTIVE: 'true',
+    ORDERFLOW_CHAOS_ALLOW: 'true',
+    PERF_DATABASE_URL: 'postgresql://perf_user:pw@127.0.0.1:55432/order_flow_perf',
+  };
+
+  // Case 1: Identity check fails -> ZERO SQL DROP and ZERO docker rm
+  await assert.rejects(
+    () =>
+      runPgBackupRestoreDrill({
+        envOverrides: baseEnvOverrides,
+        deps: {
+          Pool: class {
+            async query(sql) {
+              queriesExecuted.push(sql);
+              return { rows: [] };
+            }
+            async end() {}
+          },
+          verifyLiveDatabaseIdentity: async () => {
+            throw new Error('Fail-closed: identity marker mismatch');
+          },
+          verifyLiveComposeTargets: () => [],
+          execBounded: (_cmd, args) => {
+            execCalls.push(args);
+          },
+        },
+      }),
+    /identity marker mismatch/,
+  );
+  assert.equal(
+    queriesExecuted.some((q) => /DROP DATABASE/i.test(q)),
+    false,
+  );
+  assert.equal(execCalls.length, 0);
+
+  // Case 2: Pre-existing restore DB -> throws without executing DROP DATABASE
+  queriesExecuted.length = 0;
+  await assert.rejects(
+    () =>
+      runPgBackupRestoreDrill({
+        envOverrides: baseEnvOverrides,
+        restoreDbName: 'order_flow_perf_restore_drill_existing_123',
+        deps: {
+          Pool: class {
+            async query(sql) {
+              queriesExecuted.push(sql);
+              if (sql.includes('FROM pg_database')) {
+                return { rows: [{ '?column?': 1 }] };
+              }
+              return { rows: [] };
+            }
+            async end() {}
+          },
+          verifyLiveDatabaseIdentity: async () => ({ ok: true }),
+          verifyLiveComposeTargets: () => [],
+          execBounded: (_cmd, args) => {
+            execCalls.push(args);
+          },
+        },
+      }),
+    /already exists/,
+  );
+  assert.equal(
+    queriesExecuted.some((q) => /DROP DATABASE/i.test(q)),
+    false,
+  );
+  assert.equal(execCalls.length, 0);
+
+  // Case 3: Concurrent operation lock blocks backup/restore drill
+  const { REPO_ROOT } = await import('../lib/env.mjs');
+  const { resolve } = await import('node:path');
+  const release = acquireExperimentLock(resolve(REPO_ROOT, '.perf-results'), 'active-other-op');
+  try {
+    await assert.rejects(
+      () =>
+        runPgBackupRestoreDrill({
+          envOverrides: baseEnvOverrides,
+          deps: {
+            Pool: class {
+              async query() { return { rows: [] }; }
+              async end() {}
+            },
+            verifyLiveDatabaseIdentity: async () => ({ ok: true }),
+            verifyLiveComposeTargets: () => [],
+          },
+        }),
+      /overlapping/,
+    );
+  } finally {
+    release();
+  }
+});
+
+test('validateEnduranceArgs validates mode, duration, maxCycles, and dataset defaults', () => {
+  assert.deepEqual(validateEnduranceArgs({}), {
+    mode: 'persistent',
+    durationMinutes: 60,
+    maxCycles: null,
+    dataset: 'standard',
+  });
+  assert.deepEqual(validateEnduranceArgs({ mode: 'independent', durationMinutes: 10 }), {
+    mode: 'independent',
+    durationMinutes: 10,
+    maxCycles: null,
+    dataset: 'smoke',
+  });
+  assert.throws(() => validateEnduranceArgs({ durationMinutes: 0 }), /between 1 and 240/);
+  assert.throws(() => validateEnduranceArgs({ durationMinutes: Number.NaN }), /between 1 and 240/);
+  assert.throws(() => validateEnduranceArgs({ mode: 'broken' }), /invalid endurance mode/);
+  assert.throws(() => validateEnduranceArgs({ maxCycles: 0 }), /integer between 1 and 500/);
 });

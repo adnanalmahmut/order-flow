@@ -147,6 +147,10 @@ export async function captureDbAndRedisSnapshot(envOverrides = {}) {
   });
 
   try {
+    const dbSizeRes = await pool.query(
+      'SELECT pg_database_size(current_database())::bigint AS db_size_bytes',
+    );
+
     const dbStatsRes = await pool.query(
       `
       SELECT
@@ -212,6 +216,7 @@ export async function captureDbAndRedisSnapshot(envOverrides = {}) {
 
     return {
       capturedAt: new Date().toISOString(),
+      pgDatabaseSizeBytes: Number(dbSizeRes.rows[0]?.db_size_bytes ?? 0),
       pgStatDatabase: dbStatsRes.rows[0] ?? null,
       pgActivity: activityRes.rows[0] ?? null,
       ungrantedLocks: locksRes.rows[0]?.ungranted_locks ?? 0,

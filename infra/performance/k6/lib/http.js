@@ -109,7 +109,12 @@ export function apiRequest(config, method, path, opts = {}) {
     if (res.status === 429) {
       rateLimitedTotal.add(1, { route });
       if (!allowRateLimit) {
-        unexpectedFailuresTotal.add(1, { route, kind: 'rate_limited' });
+        unexpectedFailuresTotal.add(1, {
+          route,
+          kind: 'rate_limited',
+          phase,
+          traffic_class: trafficClass,
+        });
       }
     } else if (conflictStatuses.indexOf(res.status) !== -1) {
       if (!inWarmup) {
@@ -123,6 +128,8 @@ export function apiRequest(config, method, path, opts = {}) {
       unexpectedFailuresTotal.add(1, {
         route,
         kind: family === 'network_error' ? 'network_error' : `http_${res.status}`,
+        phase,
+        traffic_class: trafficClass,
       });
     }
   }
@@ -132,6 +139,7 @@ export function apiRequest(config, method, path, opts = {}) {
 
 export function simulatorControlRequest(config, method, path, body) {
   const route = `SIM ${method} ${path}`;
+  const phase = isWarmupPhase() ? 'warmup' : 'measure';
   const headers = {
     Accept: 'application/json',
   };
@@ -149,7 +157,7 @@ export function simulatorControlRequest(config, method, path, body) {
         name: route,
         route,
         traffic_class: 'simulator_control',
-        phase: isWarmupPhase() ? 'warmup' : 'measure',
+        phase,
       },
       timeout: '10s',
     },
@@ -159,6 +167,8 @@ export function simulatorControlRequest(config, method, path, body) {
     unexpectedFailuresTotal.add(1, {
       route,
       kind: `sim_http_${res.status || 0}`,
+      phase,
+      traffic_class: 'simulator_control',
     });
   }
 

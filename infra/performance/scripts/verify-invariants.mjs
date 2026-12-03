@@ -145,7 +145,13 @@ export async function evaluateBacklogDrainWithPool(pool, options = {}) {
             OR (
               p.collection_status = 'awaiting_payment'
               AND (
-                c.status IN ('cancelled', 'expired')
+                p.next_reconcile_at IS NULL
+                OR p.next_reconcile_at <= t.now - interval '5 seconds'
+                OR (
+                  p.reconcile_claim_until IS NOT NULL
+                  AND p.reconcile_claim_until <= t.now
+                )
+                OR c.status IN ('cancelled', 'expired')
                 OR c.reservation_expires_at <= t.now
               )
             )
@@ -154,6 +160,11 @@ export async function evaluateBacklogDrainWithPool(pool, options = {}) {
         JOIN checkouts c ON c.id = p.checkout_id, t
         WHERE p.review_required = false
           AND p.collection_status = 'awaiting_payment'
+          AND p.next_reconcile_at > t.now - interval '5 seconds'
+          AND (
+            p.reconcile_claim_until IS NULL
+            OR p.reconcile_claim_until > t.now
+          )
           AND c.status = 'pending_payment'
           AND c.reservation_expires_at > t.now) AS payments_awaiting_future,
       (SELECT count(*)::int FROM payments
@@ -288,6 +299,21 @@ export async function evaluateFinancialAuditWithPool(
   options = {},
 ) {
   const failures = [];
+  const pendingReconciliation = [];
+  const reviewRequiredPayments = [];
+  const expectedScope =
+    options.expectedScope ?? simulatorState?.scope ?? null;
+
+  if (
+    options.expectedScope &&
+    simulatorState?.scope &&
+    simulatorState.scope !== options.expectedScope
+  ) {
+    failures.push(
+      `simulator_scope_mismatch=${simulatorState.scope} (expected ${options.expectedScope})`,
+    );
+  }
+
   const simIntents = (simulatorState?.intents ?? []).filter(
     (intent) => !String(intent.providerPaymentId ?? '').startsWith('pi_sim_seed_'),
   );
@@ -299,6 +325,7 @@ export async function evaluateFinancialAuditWithPool(
     SELECT
       id,
       checkout_id,
+      provider_scope,
       provider_payment_id,
       expected_amount_minor,
       captured_amount_minor,
@@ -316,10 +343,12 @@ export async function evaluateFinancialAuditWithPool(
     SELECT
       id,
       payment_id,
+      provider_scope,
       provider_refund_id,
       amount_minor,
       currency,
-      status
+      status,
+      failure_code
     FROM payment_refunds
     WHERE provider = 'simulated'
       AND (provider_refund_id IS NULL OR provider_refund_id NOT LIKE 're_sim_seed_%')
@@ -327,29 +356,87 @@ export async function evaluateFinancialAuditWithPool(
 
   const dbPaymentByProviderId = new Map();
   const dbPaymentById = new Map();
+  const dbPaymentByCheckoutId = new Map();
   for (const row of dbPayments) {
     dbPaymentById.set(row.id, row);
+    if (row.checkout_id) {
+      dbPaymentByCheckoutId.set(row.checkout_id, row);
+    }
     if (row.provider_payment_id) {
-      dbPaymentByProviderId.set(row.provider_payment_id, row);
+      if (dbPaymentByProviderId.has(row.provider_payment_id)) {
+        failures.push(
+          `duplicate_db_provider_payment_id=${row.provider_payment_id}`,
+        );
+      } else {
+        dbPaymentByProviderId.set(row.provider_payment_id, row);
+      }
+    }
+    if (row.review_required) {
+      reviewRequiredPayments.push({
+        paymentId: row.id,
+        checkoutId: row.checkout_id,
+        providerPaymentId: row.provider_payment_id ?? null,
+        collectionStatus: row.collection_status,
+      });
     }
   }
 
-  const seenCorrelationPaymentIds = new Set();
+  const simIntentByProviderId = new Map();
+  const seenCorrelationPaymentIds = new Map();
+  const seenCorrelationCheckoutIds = new Map();
+
   for (const intent of simIntents) {
+    if (!intent.providerPaymentId) {
+      failures.push('simulator_intent_missing_provider_id');
+      continue;
+    }
+    if (simIntentByProviderId.has(intent.providerPaymentId)) {
+      failures.push(
+        `duplicate_simulator_provider_payment_id=${intent.providerPaymentId}`,
+      );
+    } else {
+      simIntentByProviderId.set(intent.providerPaymentId, intent);
+    }
+
     if (intent.correlationPaymentId) {
       if (seenCorrelationPaymentIds.has(intent.correlationPaymentId)) {
         failures.push(
           `duplicate_simulator_intent_for_payment=${intent.correlationPaymentId}`,
         );
+      } else {
+        seenCorrelationPaymentIds.set(intent.correlationPaymentId, intent);
       }
-      seenCorrelationPaymentIds.add(intent.correlationPaymentId);
+    }
+    if (intent.correlationCheckoutId) {
+      if (seenCorrelationCheckoutIds.has(intent.correlationCheckoutId)) {
+        failures.push(
+          `duplicate_simulator_intent_for_checkout=${intent.correlationCheckoutId}`,
+        );
+      } else {
+        seenCorrelationCheckoutIds.set(intent.correlationCheckoutId, intent);
+      }
     }
 
-    const dbRow =
-      dbPaymentByProviderId.get(intent.providerPaymentId) ??
-      (intent.correlationPaymentId
-        ? dbPaymentById.get(intent.correlationPaymentId)
-        : undefined);
+    const byProvider = dbPaymentByProviderId.get(intent.providerPaymentId);
+    const byPayment = intent.correlationPaymentId
+      ? dbPaymentById.get(intent.correlationPaymentId)
+      : undefined;
+    const byCheckout = intent.correlationCheckoutId
+      ? dbPaymentByCheckoutId.get(intent.correlationCheckoutId)
+      : undefined;
+
+    if (byProvider && byPayment && byProvider.id !== byPayment.id) {
+      failures.push(
+        `intent_identity_cross_mismatch=${intent.providerPaymentId}:provider_db=${byProvider.id}:corr_db=${byPayment.id}`,
+      );
+    }
+    if (byPayment && byCheckout && byPayment.id !== byCheckout.id) {
+      failures.push(
+        `intent_checkout_cross_mismatch=${intent.providerPaymentId}:corr_pay_db=${byPayment.id}:corr_chk_db=${byCheckout.id}`,
+      );
+    }
+
+    const dbRow = byProvider ?? byPayment ?? byCheckout;
     if (!dbRow) {
       if (!options.allowOrphanedSimulatorObjects) {
         failures.push(`orphaned_simulator_intent=${intent.providerPaymentId}`);
@@ -358,13 +445,45 @@ export async function evaluateFinancialAuditWithPool(
     }
 
     if (
-      dbRow.provider_payment_id &&
-      dbRow.provider_payment_id !== intent.providerPaymentId
+      !intent.correlationPaymentId ||
+      intent.correlationPaymentId !== dbRow.id
     ) {
       failures.push(
-        `payment_provider_id_mismatch=${dbRow.id}:${dbRow.provider_payment_id}!=${intent.providerPaymentId}`,
+        `payment_correlation_id_mismatch=${dbRow.id}:sim=${intent.correlationPaymentId ?? 'null'}`,
       );
     }
+    if (
+      !intent.correlationCheckoutId ||
+      intent.correlationCheckoutId !== dbRow.checkout_id
+    ) {
+      failures.push(
+        `payment_checkout_id_mismatch=${dbRow.id}:db=${dbRow.checkout_id}:sim=${intent.correlationCheckoutId ?? 'null'}`,
+      );
+    }
+    if (dbRow.provider_payment_id) {
+      if (dbRow.provider_payment_id !== intent.providerPaymentId) {
+        failures.push(
+          `payment_provider_id_mismatch=${dbRow.id}:${dbRow.provider_payment_id}!=${intent.providerPaymentId}`,
+        );
+      }
+    } else if (!dbRow.review_required) {
+      failures.push(
+        `payment_missing_provider_id=${dbRow.id}:sim=${intent.providerPaymentId}`,
+      );
+    }
+
+    const scopeToVerify = dbRow.provider_scope ?? expectedScope;
+    if (scopeToVerify && intent.providerScope !== scopeToVerify) {
+      failures.push(
+        `payment_provider_scope_mismatch=${dbRow.id}:db=${scopeToVerify}:sim=${intent.providerScope ?? 'null'}`,
+      );
+    }
+    if (expectedScope && dbRow.provider_scope && dbRow.provider_scope !== expectedScope) {
+      failures.push(
+        `db_payment_scope_mismatch=${dbRow.id}:db=${dbRow.provider_scope}:expected=${expectedScope}`,
+      );
+    }
+
     if (Number(dbRow.expected_amount_minor) !== Number(intent.amountMinor)) {
       failures.push(
         `payment_amount_mismatch=${dbRow.id}:db=${dbRow.expected_amount_minor}:sim=${intent.amountMinor}`,
@@ -378,85 +497,321 @@ export async function evaluateFinancialAuditWithPool(
         `payment_currency_mismatch=${dbRow.id}:db=${dbRow.currency}:sim=${intent.currency}`,
       );
     }
-    if (
-      intent.collectionStatus === 'captured' &&
-      dbRow.collection_status !== 'captured' &&
-      !dbRow.review_required
-    ) {
-      const hasFutureReconcile =
-        options.allowFutureReconcile === true &&
-        dbRow.next_reconcile_at &&
-        new Date(dbRow.next_reconcile_at) > new Date(dbRow.db_now ?? Date.now());
-      if (!hasFutureReconcile) {
+
+    const isFutureReconcile =
+      Boolean(dbRow.next_reconcile_at) &&
+      new Date(dbRow.next_reconcile_at) > new Date(dbRow.db_now ?? Date.now());
+
+    if (intent.collectionStatus === 'captured') {
+      const simCapturedAmount = Number(
+        intent.capturedAmountMinor ?? intent.amountMinor,
+      );
+      if (simCapturedAmount !== Number(intent.amountMinor)) {
         failures.push(
-          `captured_intent_not_captured_in_db=${dbRow.id}:db=${dbRow.collection_status}`,
+          `simulator_captured_amount_mismatch=${intent.providerPaymentId}:amount=${intent.amountMinor}:captured=${simCapturedAmount}`,
         );
+      }
+      if (dbRow.collection_status === 'captured') {
+        if (Number(dbRow.captured_amount_minor) !== simCapturedAmount) {
+          failures.push(
+            `payment_captured_amount_mismatch=${dbRow.id}:db=${dbRow.captured_amount_minor}:sim=${simCapturedAmount}`,
+          );
+        }
+      } else if (!dbRow.review_required) {
+        if (dbRow.collection_status === 'cancelled') {
+          failures.push(
+            `captured_simulator_vs_cancelled_db=${dbRow.id}`,
+          );
+        } else if (options.allowFutureReconcile === true && isFutureReconcile) {
+          pendingReconciliation.push({
+            paymentId: dbRow.id,
+            checkoutId: dbRow.checkout_id,
+            providerPaymentId: intent.providerPaymentId,
+            dbCollectionStatus: dbRow.collection_status,
+            simCollectionStatus: intent.collectionStatus,
+            nextReconcileAt: new Date(dbRow.next_reconcile_at).toISOString(),
+          });
+        } else {
+          failures.push(
+            `captured_intent_not_captured_in_db=${dbRow.id}:db=${dbRow.collection_status}`,
+          );
+        }
+      }
+    } else if (intent.collectionStatus === 'cancelled') {
+      if (dbRow.collection_status === 'captured') {
+        failures.push(`cancelled_simulator_vs_captured_db=${dbRow.id}`);
+      } else if (dbRow.collection_status !== 'cancelled' && !dbRow.review_required) {
+        if (options.allowFutureReconcile === true && isFutureReconcile) {
+          pendingReconciliation.push({
+            paymentId: dbRow.id,
+            checkoutId: dbRow.checkout_id,
+            providerPaymentId: intent.providerPaymentId,
+            dbCollectionStatus: dbRow.collection_status,
+            simCollectionStatus: intent.collectionStatus,
+            nextReconcileAt: new Date(dbRow.next_reconcile_at).toISOString(),
+          });
+        } else {
+          failures.push(
+            `cancelled_intent_not_cancelled_in_db=${dbRow.id}:db=${dbRow.collection_status}`,
+          );
+        }
       }
     }
   }
 
   for (const dbRow of dbPayments) {
-    if (
-      dbRow.collection_status === 'captured' &&
-      (!dbRow.provider_payment_id ||
-        !simIntents.some(
-          (i) =>
-            i.providerPaymentId === dbRow.provider_payment_id &&
-            i.collectionStatus === 'captured',
-        ))
-    ) {
+    if (dbRow.provider_payment_id) {
+      const simIntent = simIntentByProviderId.get(dbRow.provider_payment_id);
+      if (!simIntent) {
+        failures.push(
+          `missing_simulator_intent_for_db_payment=${dbRow.id}:${dbRow.provider_payment_id}`,
+        );
+        continue;
+      }
+      if (
+        dbRow.collection_status === 'captured' &&
+        simIntent.collectionStatus !== 'captured'
+      ) {
+        failures.push(
+          `db_captured_mismatch_in_simulator=${dbRow.id}:sim=${simIntent.collectionStatus}`,
+        );
+      }
+      if (
+        dbRow.collection_status === 'cancelled' &&
+        !dbRow.review_required &&
+        simIntent.collectionStatus !== 'cancelled'
+      ) {
+        failures.push(
+          `db_cancelled_mismatch_in_simulator=${dbRow.id}:sim=${simIntent.collectionStatus}`,
+        );
+      }
+    } else if (dbRow.collection_status === 'captured') {
       failures.push(`db_captured_missing_from_simulator=${dbRow.id}`);
     }
   }
 
   const dbRefundByProviderId = new Map();
   const dbRefundById = new Map();
+  const dbRefundByPaymentId = new Map();
   for (const row of dbRefunds) {
     dbRefundById.set(row.id, row);
+    if (row.payment_id) {
+      dbRefundByPaymentId.set(row.payment_id, row);
+    }
     if (row.provider_refund_id) {
-      dbRefundByProviderId.set(row.provider_refund_id, row);
+      if (dbRefundByProviderId.has(row.provider_refund_id)) {
+        failures.push(
+          `duplicate_db_provider_refund_id=${row.provider_refund_id}`,
+        );
+      } else {
+        dbRefundByProviderId.set(row.provider_refund_id, row);
+      }
     }
   }
 
-  const seenRefundPaymentIds = new Set();
+  const simRefundByProviderId = new Map();
+  const seenRefundCorrelationIds = new Map();
+  const seenRefundPaymentIds = new Map();
+  const seenRefundProviderPaymentIds = new Map();
+
   for (const refund of simRefunds) {
+    if (!refund.providerRefundId) {
+      failures.push('simulator_refund_missing_provider_id');
+      continue;
+    }
+    if (simRefundByProviderId.has(refund.providerRefundId)) {
+      failures.push(
+        `duplicate_simulator_provider_refund_id=${refund.providerRefundId}`,
+      );
+    } else {
+      simRefundByProviderId.set(refund.providerRefundId, refund);
+    }
+    if (refund.correlationRefundId) {
+      if (seenRefundCorrelationIds.has(refund.correlationRefundId)) {
+        failures.push(
+          `duplicate_simulator_refund_id=${refund.correlationRefundId}`,
+        );
+      } else {
+        seenRefundCorrelationIds.set(refund.correlationRefundId, refund);
+      }
+    }
     if (refund.correlationPaymentId) {
       if (seenRefundPaymentIds.has(refund.correlationPaymentId)) {
         failures.push(
           `duplicate_simulator_refund_for_payment=${refund.correlationPaymentId}`,
         );
+      } else {
+        seenRefundPaymentIds.set(refund.correlationPaymentId, refund);
       }
-      seenRefundPaymentIds.add(refund.correlationPaymentId);
     }
-    const dbRow =
-      dbRefundByProviderId.get(refund.providerRefundId) ??
-      (refund.correlationRefundId
-        ? dbRefundById.get(refund.correlationRefundId)
-        : undefined);
+    if (refund.providerPaymentId) {
+      if (seenRefundProviderPaymentIds.has(refund.providerPaymentId)) {
+        failures.push(
+          `duplicate_simulator_refund_for_provider_payment=${refund.providerPaymentId}`,
+        );
+      } else {
+        seenRefundProviderPaymentIds.set(refund.providerPaymentId, refund);
+      }
+    }
+
+    const byProvider = dbRefundByProviderId.get(refund.providerRefundId);
+    const byId = refund.correlationRefundId
+      ? dbRefundById.get(refund.correlationRefundId)
+      : undefined;
+    const byPayment = refund.correlationPaymentId
+      ? dbRefundByPaymentId.get(refund.correlationPaymentId)
+      : undefined;
+
+    if (byProvider && byId && byProvider.id !== byId.id) {
+      failures.push(
+        `refund_identity_cross_mismatch=${refund.providerRefundId}:provider_db=${byProvider.id}:corr_db=${byId.id}`,
+      );
+    }
+    if (byId && byPayment && byId.id !== byPayment.id) {
+      failures.push(
+        `refund_payment_cross_mismatch=${refund.providerRefundId}:corr_ref_db=${byId.id}:corr_pay_db=${byPayment.id}`,
+      );
+    }
+
+    const dbRow = byProvider ?? byId ?? byPayment;
     if (!dbRow) {
       if (!options.allowOrphanedSimulatorObjects) {
         failures.push(`orphaned_simulator_refund=${refund.providerRefundId}`);
       }
       continue;
     }
+
+    if (
+      !refund.correlationRefundId ||
+      refund.correlationRefundId !== dbRow.id
+    ) {
+      failures.push(
+        `refund_correlation_id_mismatch=${dbRow.id}:sim=${refund.correlationRefundId ?? 'null'}`,
+      );
+    }
+    if (
+      !refund.correlationPaymentId ||
+      refund.correlationPaymentId !== dbRow.payment_id
+    ) {
+      failures.push(
+        `refund_payment_id_mismatch=${dbRow.id}:db=${dbRow.payment_id}:sim=${refund.correlationPaymentId ?? 'null'}`,
+      );
+    }
+    if (dbRow.provider_refund_id) {
+      if (dbRow.provider_refund_id !== refund.providerRefundId) {
+        failures.push(
+          `refund_provider_id_mismatch=${dbRow.id}:${dbRow.provider_refund_id}!=${refund.providerRefundId}`,
+        );
+      }
+    } else {
+      failures.push(
+        `refund_missing_provider_id=${dbRow.id}:sim=${refund.providerRefundId}`,
+      );
+    }
+
+    const parentPayment = dbPaymentById.get(dbRow.payment_id);
+    if (!parentPayment) {
+      failures.push(`refund_missing_parent_payment=${dbRow.id}`);
+    } else {
+      if (
+        !refund.providerPaymentId ||
+        parentPayment.provider_payment_id !== refund.providerPaymentId
+      ) {
+        failures.push(
+          `refund_parent_provider_payment_mismatch=${dbRow.id}:db=${parentPayment.provider_payment_id ?? 'null'}:sim=${refund.providerPaymentId ?? 'null'}`,
+        );
+      }
+      if (
+        refund.correlationCheckoutId &&
+        refund.correlationCheckoutId !== parentPayment.checkout_id
+      ) {
+        failures.push(
+          `refund_checkout_id_mismatch=${dbRow.id}:db=${parentPayment.checkout_id}:sim=${refund.correlationCheckoutId}`,
+        );
+      }
+      if (parentPayment.collection_status !== 'captured') {
+        failures.push(
+          `refund_parent_payment_not_captured=${dbRow.id}:status=${parentPayment.collection_status}`,
+        );
+      }
+    }
+
+    const scopeToVerify = dbRow.provider_scope ?? expectedScope;
+    if (scopeToVerify && refund.providerScope !== scopeToVerify) {
+      failures.push(
+        `refund_provider_scope_mismatch=${dbRow.id}:db=${scopeToVerify}:sim=${refund.providerScope ?? 'null'}`,
+      );
+    }
+    if (
+      String(dbRow.currency ?? '').toUpperCase() !==
+      String(refund.currency ?? '').toUpperCase()
+    ) {
+      failures.push(
+        `refund_currency_mismatch=${dbRow.id}:db=${dbRow.currency}:sim=${refund.currency}`,
+      );
+    }
     if (Number(dbRow.amount_minor) !== Number(refund.amountMinor)) {
       failures.push(
         `refund_amount_mismatch=${dbRow.id}:db=${dbRow.amount_minor}:sim=${refund.amountMinor}`,
       );
     }
+
     if (refund.status === 'succeeded' && dbRow.status !== 'succeeded') {
-      failures.push(`refund_status_mismatch=${dbRow.id}:db=${dbRow.status}:sim=succeeded`);
+      if (!parentPayment?.review_required) {
+        failures.push(
+          `refund_status_mismatch=${dbRow.id}:db=${dbRow.status}:sim=succeeded`,
+        );
+      }
+    } else if (refund.status !== 'succeeded' && dbRow.status === 'succeeded') {
+      failures.push(
+        `refund_status_mismatch=${dbRow.id}:db=succeeded:sim=${refund.status}`,
+      );
     }
   }
+
+  for (const dbRow of dbRefunds) {
+    if (!dbPaymentById.get(dbRow.payment_id)) {
+      failures.push(`db_refund_missing_parent_payment=${dbRow.id}`);
+    }
+    if (dbRow.provider_refund_id) {
+      const simRefund = simRefundByProviderId.get(dbRow.provider_refund_id);
+      if (!simRefund) {
+        failures.push(
+          `missing_simulator_refund_for_db_refund=${dbRow.id}:${dbRow.provider_refund_id}`,
+        );
+        continue;
+      }
+      if (dbRow.status === 'succeeded' && simRefund.status !== 'succeeded') {
+        failures.push(
+          `db_succeeded_refund_mismatch_in_simulator=${dbRow.id}:sim=${simRefund.status}`,
+        );
+      }
+    } else if (dbRow.status === 'succeeded') {
+      failures.push(`db_succeeded_refund_missing_provider_id=${dbRow.id}`);
+    }
+  }
+
+  const financialRecoveryStatus =
+    failures.length > 0
+      ? 'failed'
+      : pendingReconciliation.length > 0
+        ? 'pending_reconciliation'
+        : 'fully_recovered';
 
   return {
     passed: failures.length === 0,
     failures,
+    pendingReconciliationCount: pendingReconciliation.length,
+    pendingReconciliation,
+    reviewRequiredCount: reviewRequiredPayments.length,
+    strictFinalReconciliation: options.allowFutureReconcile !== true,
+    financialRecoveryStatus,
     summary: {
       dbPaymentsCount: dbPayments.length,
       simIntentsCount: simIntents.length,
       dbRefundsCount: dbRefunds.length,
       simRefundsCount: simRefunds.length,
+      pendingReconciliationCount: pendingReconciliation.length,
     },
   };
 }
@@ -665,6 +1020,7 @@ export async function verifyDatabaseInvariants(options = {}) {
   const { dbName } = assertSafePerfDatabaseUrl(env.PERF_DATABASE_URL);
   const { Pool } = await loadApiDependencies();
   const pool = new Pool({ connectionString: env.PERF_DATABASE_URL });
+  pool.on('error', () => undefined);
 
   try {
     await verifyLiveDatabaseIdentity(pool, dbName);
@@ -688,6 +1044,7 @@ export async function waitForBacklogDrain(options = {}) {
   const { dbName } = assertSafePerfDatabaseUrl(env.PERF_DATABASE_URL);
   const { Pool } = await loadApiDependencies();
   const pool = new Pool({ connectionString: env.PERF_DATABASE_URL });
+  pool.on('error', () => undefined);
 
   try {
     await verifyLiveDatabaseIdentity(pool, dbName);
