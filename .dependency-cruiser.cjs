@@ -46,10 +46,11 @@ module.exports = {
         pathNot: [
           ...TEST_FILE_OR_DIR,
           '^apps/api/src/openapi/export-openapi\\.ts$',
+          '\\.stories\\.tsx$',
         ],
       },
       to: {
-        path: 'node_modules/(vitest|supertest|testcontainers|@testcontainers/|@nestjs/testing)(/|$)',
+        path: 'node_modules/(vitest|supertest|testcontainers|@testcontainers/|@nestjs/testing|@testing-library/|msw|@playwright/)(/|$)',
       },
     },
     {
@@ -179,6 +180,68 @@ module.exports = {
         path: '^apps/api/src/modules/(?!$1/)[^/]+/',
         pathNot: PUBLIC_MODULE_SURFACE,
       },
+    },
+    {
+      name: 'web-no-cross-app',
+      severity: 'error',
+      comment: 'Frontend applications are deployed independently and never import each other.',
+      from: { path: '^apps/(admin|merchant|storefront)/' },
+      to: { path: '^apps/(?!$1/)[^/]+/' },
+    },
+    {
+      name: 'ui-stays-presentational',
+      severity: 'error',
+      comment:
+        'The UI package renders; it never fetches, authorizes or depends on a framework or another package.',
+      from: { path: '^packages/ui/' },
+      to: {
+        path: [
+          '^packages/(api-client|authz-policy)/',
+          'node_modules/(@repo/(api-client|authz-policy)|next|@tanstack/react-query|better-auth)(/|$)',
+        ],
+      },
+    },
+    {
+      name: 'api-client-has-no-ui',
+      severity: 'error',
+      comment: 'The API client is transport and state only; it never renders shared UI.',
+      from: { path: '^packages/api-client/' },
+      to: { path: ['^packages/ui/', 'node_modules/@repo/ui(/|$)'] },
+    },
+    {
+      name: 'web-feature-public-surface',
+      severity: 'error',
+      comment:
+        'Outside a feature, import it only through its index (features/<name>/index.ts).',
+      from: {
+        path: '^apps/([^/]+)/src/',
+        pathNot: ['^apps/[^/]+/src/features/', ...TEST_FILE_OR_DIR],
+      },
+      to: {
+        path: '^apps/$1/src/features/[^/]+/',
+        pathNot: '^apps/$1/src/features/[^/]+/index\\.tsx?$',
+      },
+    },
+    {
+      name: 'web-no-cross-feature-internals',
+      severity: 'error',
+      comment: 'Features use each other only through their index.',
+      from: {
+        path: '^apps/([^/]+)/src/features/([^/]+)/',
+        pathNot: TEST_FILE_OR_DIR,
+      },
+      to: {
+        path: '^apps/$1/src/features/(?!$2/)[^/]+/',
+        pathNot: '^apps/$1/src/features/[^/]+/index\\.tsx?$',
+      },
+    },
+    {
+      name: 'web-shared-code-below-features',
+      severity: 'error',
+      comment:
+        'App-wide components and lib sit below features and must not depend on them.',
+      from: { path: '^apps/[^/]+/src/(components|lib)/', pathNot: TEST_FILE_OR_DIR },
+      to: { path: '^apps/[^/]+/src/features/' },
     },
   ],
   options: {
