@@ -291,7 +291,7 @@ refuse() {
   fi
   grep -qF -- "$expected" "$work/refusal.log" ||
     { cat "$work/refusal.log" >&2; echo "refused for another reason: $description" >&2; return 1; }
-  echo "refused: $description"
+  echo "refused: $description -> $(grep -F -- "$expected" "$work/refusal.log" | head -1)"
 }
 app_stopped() {
   local service id
