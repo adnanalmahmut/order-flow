@@ -1,5 +1,6 @@
 *
 !Dockerfile
 !pgbackrest.conf
+!repo2.conf
 !pgbackrest.sh
 !metrics.sh
