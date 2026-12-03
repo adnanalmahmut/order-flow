@@ -13,6 +13,12 @@ release. The `release-<version>` artifact holds `release.json`, the two
 digest references to deploy. Pull requests never run this workflow and the
 job has the only `packages: write` token.
 
+GitHub stores attestations only for public or organization-owned
+repositories. In a private user-owned repository the release skips them,
+records `"attested": false` in `release.json`, and the deploy workflow skips
+provenance verification; the digests themselves still pin the deployed
+content.
+
 New GHCR packages are private. Either make both packages public in the
 package settings or give the host a pull-only token as described in the
 [secret guide](secrets.md).
