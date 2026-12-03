@@ -33,14 +33,14 @@ cleanup() {
     echo "Rehearsal failed (exit $status); recent service state:" >&2
     rehearsal_compose ps --all >&2 || true
     rehearsal_compose logs --no-color --tail 25 >&2 || true
+    # Diagnostics the controller preserved; expected refusals also leave some.
+    local failure
+    for failure in "$work"/state/failures/* "$work"/state.saved/failures/*; do
+      [[ -d "$failure" ]] || continue
+      printf '\n--- controller diagnostics %s\n' "${failure##*/}" >&2
+      tail -n 15 "$failure"/worker-*.log "$failure"/api-*.log >&2 2>/dev/null || true
+    done
   fi
-  # Diagnostics the controller preserved for every failed deployment.
-  local failure
-  for failure in "$work"/state/failures/* "$work"/state.saved/failures/*; do
-    [[ -d "$failure" ]] || continue
-    printf '\n--- controller diagnostics %s\n' "${failure##*/}" >&2
-    tail -n 15 "$failure"/worker-*.log "$failure"/api-*.log >&2 2>/dev/null || true
-  done
   if [[ "${ORDERFLOW_REHEARSAL_KEEP:-}" == 1 ]]; then
     echo "Kept rehearsal project $project and $work for inspection" >&2
     return
