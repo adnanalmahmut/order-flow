@@ -1,0 +1,5 @@
+**/generated/**
+**/.next/**
+**/storybook-static/**
+**/playwright-report/**
+**/test-results/**
