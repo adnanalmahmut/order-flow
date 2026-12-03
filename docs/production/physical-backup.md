@@ -23,12 +23,14 @@ argument. pgBackRest encrypts the repository before writing backups and
 WAL. [pgBackRest repository encryption](https://pgbackrest.org/user-guide.html#repo-encryption)
 
 On the database VPS, schedule a PostgreSQL restart to add the backup
-overlay. Build and launch it from a checkout of this repository.
+overlay. Build the image explicitly (the overlay has no build path, so it
+behaves the same in both Compose projects), then launch it from a checkout of
+this repository.
 
 ```bash
+docker build -t orderflow-postgres-pgbackrest:pg17-2.58.0 infra/production/backup/physical
 db=(docker compose -f infra/production/database/compose.yaml \
    -f infra/production/backup/physical/compose.yaml)
-"${db[@]}" build postgres
 "${db[@]}" up -d --no-build --wait postgres
 pgbr=("${db[@]}" exec -T --user postgres postgres orderflow-pgbackrest)
 "${pgbr[@]}" stanza-create
@@ -56,6 +58,32 @@ retained full backup. The restore window grows as backups accumulate.
 The local repository covers database-volume loss. Plan for database
 VPS loss with an independent off-host repository.
 
+## Single-host topology
+
+When PostgreSQL runs in the application project (`--profile database`), add
+the overlay to the deployment controller so every deployment keeps WAL
+archiving, and point the backup jobs at that project:
+
+```ini
+# /etc/orderflow/deploy.conf
+ORDERFLOW_COMPOSE_EXTRA_FILES="backup/physical/compose.yaml"
+# /etc/orderflow/compose.env
+ORDERFLOW_PGBACKREST_REPO_DIR=/var/lib/orderflow/pgbackrest
+# /etc/orderflow/pgbackrest.env (the Compose project name; "production" by default)
+ORDERFLOW_POSTGRES_COMPOSE_PROJECT=production
+```
+
+On a new host, start PostgreSQL with the overlay, run the
+[database role setup](database.md) `prepare` step, then create the stanza
+before the first deployment:
+
+```bash
+sudo /srv/orderflow/infra/production/backup/physical/run-job.sh stanza
+```
+
+After the first deployment, run the `full` and `metrics` jobs once. Later
+deployments require their metrics through the controller's backup gate.
+
 ## Optional Cloudflare R2 repository
 
 Create a private bucket for this database cluster and give the database
@@ -76,7 +104,9 @@ local repository.
 | `pgbackrest_repo2_s3_key_secret` | The R2 S3 Secret Access Key                       |
 
 Append `-f infra/production/backup/physical/compose.r2.yaml` to the
-`db` array and recreate PostgreSQL using the expanded Compose command.
+`db` array (or to `ORDERFLOW_COMPOSE_EXTRA_FILES` on a single host) and
+recreate PostgreSQL. The R2 repository settings are part of the image and
+apply only when the overlay sets `ORDERFLOW_PGBACKREST_R2=1`.
 Run `stanza-create` and `check` again, followed by
 `--repo=2 --type=full backup`, `--repo=2 --output=json info` and
 `--repo=2 verify`. Check both repositories after enabling the overlay.
@@ -88,9 +118,13 @@ credentials require verification on the actual deployment.
 
 The [timer units](../../infra/production/backup/physical/systemd) assume
 the checkout lives at `/srv/orderflow`. Adjust `ExecStart` for a different
-location. Put the same non-secret Compose settings used at startup in the
-root-readable `/etc/orderflow/pgbackrest.env`. For the R2 deployment,
-include `ORDERFLOW_PGBACKREST_R2=1` and its endpoint and bucket settings.
+location. The jobs find the one running PostgreSQL container by its Compose
+labels and run inside it, so they use exactly the volumes, secrets and
+repositories it was started with. They refuse to run unless that container
+uses the pgBackRest image. The project defaults to `orderflow-database` (the
+database VPS); on a single host set `ORDERFLOW_POSTGRES_COMPOSE_PROJECT` in
+the root-readable `/etc/orderflow/pgbackrest.env`. `run-job.sh` accepts
+`stanza`, `full`, `verify` and `metrics`.
 
 Create the node exporter's textfile directory before enabling the jobs.
 Install the template service and three timers in `/etc/systemd/system`,

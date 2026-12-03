@@ -110,6 +110,12 @@ recovery_exec=("${docker[@]}" exec --user postgres "$recovery_id")
   restore
 "${recovery_exec[@]}" pg_ctl -w -t 90 -l /tmp/recovery.log \
   -o "-c listen_addresses='' -c archive_mode=off" start
+# pg_ctl returns at the first read-only connection; wait for promotion.
+deadline=$((SECONDS + 180))
+until [[ "$("${recovery_exec[@]}" psql -XqAt -U postgres -d postgres -c 'SELECT pg_is_in_recovery()' 2>/dev/null)" == f ]]; do
+  (( SECONDS < deadline )) || { printf 'Recovery did not reach its target\n' >&2; exit 1; }
+  sleep 1
+done
 recovered="$("${recovery_exec[@]}" psql "${sql_flags[@]}" -c "SELECT pg_is_in_recovery()::int, string_agg(label, ',' ORDER BY label) FROM recovery_marker")"
 test "$recovered" = '0|before-target'
 finished_ms="$(date +%s%3N)"

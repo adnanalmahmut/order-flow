@@ -11,6 +11,9 @@ repo_root=$(cd "$here/../.." && pwd)
 candidate_app=${1:?Provide the candidate application image}
 candidate_migrator=${2:?Provide the candidate migration image}
 registry_image='registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e'
+pgbackrest_image='orderflow-postgres-pgbackrest:pg17-2.58.0'
+docker image inspect "$pgbackrest_image" >/dev/null ||
+  { echo "Build $pgbackrest_image from infra/production/backup/physical first" >&2; exit 1; }
 revision=$(git -C "$repo_root" rev-parse HEAD)
 [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$candidate_app")" == "$revision" ]] ||
   { echo 'Build the candidate images from the checked-out revision' >&2; exit 1; }
@@ -25,7 +28,8 @@ export COMPOSE_PROJECT_NAME=$project
 rehearsal_compose() {
   docker compose --env-file "$work/compose.env" -f "$work/checkout/infra/production/compose.yaml" \
     -f "$work/checkout/infra/production/test/compose.topology.yaml" \
-    -f "$work/checkout/infra/production/test/compose.deployment.yaml" --profile database "$@"
+    -f "$work/checkout/infra/production/test/compose.deployment.yaml" \
+    -f "$work/checkout/infra/production/backup/physical/compose.yaml" --profile database "$@"
 }
 cleanup() {
   local status=$?
@@ -48,9 +52,9 @@ cleanup() {
   [[ -z "${metrics_refresher:-}" ]] || kill "$metrics_refresher" 2>/dev/null || true
   [[ ! -f "$work/compose.env" ]] || rehearsal_compose down --timeout 25 >/dev/null 2>&1 || true
   docker rm -f "$registry" >/dev/null 2>&1 || true
-  # Caddy writes its data as root; remove it from inside a container.
-  [[ ! -d "$work/caddy" ]] || docker run --rm --entrypoint rm -v "$work/caddy:/data" \
-    "$registry_image" -rf /data/caddy >/dev/null 2>&1 || true
+  # Caddy and pgBackRest write as container users; remove that data from inside a container.
+  docker run --rm --entrypoint rm -v "$work:/work" "$registry_image" \
+    -rf /work/caddy/caddy /work/pgbackrest >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -160,11 +164,18 @@ done
 printf 'postgresql://orderflow_runtime:%s@postgres:5432/orderflow\n' "$(<"$fixtures/postgres_runtime_password")" > "$fixtures/database_url"
 printf 'postgresql://orderflow_migrator:%s@postgres:5432/orderflow\n' "$(<"$fixtures/postgres_migrator_password")" > "$fixtures/migration_database_url"
 printf 're_%s\n' "$(openssl rand -hex 24)" > "$fixtures/resend_api_key"
+openssl rand -hex 32 > "$fixtures/pgbackrest_repo1_cipher_pass"
 # Mounted fixtures serve containers running as different UIDs. Role passwords
 # read only by the bootstrap script stay private, as it requires.
 chmod 0444 "$fixtures/postgres_admin_password" "$fixtures/app_redis_password" \
   "$fixtures/queue_redis_password" "$fixtures/database_url" \
-  "$fixtures/migration_database_url" "$fixtures/better_auth_secret" "$fixtures/resend_api_key"
+  "$fixtures/migration_database_url" "$fixtures/better_auth_secret" "$fixtures/resend_api_key" \
+  "$fixtures/pgbackrest_repo1_cipher_pass"
+# The encrypted physical repository belongs to PostgreSQL's container user.
+install -d "$work/pgbackrest"
+docker run --rm --pull=never --network none --entrypoint sh \
+  --mount "type=bind,src=$work/pgbackrest,dst=/var/lib/pgbackrest" "$pgbackrest_image" \
+  -ec 'chown postgres:postgres /var/lib/pgbackrest; chmod 0700 /var/lib/pgbackrest'
 
 ca="$work/caddy/caddy/pki/authorities/local"
 # Caddy requires the root to outlive its seven-day intermediate.
@@ -209,6 +220,8 @@ ORDERFLOW_QUEUE_REDIS_PASSWORD_FILE=$fixtures/queue_redis_password
 POSTGRES_ADMIN_PASSWORD_FILE=$fixtures/postgres_admin_password
 ORDERFLOW_REHEARSAL_HTTPS_PORT=$https_port
 ORDERFLOW_REHEARSAL_CADDY_DATA=$work/caddy
+ORDERFLOW_PGBACKREST_REPO_DIR=$work/pgbackrest
+ORDERFLOW_PGBACKREST_REPO1_CIPHER_FILE=$fixtures/pgbackrest_repo1_cipher_pass
 ENV
 metrics="$work/orderflow_pgbackrest.prom"
 cat > "$work/deploy.conf" <<CONF
@@ -216,7 +229,7 @@ ORDERFLOW_DEPLOY_ENVIRONMENT=rehearsal
 ORDERFLOW_DEPLOY_ROOT=$work/checkout
 ORDERFLOW_DEPLOY_STATE_DIR=$work/state
 ORDERFLOW_COMPOSE_ENV_FILE=$work/compose.env
-ORDERFLOW_COMPOSE_EXTRA_FILES="test/compose.topology.yaml test/compose.deployment.yaml"
+ORDERFLOW_COMPOSE_EXTRA_FILES="test/compose.topology.yaml test/compose.deployment.yaml backup/physical/compose.yaml"
 ORDERFLOW_COMPOSE_PROFILES=database
 ORDERFLOW_APP_REPOSITORY=$repo/orderflow-application
 ORDERFLOW_MIGRATOR_REPOSITORY=$repo/orderflow-migrator
@@ -232,12 +245,13 @@ export ORDERFLOW_DEPLOY_CONFIG="$work/deploy.conf"
 controller=(bash "$here/deploy/deploy.sh")
 # Manual Compose calls in this script see the release the controller recorded.
 export ORDERFLOW_APP_IMAGE=$previous_app ORDERFLOW_MIGRATOR_IMAGE=$previous_migrator
-healthy_backup() {
-  printf '%s\n' 'orderflow_pgbackrest_repository_healthy{repository="1"} 1' \
-    'orderflow_pgbackrest_backup_age_seconds{repository="1"} 600' \
-    'orderflow_postgres_wal_archive_oldest_pending_seconds 0' \
-    'orderflow_pgbackrest_metrics_collection_success 1' > "$metrics"
+backup_job() {
+  # The same entry point the systemd timers run, against this single-host project.
+  ORDERFLOW_POSTGRES_COMPOSE_PROJECT=$project ORDERFLOW_BACKUP_TEXTFILE_DIRECTORY=$work \
+    bash "$here/backup/physical/run-job.sh" "$@"
 }
+# Genuine metrics from the live repository and WAL archiver.
+healthy_backup() { backup_job metrics; }
 image_of() { docker inspect --format '{{.Config.Image}}' "$(rehearsal_compose ps -q "$1")"; }
 expect_images() {
   local image=$1 service
@@ -316,10 +330,19 @@ rehearsal_compose up --detach --wait --wait-timeout 90 postgres
 bash "$work/checkout/infra/production/database/bootstrap.sh" prepare "$fixtures" -- \
   --env-file "$work/compose.env" -f "$work/checkout/infra/production/compose.yaml" \
   -f "$work/checkout/infra/production/test/compose.topology.yaml" \
-  -f "$work/checkout/infra/production/test/compose.deployment.yaml" --profile database
+  -f "$work/checkout/infra/production/test/compose.deployment.yaml" \
+  -f "$work/checkout/infra/production/backup/physical/compose.yaml" --profile database
+# The stanza check forces a WAL switch and waits for it to reach the repository.
+backup_job stanza
 "${controller[@]}" deploy rehearsal rolling "$previous_app" "$previous_migrator"
 expect_images "$previous_app"
 [[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$previous_app" ]]
+backup_job full
+backup_job metrics
+grep -Fx 'orderflow_pgbackrest_repository_healthy{repository="1"} 1' "$metrics"
+grep -Fx 'orderflow_pgbackrest_metrics_collection_success 1' "$metrics"
+grep -Ex 'orderflow_pgbackrest_backup_age_seconds\{repository="1"\} [0-9]+' "$metrics"
+echo 'Single-host WAL archiving, full physical backup and backup metrics are healthy'
 
 step 'Populate data through the previous release'
 password=$(openssl rand -hex 24)
@@ -356,8 +379,8 @@ refuse 'held migration lock' 'Another OrderFlow migrator holds the database lock
   deploy rehearsal rolling "$next_app" "$migrator_m1"
 wait "$db_lock" || true
 expect_images "$previous_app"
-# From here on, publish healthy metrics every 30 s as the real metrics timer does.
-( while true; do healthy_backup; sleep 30; done ) &
+# From here on, refresh genuine metrics every 30 s as the metrics timer does.
+( while true; do backup_job metrics >/dev/null 2>&1 || true; sleep 30; done ) &
 metrics_refresher=$!
 [[ "$(column_exists rehearsal_note)" == f ]]
 
@@ -479,6 +502,54 @@ grep -q "manual-rollback-refused app=$next_app" "$work/state/history.log"
 expect_images "$fix_app"
 expect_status 200 "https://api.example.test:$https_port/api/v1/stores"
 
+step 'Isolated point-in-time recovery from the live single-host repository'
+psql_admin -c 'CREATE TABLE rehearsal_recovery_marker (label text PRIMARY KEY)'
+psql_admin -c "INSERT INTO rehearsal_recovery_marker VALUES ('before-target')"
+target=$(psql_admin -c "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US') || '+00'")
+psql_admin -c "INSERT INTO rehearsal_recovery_marker VALUES ('after-target')"
+segment=$(psql_admin -c 'SELECT pg_walfile_name(pg_current_wal_lsn())')
+[[ "$segment" =~ ^[A-F0-9]{24}$ ]]
+# Wait for the ordinary archive timeout rather than forcing a WAL switch.
+deadline=$((SECONDS + 100))
+until [[ "$(psql_admin -c "SELECT COALESCE(last_archived_wal >= '$segment', false)::int FROM pg_stat_archiver")" == 1 ]]; do
+  (( SECONDS < deadline )) || { echo 'WAL segment was not archived' >&2; exit 1; }
+  sleep 2
+done
+backup_job verify
+label=$(rehearsal_compose exec -T --user postgres postgres sh -ec \
+  'orderflow-pgbackrest --repo=1 --output=json info | jq -er ".[0].backup[-1] | select(.error != true) | .label"')
+recovery=$(docker run -d --rm --pull=never --network none \
+  --tmpfs /var/lib/postgresql/data:nosuid,nodev,uid=70,gid=70,mode=0700 \
+  --tmpfs /var/run/postgresql:nosuid,nodev,uid=70,gid=70,mode=0775 \
+  --mount "type=bind,src=$work/pgbackrest,dst=/var/lib/pgbackrest,readonly" \
+  --mount "type=bind,src=$fixtures/pgbackrest_repo1_cipher_pass,dst=/run/secrets/pgbackrest_repo1_cipher_pass,readonly" \
+  --entrypoint sh "$pgbackrest_image" -ec 'exec sleep 600')
+recover() { docker exec --user postgres "$recovery" "$@"; }
+recover orderflow-pgbackrest --repo=1 --set="$label" --type=time --target="$target" \
+  --target-timeline=current --target-action=promote --archive-mode=off \
+  --recovery-option='restore_command=timeout -k 5 45 /usr/local/bin/orderflow-pgbackrest --repo=1 archive-get %f "%p"' \
+  restore
+recover pg_ctl -w -t 90 -l /tmp/recovery.log -o "-c listen_addresses='' -c archive_mode=off" start
+# pg_ctl returns once read-only connections are accepted; replay continues
+# until the target is reached and the server promotes.
+deadline=$((SECONDS + 180))
+until [[ "$(recover psql -XqAt -U postgres -d postgres -c 'SELECT pg_is_in_recovery()' 2>/dev/null)" == f ]]; do
+  (( SECONDS < deadline )) || { echo 'recovery did not reach its target' >&2; recover tail -n 25 /tmp/recovery.log >&2; exit 1; }
+  sleep 1
+done
+recovered=$(recover psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d orderflow -c \
+  "SELECT pg_is_in_recovery()::int, string_agg(label, ',' ORDER BY label), (SELECT count(*) FROM auth.\"user\") FROM rehearsal_recovery_marker" || true)
+if [[ "$recovered" != "0|before-target|$users_before" ]]; then
+  echo "PITR target $target from backup $label; recovered: ${recovered:-none}" >&2
+  recover psql -XqAt -U postgres -d orderflow -c \
+    "SELECT 'last replay', pg_last_xact_replay_timestamp(), 'timeline', timeline_id FROM pg_control_checkpoint()" >&2 || true
+  recover tail -n 25 /tmp/recovery.log >&2 || true
+fi
+docker stop -t 10 "$recovery" >/dev/null
+[[ "$recovered" == "0|before-target|$users_before" ]] ||
+  { echo "unexpected recovered state: $recovered" >&2; exit 1; }
+echo "Isolated PITR from backup $label to $target recovered only the pre-target marker and all users"
+
 step 'Exposure and invariants'
 published=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}} {{.Ports}}' |
   grep -E '(->|:)[0-9]+/tcp' | grep -v -- '-caddy-' || true)
@@ -505,5 +576,5 @@ SQL
 # Performance, chaos and simulator tooling stays outside release images.
 docker run --rm --entrypoint sh "$next_app" -c \
   'test ! -e /workspace/infra && test ! -e /workspace/apps/api/test && test ! -e /workspace/apps/api/src'
-printf '\nDeployment rehearsal passed: clean install, state and trust refusals, additive rolling upgrade (%ss, %s/%s non-200, longest failure window %ss), compatible automatic and manual rollback, breaking-migration hold, forward fix and unsafe-rollback refusal.\n' \
+printf '\nDeployment rehearsal passed: clean install, state and trust refusals, additive rolling upgrade (%ss, %s/%s non-200, longest failure window %ss), compatible automatic and manual rollback, breaking-migration hold, forward fix, unsafe-rollback refusal, genuine backup gate and isolated PITR.\n' \
   "$rolling_seconds" "$failed" "$total" "$outage"

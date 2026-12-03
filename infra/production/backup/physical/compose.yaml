@@ -1,8 +1,9 @@
 services:
   postgres:
+    # Build it first: docker build -t orderflow-postgres-pgbackrest:pg17-2.58.0 infra/production/backup/physical
+    # No build path here: relative paths would resolve differently for the
+    # single-host and separate database Compose projects.
     image: ${ORDERFLOW_PGBACKREST_IMAGE:-orderflow-postgres-pgbackrest:pg17-2.58.0}
-    build:
-      context: ../backup/physical
     command:
       - postgres
       - -c
