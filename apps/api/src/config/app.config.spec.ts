@@ -10,6 +10,7 @@ describe('appConfig', () => {
     vi.stubEnv('APP_NAME', undefined);
     vi.stubEnv('APP_URL', undefined);
     vi.stubEnv('DOCS_ENABLED', undefined);
+    vi.stubEnv('API_SHUTDOWN_DRAIN_MS', undefined);
 
     expect(appConfig()).toEqual({
       env: 'development',
@@ -17,6 +18,7 @@ describe('appConfig', () => {
       name: DEFAULT_APPLICATION_NAME,
       url: undefined,
       docsEnabled: true,
+      shutdownDrainMs: 0,
     });
   });
 
@@ -38,6 +40,7 @@ describe('appConfig', () => {
     vi.stubEnv('APP_NAME', 'order-flow');
     vi.stubEnv('APP_URL', 'https://api.example.test');
     vi.stubEnv('DOCS_ENABLED', 'false');
+    vi.stubEnv('API_SHUTDOWN_DRAIN_MS', '6000');
 
     expect(appConfig()).toEqual({
       env: 'production',
@@ -45,8 +48,17 @@ describe('appConfig', () => {
       name: 'order-flow',
       url: 'https://api.example.test',
       docsEnabled: false,
+      shutdownDrainMs: 6000,
     });
   });
+
+  it.each(['-1', '10001', '1.5', 'soon'])(
+    'rejects invalid API_SHUTDOWN_DRAIN_MS: %s',
+    (value) => {
+      vi.stubEnv('API_SHUTDOWN_DRAIN_MS', value);
+      expect(() => appConfig()).toThrow();
+    },
+  );
 
   it.each(['0', '65536', 'abc'])('rejects invalid PORT: %s', (port) => {
     vi.stubEnv('PORT', port);

@@ -41,6 +41,7 @@ async function withTimeout<T>(
 @Injectable()
 export class HealthService {
   private inFlightReadiness: Promise<ReadinessResponseDto> | null = null;
+  private draining = false;
 
   constructor(
     @Inject(appConfig.KEY)
@@ -63,9 +64,17 @@ export class HealthService {
     };
   }
 
+  /** Report not-ready from now on while requests continue to be served. */
+  beginDrain(): void {
+    this.draining = true;
+  }
+
   getReadiness(
     timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
   ): Promise<ReadinessResponseDto> {
+    if (this.draining) {
+      return Promise.reject(notReady());
+    }
     if (this.inFlightReadiness) {
       return this.inFlightReadiness;
     }
@@ -107,12 +116,16 @@ export class HealthService {
         },
       };
     } catch {
-      throw new ServiceUnavailableException({
-        statusCode: 503,
-        error: 'Service Unavailable',
-        message: 'Service not ready',
-        code: 'SERVICE_NOT_READY',
-      });
+      throw notReady();
     }
   }
+}
+
+function notReady(): ServiceUnavailableException {
+  return new ServiceUnavailableException({
+    statusCode: 503,
+    error: 'Service Unavailable',
+    message: 'Service not ready',
+    code: 'SERVICE_NOT_READY',
+  });
 }

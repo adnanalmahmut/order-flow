@@ -22,6 +22,7 @@ it('keeps authentication credentials and query tokens out of HTTP logs', async (
       port: 4000,
       url: undefined,
       docsEnabled: true,
+      shutdownDrainMs: 0,
     },
     { level: 'info', pretty: false },
   );

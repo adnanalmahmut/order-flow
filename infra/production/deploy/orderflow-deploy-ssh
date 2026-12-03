@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# SSH forced command for the unprivileged orderflow-deploy account.
+# SSH_ORIGINAL_COMMAND is untrusted: accept only the exact grammar below and
+# pass validated words to the root-owned controller through a fixed sudo rule.
+set -euo pipefail
+export LC_ALL=C
+request=${SSH_ORIGINAL_COMMAND:-}
+(( ${#request} <= 512 )) || { echo 'request too long' >&2; exit 2; }
+
+digest='[a-z0-9./_:-]+@sha256:[a-f0-9]{64}'
+if [[ "$request" =~ ^deploy\ (production|staging|rehearsal)\ (rolling|maintenance)\ ($digest)\ ($digest)$ ]]; then
+  args=(deploy "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}")
+elif [[ "$request" =~ ^rollback\ (production|staging|rehearsal)$ ]]; then
+  args=(rollback "${BASH_REMATCH[1]}")
+elif [[ "$request" == status ]]; then
+  args=(status)
+else
+  echo 'unsupported request' >&2
+  exit 2
+fi
+exec sudo --non-interactive /usr/local/sbin/orderflow-deploy "${args[@]}"
