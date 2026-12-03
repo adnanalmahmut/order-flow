@@ -38,6 +38,9 @@ cleanup() {
   fi
   [[ ! -f "$work/compose.env" ]] || rehearsal_compose down --timeout 25 >/dev/null 2>&1 || true
   docker rm -f "$registry" >/dev/null 2>&1 || true
+  # Caddy writes its data as root; remove it from inside a container.
+  [[ ! -d "$work/caddy" ]] || docker run --rm --entrypoint rm -v "$work/caddy:/data" \
+    "$registry_image" -rf /data/caddy >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -276,10 +279,14 @@ echo 'Backup gate, identity, digest, deployment lock and migration lock refused 
 
 step 'Rolling upgrade under continuous traffic'
 traffic_log="$work/traffic.log"
+# Paced requests to the unthrottled readiness route through Caddy. Business
+# routes are rate limited per client, which would measure the limiter instead.
 (
   end=$((SECONDS + 600))
   while (( SECONDS < end )) && [[ ! -f "$work/stop-traffic" ]]; do
-    api -o /dev/null -w '%{http_code}\n' "https://api.example.test:$https_port/api/v1" || true
+    printf '%s %s\n' "$(date +%s.%N)" \
+      "$(api -o /dev/null -w '%{http_code}' "https://api.example.test:$https_port/api/health/ready" 2>/dev/null || true)"
+    sleep 0.1
   done
 ) > "$traffic_log" &
 traffic=$!
@@ -287,7 +294,11 @@ started=$(date +%s)
 "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator"
 rolling_seconds=$(( $(date +%s) - started ))
 touch "$work/stop-traffic"; wait "$traffic"
-total=$(wc -l < "$traffic_log"); failed=$(grep -cvx 200 "$traffic_log" || true)
+total=$(wc -l < "$traffic_log"); failed=$(awk '$2 != 200' "$traffic_log" | wc -l)
+# Longest span from the first to the last consecutive failed request.
+outage=$(awk '$2 != 200 { if (!start) start = $1; last = $1; next }
+  start { if (last - start > max) max = last - start; start = 0 }
+  END { if (start && last - start > max) max = last - start; printf "%.1f", max }' "$traffic_log")
 expect_images "$next_app"
 tail -1 "$work/state/history.log" |
   grep -Eq 'migrations=\{"applied":[1-9][0-9]*,"available":[1-9][0-9]*,"pending":0,"unknown":0\}$'
@@ -297,7 +308,7 @@ expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-in
 event_id=$(cat /proc/sys/kernel/random/uuid)
 publish_outbox_event "$event_id"
 outbox_completed "$event_id"
-echo "Rolling upgrade took ${rolling_seconds}s; ${failed} of ${total} requests did not return 200"
+echo "Rolling upgrade took ${rolling_seconds}s; ${failed} of ${total} requests did not return 200; longest failure window ${outage}s"
 
 step 'Failing candidate is rolled back automatically'
 if "${controller[@]}" deploy rehearsal rolling "$broken_app" "$next_migrator"; then
@@ -342,5 +353,5 @@ SQL
 # Performance, chaos and simulator tooling stays outside release images.
 docker run --rm --entrypoint sh "$next_app" -c \
   'test ! -e /workspace/infra && test ! -e /workspace/apps/api/test && test ! -e /workspace/apps/api/src'
-printf '\nDeployment rehearsal passed: clean install, populated rolling upgrade (%ss, %s/%s non-200), fail-closed preconditions, automatic and manual rollback.\n' \
-  "$rolling_seconds" "$failed" "$total"
+printf '\nDeployment rehearsal passed: clean install, populated rolling upgrade (%ss, %s/%s non-200, longest failure window %ss), fail-closed preconditions, automatic and manual rollback.\n' \
+  "$rolling_seconds" "$failed" "$total" "$outage"
