@@ -12,10 +12,10 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | Stage | State | PR | Merge commit |
 |---|---|---|---|
 | Docs: plan and staging status | Merged | #57 | `bd1655a` |
-| F0 Backend contract preparation | In review | #58 | |
-| F1 Workspace, tooling and CI | In review | #59 | |
-| F2 Design system | In progress | | |
-| F3 API client, auth modals, shells | Pending | | |
+| F0 Backend contract preparation | Merged | #58 | `c84f654` |
+| F1 Workspace, tooling and CI | In review | #61 (replaces #59) | |
+| F2 Design system | In review | #60 | |
+| F3 API client, auth modals, shells | In progress | | |
 | F4-F6 Storefront | Pending | | |
 | F7-F8 Merchant Dashboard | Pending | | |
 | F9-F10 Platform Admin | Pending | | |
@@ -46,6 +46,24 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
   assistive technology (menus are non-modal); popovers needed accessible
   names; card titles broke heading order. Matrix:
   [design-system.md](design-system.md).
+- F3, D1 validated against the real Better Auth configuration before
+  building on it: sign-up, the emailed verification link (API origin, then a
+  302 to the app's callback without setting a cookie), sign-in through the
+  proxy (`__Host-`, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`),
+  cross-host isolation, password reset and CSRF rejection. No multi-origin
+  `baseURL` change is needed: email links target the public API origin and
+  redirect to allowlisted app callbacks.
+- F3 finding: Better Auth returns the session token in JSON bodies
+  (`get-session`, `sign-in`, `list-sessions`). The proxy removes every `token`
+  field from `/api/auth` JSON so scripts cannot read it. Consequence:
+  per-device session revoke (which takes a token) is not offered; "sign out
+  of other devices" is.
+- F3 fixes found by the end-to-end tests: the email callback could reopen the
+  modal after a fast sign-in (now handled once, with the token removed from
+  history synchronously); the shop header broke feature layering (caught by
+  the architecture check).
+- Stacked PRs: deleting a merged base branch closes PRs stacked on it (#59
+  was replaced by #61). Retarget dependents before deleting a branch.
 
 ## Capability gaps
 
@@ -53,4 +71,4 @@ Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
 ## Next step
 
-Merge F0 (#58), F1 (#59) and F2, then build the API client, auth modals and shells (F3).
+Merge F1 (#61), F2 (#60) and F3, then the storefront (F4-F6).

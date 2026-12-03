@@ -168,6 +168,10 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: pnpm test:scripts
 
+      - name: Generated API client matches the OpenAPI contract
+        if: steps.scope.outputs.run == 'true'
+        run: pnpm api-client:check
+
       - name: Format, direction, types, lint, unit tests and builds
         if: steps.scope.outputs.run == 'true'
         run: pnpm frontend:check

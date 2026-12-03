@@ -11,7 +11,8 @@
     "./lib/*": "./src/lib/*.ts",
     "./components/*": "./src/components/*.tsx",
     "./layout/*": "./src/layout/*.tsx",
-    "./theme/*": "./src/theme/*.tsx"
+    "./theme/*": "./src/theme/*.tsx",
+    "./auth/*": "./src/auth/*.tsx"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

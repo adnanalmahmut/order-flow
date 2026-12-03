@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.web.json",
+  "compilerOptions": { "types": ["node"], "lib": ["dom", "ES2023"] },
+  "include": ["**/*.ts", "../playwright.config.ts"]
+}
