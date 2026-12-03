@@ -41,6 +41,8 @@ x-api: &api
     PORT: "4000"
     DATABASE_POOL_MAX: ${ORDERFLOW_API_POOL_MAX:-12}
     HTTP_TRUSTED_PROXY_ADDRESSES: ${ORDERFLOW_CADDY_PRIVATE_IP:-172.30.61.2}
+    # Longer than Caddy's 5 s health interval; drain plus close fits the grace period.
+    API_SHUTDOWN_DRAIN_MS: "6000"
   cpus: ${ORDERFLOW_API_CPUS:-1.0}
   mem_limit: ${ORDERFLOW_API_MEMORY:-512m}
   healthcheck:

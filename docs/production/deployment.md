@@ -60,7 +60,11 @@ controller owns image selection, so leave `ORDERFLOW_APP_IMAGE` and
    release is refused.
 7. Replaces `api-1`, waits for its health check, then probes readiness, the
    API root and the public store listing through Caddy's TLS listener and
-   directly on the replica. Then the same for `api-2`.
+   directly on the replica. Then the same for `api-2`. On SIGTERM an API
+   reports not-ready for `API_SHUTDOWN_DRAIN_MS` (6 s in production Compose,
+   longer than Caddy's 5 s health interval) while still serving, then closes.
+   Caddy retries only connection failures, never a request that reached a
+   replica.
 8. Replaces `worker-1`, then `worker-2`. Compose sends SIGTERM and allows 25 s
    for the worker to finish its jobs and release its leases before the
    replacement starts and passes its heartbeat check.

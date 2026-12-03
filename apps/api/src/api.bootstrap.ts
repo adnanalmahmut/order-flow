@@ -7,6 +7,7 @@ import { AppModule } from './app.module.js';
 import { configureApp } from './app.setup.js';
 import { ApiExpressAdapter } from './common/http/api-express.adapter.js';
 import { configs } from './config/index.js';
+import { HealthService } from './infrastructure/health/health.service.js';
 
 const { appConfig } = configs;
 const API_SHUTDOWN_TIMEOUT_MS = 15_000;
@@ -35,21 +36,23 @@ export async function bootstrapApi(): Promise<void> {
   const handleSignal = (signal: NodeJS.Signals) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    logger.log({ event: 'api_signal_received', signal });
+    const drainMs = appConf.shutdownDrainMs;
+    logger.log({ event: 'api_signal_received', signal, drainMs });
+    const timeoutMs = drainMs + API_SHUTDOWN_TIMEOUT_MS;
     const forceTimer = setTimeout(() => {
       logger.error(
-        {
-          event: 'api_shutdown_timeout',
-          timeoutMs: API_SHUTDOWN_TIMEOUT_MS,
-        },
+        { event: 'api_shutdown_timeout', timeoutMs },
         'API shutdown timed out; forcing exit',
       );
       process.exit(1);
-    }, API_SHUTDOWN_TIMEOUT_MS);
+    }, timeoutMs);
     forceTimer.unref?.();
 
-    void app
-      .close()
+    // Fail readiness but keep serving until the proxy stops routing here;
+    // closing immediately would surface in-flight 503s and refused dials.
+    app.get(HealthService).beginDrain();
+    void new Promise((resolve) => setTimeout(resolve, drainMs))
+      .then(() => app.close())
       .then(() => {
         clearTimeout(forceTimer);
         process.exit(0);

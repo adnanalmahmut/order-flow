@@ -15,6 +15,10 @@ const schema = z.object({
   APP_URL: z.url().optional(),
 
   DOCS_ENABLED: z.stringbool().optional(),
+
+  // Time an API stays up but not ready after SIGTERM, so the proxy's health
+  // check removes it before connections close. Must exceed the check interval.
+  API_SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).max(10_000).default(0),
 });
 
 export default registerAs('app', () => {
@@ -28,5 +32,6 @@ export default registerAs('app', () => {
     name: env.APP_NAME,
     url: env.APP_URL,
     docsEnabled: env.DOCS_ENABLED ?? docsEnabledByDefault,
+    shutdownDrainMs: env.API_SHUTDOWN_DRAIN_MS,
   };
 });

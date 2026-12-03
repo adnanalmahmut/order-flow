@@ -279,13 +279,14 @@ echo 'Backup gate, identity, digest, deployment lock and migration lock refused 
 
 step 'Rolling upgrade under continuous traffic'
 traffic_log="$work/traffic.log"
-# Paced requests to the unthrottled readiness route through Caddy. Business
-# routes are rate limited per client, which would measure the limiter instead.
+# Paced requests to the unthrottled liveness route through Caddy. Business
+# routes are rate limited per client, which would measure the limiter instead,
+# and readiness deliberately fails on a draining replica.
 (
   end=$((SECONDS + 600))
   while (( SECONDS < end )) && [[ ! -f "$work/stop-traffic" ]]; do
     printf '%s %s\n' "$(date +%s.%N)" \
-      "$(api -o /dev/null -w '%{http_code}' "https://api.example.test:$https_port/api/health/ready" 2>/dev/null || true)"
+      "$(api -o /dev/null -w '%{http_code}' "https://api.example.test:$https_port/api/health/live" 2>/dev/null || true)"
     sleep 0.1
   done
 ) > "$traffic_log" &
