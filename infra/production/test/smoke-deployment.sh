@@ -531,7 +531,13 @@ recover orderflow-pgbackrest --repo=1 --set="$label" --type=time --target="$targ
   restore
 recover pg_ctl -w -t 90 -l /tmp/recovery.log -o "-c listen_addresses='' -c archive_mode=off" start
 recovered=$(recover psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d orderflow -c \
-  "SELECT pg_is_in_recovery()::int, string_agg(label, ',' ORDER BY label), (SELECT count(*) FROM auth.\"user\") FROM rehearsal_recovery_marker")
+  "SELECT pg_is_in_recovery()::int, string_agg(label, ',' ORDER BY label), (SELECT count(*) FROM auth.\"user\") FROM rehearsal_recovery_marker" || true)
+if [[ "$recovered" != "0|before-target|$users_before" ]]; then
+  echo "PITR target $target from backup $label; recovered: ${recovered:-none}" >&2
+  recover psql -XqAt -U postgres -d orderflow -c \
+    "SELECT 'last replay', pg_last_xact_replay_timestamp(), 'timeline', timeline_id FROM pg_control_checkpoint()" >&2 || true
+  recover tail -n 25 /tmp/recovery.log >&2 || true
+fi
 docker stop -t 10 "$recovery" >/dev/null
 [[ "$recovered" == "0|before-target|$users_before" ]] ||
   { echo "unexpected recovered state: $recovered" >&2; exit 1; }
