@@ -74,7 +74,11 @@ pending migration classified `breaking`; `maintenance` permits it.
    compatibility classification, is refused before anything is applied.
 7. Replaces `api-1`, waits for its health check, then probes readiness, the
    API root and the public store listing through Caddy's TLS listener and
-   directly on the replica. Then the same for `api-2`. On SIGTERM an API
+   directly on the replica. Then the same for `api-2`. Before probing, it
+   waits up to `ORDERFLOW_DEPLOY_TLS_WAIT_SECONDS` (default 180) for the
+   public HTTPS readiness URL with full certificate verification, so a first
+   installation tolerates certificate issuance; on timeout it reports the last
+   TLS or connection error and Caddy's certificate log lines. On SIGTERM an API
    reports not-ready for `API_SHUTDOWN_DRAIN_MS` (6 s in production Compose,
    longer than Caddy's 5 s health interval) while still serving, then closes.
    Caddy retries only connection failures, never a request that reached a

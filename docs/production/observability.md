@@ -86,6 +86,41 @@ both availability series for `job="orderflow-hosts"` are present and equal to 1
 before relying on the alerts.
 [Node exporter collectors](https://github.com/prometheus/node_exporter#collectors)
 
+### Single host
+
+When the database runs in the application project, both host targets are the
+same machine. Let node_exporter listen on `0.0.0.0:9100`, allow TCP 9100 in
+UFW only from the Collector bridge (`ORDERFLOW_MONITOR_EGRESS_SUBNET`, default
+`172.30.63.0/29`) and keep 9100 out of the provider firewall. In
+`/etc/orderflow/compose.env` set:
+
+```ini
+ORDERFLOW_MONITOR_POSTGRES_ENDPOINT=postgres:5432
+ORDERFLOW_MONITOR_APP_NODE_EXPORTER=172.30.63.1:9100
+ORDERFLOW_MONITOR_DATABASE_NODE_EXPORTER=172.30.63.1:9100
+ORDERFLOW_POSTGRES_MONITOR_PASSWORD_FILE=/etc/orderflow/secrets/collector/postgres_monitor_password
+ORDERFLOW_GRAFANA_INSTANCE_ID_FILE=/etc/orderflow/secrets/collector/grafana_instance_id
+ORDERFLOW_GRAFANA_OTLP_TOKEN_FILE=/etc/orderflow/secrets/collector/grafana_otlp_token
+```
+
+The role bootstrap requires `postgres_monitor_password` to stay private
+(`0600`), while the Collector reads its secrets through group `1000`. Give
+the Collector its own copy: root-owned, group `1000`, mode `0440`, in a
+`0750 root:1000` directory, together with `grafana_instance_id` and
+`grafana_otlp_token`. Add `compose.observability.yaml` to
+`ORDERFLOW_COMPOSE_EXTRA_FILES` so deployments keep the export.
+
+### Collector memory
+
+`docker stats` includes the file-backed page cache of the large
+`otelcol-contrib` binary, which the kernel reclaims under pressure. Measured
+with the production configuration and a 192 MiB limit: about 58 MiB of
+anonymous memory idle, the same with the Grafana Cloud pipelines active and
+their exports failing, and a cgroup peak of 134.5 MiB without OOM. The
+`memory_limiter` (128 MiB plus a 32 MiB spike allowance) bounds the heap well
+below the container limit, so the limits are unchanged. Judge pressure from
+the cgroup's `anon` memory, not the `docker stats` percentage.
+
 Use `/var/lib/node_exporter/textfile_collector` for the logical backup and
 restore reports and the pgBackRest/WAL report. Logical jobs use
 `ORDERFLOW_BACKUP_METRICS_DIR`. Filesystem series cover `/` and dedicated

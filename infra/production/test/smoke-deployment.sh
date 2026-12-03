@@ -344,6 +344,18 @@ grep -Fx 'orderflow_pgbackrest_metrics_collection_success 1' "$metrics"
 grep -Ex 'orderflow_pgbackrest_backup_age_seconds\{repository="1"\} [0-9]+' "$metrics"
 echo 'Single-host WAL archiving, full physical backup and backup metrics are healthy'
 
+step 'Deployment waits, bounded and strictly verified, for delayed HTTPS'
+# Caddy returns ~20 s into the deployment, as when a certificate is still being issued.
+rehearsal_compose stop caddy
+( sleep 20; rehearsal_compose start caddy >/dev/null 2>&1 ) &
+caddy_restart=$!
+started=$(date +%s)
+"${controller[@]}" deploy rehearsal rolling "$previous_app" "$previous_migrator" 2> "$work/tls-wait.log" ||
+  { cat "$work/tls-wait.log" >&2; exit 1; }
+wait "$caddy_restart"
+grep -E 'wait-for-https: api.example.test ready after [0-9]+s' "$work/tls-wait.log"
+echo "Deployment waited for HTTPS and completed in $(( $(date +%s) - started ))s"
+
 step 'Populate data through the previous release'
 password=$(openssl rand -hex 24)
 expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-up/email" \
