@@ -7,6 +7,7 @@ import type {
 } from '../payments.contract.js';
 import { PaymentsException } from '../payments.exception.js';
 
+export const SIMULATED_GATEWAY_STORE = Symbol('SIMULATED_GATEWAY_STORE');
 export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
 
 export class PaymentGatewayError extends Error {
