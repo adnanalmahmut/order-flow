@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
@@ -10,10 +10,10 @@ if (!['apply', 'status'].includes(mode)) {
   throw new Error('Expected apply or status');
 }
 const migrationsFolder = fileURLToPath(new URL('./drizzle', import.meta.url));
-const journal = JSON.parse(
-  readFileSync(`${migrationsFolder}/meta/_journal.json`, 'utf8'),
+// The same reader drizzle's migrate() uses, so status and apply agree.
+const available = readMigrationFiles({ migrationsFolder }).map(
+  (migration) => migration.name,
 );
-const available = journal.entries.map((entry) => Number(entry.when));
 
 loadSecretFile(process.env, 'MIGRATION_DATABASE_URL');
 const connectionString = process.env.MIGRATION_DATABASE_URL;
@@ -79,18 +79,16 @@ async function migrationState(client) {
   );
   const applied = exists
     ? (
-        await client.query(
-          'SELECT created_at FROM drizzle.__drizzle_migrations ORDER BY created_at',
-        )
-      ).rows.map((row) => Number(row.created_at))
+        await client.query('SELECT name FROM drizzle.__drizzle_migrations')
+      ).rows.map((row) => row.name)
     : [];
-  const latest = applied.length ? Math.max(...applied) : -Infinity;
+  // Drizzle runs every local migration whose name is not recorded.
+  const recorded = new Set(applied);
   const known = new Set(available);
   return {
     applied: applied.length,
     available: available.length,
-    // Drizzle applies every journal entry newer than the latest applied one.
-    pending: available.filter((when) => when > latest).length,
-    unknown: applied.filter((when) => !known.has(when)).length,
+    pending: available.filter((name) => !recorded.has(name)).length,
+    unknown: applied.filter((name) => name === null || !known.has(name)).length,
   };
 }
