@@ -1,0 +1,73 @@
+name: Production Runtime
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-runtime-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  runtime:
+    name: Production Images & Configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+
+      - name: Test runtime policy
+        run: node --test infra/production/test/runtime-config.test.mjs
+
+      - name: Build application and migration images
+        env:
+          SOURCE_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/production-reports"
+          printf 'excluded build-context marker\n' > apps/api/.env.production
+          printf 'excluded build-context marker\n' > apps/api/ci-secret-marker.key
+          for target in application migrator; do
+            docker buildx build --load --target "$target" \
+              --build-arg "SOURCE_REPOSITORY=$SOURCE_REPOSITORY" \
+              --build-arg "GIT_REVISION=$GITHUB_SHA" \
+              --build-arg "RELEASE_VERSION=ci-${GITHUB_SHA:0:12}" \
+              --build-arg "BUILD_ID=$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+              --metadata-file "$RUNNER_TEMP/production-reports/$target.build.json" \
+              -f infra/production/docker/Dockerfile -t "orderflow-$target:ci" .
+          done
+
+      - name: Test images on an isolated network
+        run: bash infra/production/test/smoke-runtime.sh orderflow-application:ci orderflow-migrator:ci
+
+      - name: Generate SBOM and vulnerability report for each image
+        env:
+          SYFT: anchore/syft:v1.57.2@sha256:e97e20b6e6d1699c60296b66ab337941724f9bd06ac279d893eda89601fc4b2a
+          TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          for target in application migrator; do
+            image="$RUNNER_TEMP/orderflow-image.tar"
+            report="$RUNNER_TEMP/production-reports/$target"
+            docker image save -o "$image" "orderflow-$target:ci"
+            docker run --rm -v "$image:/image.tar:ro" "$SYFT" docker-archive:/image.tar \
+              -o spdx-json > "$report.spdx.json"
+            docker run --rm -v "$image:/image.tar:ro" "$TRIVY" image \
+              --input /image.tar --scanners vuln --format json --timeout 4m > "$report.vulnerabilities.json"
+          done
+
+      - name: Upload image reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: production-image-reports
+          path: ${{ runner.temp }}/production-reports/
+          retention-days: 14

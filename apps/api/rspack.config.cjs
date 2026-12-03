@@ -3,10 +3,12 @@ const { DefinePlugin } = require('@rspack/core');
 const { version } = require('./package.json');
 
 module.exports = function configureRspack(options) {
+  const production = process.env.ORDERFLOW_PRODUCTION_BUILD === 'true';
   const plugins = [
     ...(options.plugins ?? []),
     // Default service.version; ORDERFLOW_RELEASE_VERSION overrides at runtime.
     new DefinePlugin({
+      __ORDERFLOW_PRODUCTION_BUILD__: JSON.stringify(production),
       __ORDERFLOW_BUILD_VERSION__: JSON.stringify(
         process.env.ORDERFLOW_BUILD_VERSION || version,
       ),
@@ -22,6 +24,14 @@ module.exports = function configureRspack(options) {
   return {
     ...options,
     plugins,
+    ...(production && {
+      devtool: false,
+      optimization: {
+        ...options.optimization,
+        usedExports: true,
+        minimize: true,
+      },
+    }),
     entry: {
       main: path.resolve(__dirname, 'src/main.ts'),
       'worker.main': path.resolve(__dirname, 'src/worker.main.ts'),

@@ -18,7 +18,7 @@ import {
   type RetrieveRefundInput,
 } from './payment-gateway.contract.js';
 
-export const SIMULATED_GATEWAY_STORE = Symbol('SIMULATED_GATEWAY_STORE');
+export { SIMULATED_GATEWAY_STORE } from './payment-gateway.contract.js';
 
 export type SimulatedFailureMode =
   'timeout_before' | 'timeout_after' | 'unavailable' | 'terminal_error';

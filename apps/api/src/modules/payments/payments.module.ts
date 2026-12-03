@@ -15,11 +15,11 @@ import {
 import {
   DisabledPaymentGateway,
   PAYMENT_GATEWAY,
+  SIMULATED_GATEWAY_STORE,
   type PaymentGateway,
 } from './gateways/payment-gateway.contract.js';
 import {
   RemoteSimulatedPaymentGateway,
-  SIMULATED_GATEWAY_STORE,
   SimulatedGatewayStore,
   SimulatedPaymentGateway,
 } from './gateways/simulated.gateway.js';
@@ -41,6 +41,8 @@ import { PaymentsService } from './payments.service.js';
 import { StripeWebhookController } from './stripe-webhook.controller.js';
 import { trackCircuitState } from '../../infrastructure/observability/telemetry.metrics.js';
 
+declare const __ORDERFLOW_PRODUCTION_BUILD__: boolean | undefined;
+
 @Module({
   imports: [OrdersCoreModule, CheckoutCoreModule, MessagingModule, QueueModule],
   providers: [
@@ -48,7 +50,10 @@ import { trackCircuitState } from '../../infrastructure/observability/telemetry.
       provide: SIMULATED_GATEWAY_STORE,
       inject: [paymentsConfig.KEY],
       useFactory: (config: ConfigType<typeof paymentsConfig>) =>
-        new SimulatedGatewayStore(config.simulatedScope),
+        typeof __ORDERFLOW_PRODUCTION_BUILD__ !== 'undefined' &&
+        __ORDERFLOW_PRODUCTION_BUILD__
+          ? null
+          : new SimulatedGatewayStore(config.simulatedScope),
     },
     {
       provide: STRIPE_CLIENT,
@@ -99,13 +104,20 @@ import { trackCircuitState } from '../../infrastructure/observability/telemetry.
       ],
       useFactory: (
         config: ConfigType<typeof paymentsConfig>,
-        simulatedStore: SimulatedGatewayStore,
+        simulatedStore: SimulatedGatewayStore | null,
         stripeClient: Stripe | null,
         breaker: PaymentCircuitBreaker,
         logger: PinoLogger,
       ) => {
         let inner: PaymentGateway | null = null;
-        if (config.provider === 'simulated') {
+        if (
+          !(
+            typeof __ORDERFLOW_PRODUCTION_BUILD__ !== 'undefined' &&
+            __ORDERFLOW_PRODUCTION_BUILD__
+          ) &&
+          config.provider === 'simulated' &&
+          simulatedStore
+        ) {
           if (!config.simulatedUrl && config.nodeEnv !== 'test') {
             throw new Error(
               'PAYMENTS_SIMULATED_URL is required when PAYMENTS_PROVIDER=simulated outside isolated test mode.',

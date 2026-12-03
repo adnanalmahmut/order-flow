@@ -1,0 +1,78 @@
+x-hardening: &hardening
+  depends_on:
+    postgres:
+      condition: service_healthy
+    app-redis:
+      condition: service_healthy
+    queue-redis:
+      condition: service_healthy
+  read_only: true
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  stop_grace_period: 25s
+
+x-service: &service
+  <<: *hardening
+  image: ${ORDERFLOW_TEST_APP_IMAGE:?}
+  env_file: ${ORDERFLOW_TEST_ENV:?}
+
+x-redis: &redis
+  image: redis:8-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+  command: [redis-server, --save, "", --appendonly, "no"]
+  tmpfs: [/data]
+  healthcheck:
+    test: [CMD, redis-cli, ping]
+    interval: 2s
+    timeout: 2s
+    retries: 15
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: orderflow_runtime_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, orderflow_runtime_test]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+  app-redis:
+    <<: *redis
+  queue-redis:
+    <<: *redis
+  migrate:
+    <<: *hardening
+    image: ${ORDERFLOW_TEST_MIGRATION_IMAGE:?}
+    environment:
+      MIGRATION_DATABASE_URL: postgres://postgres@postgres:5432/orderflow_runtime_test
+  observer:
+    image: ${ORDERFLOW_TEST_APP_IMAGE:?}
+    entrypoint: [/sbin/tini, --, node, /test/telemetry-stub.mjs]
+    command: []
+    volumes:
+      - ./telemetry-stub.mjs:/test/telemetry-stub.mjs:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  api:
+    <<: *service
+    environment:
+      NODE_OPTIONS: --import=/test/resend-stub.mjs
+    volumes:
+      - ./resend-stub.mjs:/test/resend-stub.mjs:ro
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4000/api/health/ready',{signal:AbortSignal.timeout(1500)}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  worker:
+    <<: *service
+    command: [worker]
+
+networks:
+  default:
+    internal: true

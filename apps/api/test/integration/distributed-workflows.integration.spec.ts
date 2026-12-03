@@ -214,9 +214,10 @@ describe('Distributed checkout & payment workflows (Stage 03 integration)', () =
     await workerApp.init();
     modules.push(workerApp);
 
-    const shortDeadline = new Date(Date.now() + 250);
     const seeded = await seedCartForCheckout(app, db, 10);
     const shortCheckout = await db.transaction(async (tx) => {
+      const createdAt = await ordersFacade.readDatabaseTime(tx);
+      const shortDeadline = new Date(createdAt.getTime() + 250);
       const detail = await ordersFacade.createPendingCheckout(tx, {
         customerUserId: seeded.customerId,
         sourceCartId: seeded.cartId,
@@ -226,6 +227,7 @@ describe('Distributed checkout & payment workflows (Stage 03 integration)', () =
         totalAmountMinor: 5_000,
         currency: 'USD',
         reservationExpiresAt: shortDeadline,
+        createdAt,
         storeOrders: [
           {
             organizationId: seeded.store.organizationId,
