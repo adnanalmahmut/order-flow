@@ -370,24 +370,27 @@ describe('telemetry in compiled runtimes', () => {
       }
       return latest;
     };
+    // Logs, spans and metrics export on separate timers: wait for the same
+    // evidence the assertions below inspect, not only for metrics.
+    const reportingInstances = () =>
+      new Set(
+        [...receiver.logs, ...receiver.spans].map(
+          (r) =>
+            `${r.resource['service.name']}/${r.resource['service.instance.id']}`,
+        ),
+      );
+    const countOf = (prefix: string) =>
+      [...reportingInstances()].filter((i) => i.startsWith(prefix)).length;
     await waitUntil(
       () =>
         eligibleByInstance().size >= 2 &&
-        new Set(
-          receiver.logs
-            .filter((l) => l.resource['service.name'] === 'orderflow-api')
-            .map((l) => l.resource['service.instance.id']),
-        ).size >= 2,
+        countOf('orderflow-api/') >= 2 &&
+        countOf('orderflow-worker/') >= 2,
       30_000,
       'telemetry from all four instances',
     );
 
-    const instances = new Set(
-      [...receiver.logs, ...receiver.spans].map(
-        (r) =>
-          `${r.resource['service.name']}/${r.resource['service.instance.id']}`,
-      ),
-    );
+    const instances = reportingInstances();
     expect(
       [...instances].filter((i) => i.startsWith('orderflow-api/')),
     ).toHaveLength(2);
