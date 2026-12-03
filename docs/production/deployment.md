@@ -13,11 +13,14 @@ release. The `release-<version>` artifact holds `release.json`, the two
 digest references to deploy. Pull requests never run this workflow and the
 job has the only `packages: write` token.
 
+`release.json` records the version, revision, both digests, whether GitHub
+attestations were stored, and the run ID and attempt that produced it.
 GitHub stores attestations only for public or organization-owned
-repositories. In a private user-owned repository the release skips them,
-records `"attested": false` in `release.json`, and the deploy workflow skips
-provenance verification; the digests themselves still pin the deployed
-content.
+repositories. In a private user-owned repository the release skips them and
+records `"attested": false`. Deployments then rely on the release-run check
+described under [GitHub deployment workflow](#github-deployment-workflow). That
+check establishes which digests this repository's successful release run
+published; it is not a cryptographic build attestation.
 
 New GHCR packages are private. Either make both packages public in the
 package settings or give the host a pull-only token as described in the
@@ -46,24 +49,29 @@ empty when PostgreSQL runs on a separate host; that host runs
 controller owns image selection, so leave `ORDERFLOW_APP_IMAGE` and
 `ORDERFLOW_MIGRATOR_IMAGE` out of `/etc/orderflow/compose.env`.
 
-`deploy ENVIRONMENT rolling|maintenance APP@sha256 MIGRATOR@sha256` performs:
+`deploy ENVIRONMENT rolling|maintenance APP@sha256 MIGRATOR@sha256` performs
+the steps below. The strategy is always explicit: `rolling` refuses any
+pending migration classified `breaking`; `maintenance` permits it.
 
 1. Takes a host lock (`flock`); a concurrent deployment fails after 5 s.
 2. Checks the environment identity and that both references are digests
    from the configured repositories.
 3. Pulls both images, confirms the pulled digest, and requires both to carry
    the same `org.opencontainers.image.revision`.
-4. Fetches and checks out that revision in `/srv/orderflow` and validates the
-   rendered Compose configuration.
+4. Fetches `main` and requires the revision to be reachable from it
+   (`ORDERFLOW_DEPLOY_TRUSTED_REF`, default `refs/remotes/origin/main`), then
+   checks out that revision in `/srv/orderflow` and validates the rendered
+   Compose configuration. The checkout must be a full clone.
 5. Requires fresh pgBackRest metrics (under 5 minutes old) reporting a healthy
    repository, a full backup newer than `ORDERFLOW_DEPLOY_BACKUP_MAX_AGE_SECONDS`
-   (default 26 h) and no WAL waiting longer than 2 minutes. A clean install
-   has no data to protect and skips this gate.
+   (default 26 h) and no WAL waiting longer than 2 minutes. Only a genuinely
+   new installation skips this gate; see [deployment state](#deployment-state).
 6. Runs the migrator once with the dedicated migration role. `status` before
-   and `apply` after report applied, available and pending counts. The
-   migrator holds a PostgreSQL advisory lock, so a second migrator fails
-   instead of running concurrently. A database with migrations unknown to the
-   release is refused.
+   and `apply` after report applied, available, pending, unknown, breaking and
+   unclassified counts. The migrator holds a PostgreSQL advisory lock, so a
+   second migrator fails instead of running concurrently. A database with
+   migrations unknown to the release, or pending migrations without a
+   compatibility classification, is refused before anything is applied.
 7. Replaces `api-1`, waits for its health check, then probes readiness, the
    API root and the public store listing through Caddy's TLS listener and
    directly on the replica. Then the same for `api-2`. On SIGTERM an API
@@ -82,28 +90,77 @@ controller owns image selection, so leave `ORDERFLOW_APP_IMAGE` and
 `maintenance` stops both workers and APIs before migrating and starts the new
 release afterwards. Caddy returns errors while the APIs are down; schedule it.
 
-### Migration compatibility
+### Migration compatibility policy
 
 Rolling replacement runs old and new application code against the new
-schema. A rolling release may only add schema (expand): new tables, nullable
-or defaulted columns, new indexes built concurrently, new enum values not yet
-written. Removing or renaming anything the previous release reads (contract)
-ships in a later release, after no deployed code uses it. A release that
-cannot meet this uses `maintenance`. Migrations are never reversed by the
-tooling; a backward-incompatible schema change needs a forward fix.
+schema. Every migration after the policy baseline must be classified in
+[`apps/api/migration-compatibility.json`](../../apps/api/migration-compatibility.json),
+and a repository test fails when one is missing:
+
+- `compatible` (expand): the previous release keeps working on the result.
+  New tables, nullable or defaulted columns, indexes built concurrently, enum
+  values not yet written.
+- `breaking` (contract): the previous release may fail. Drops, renames, type
+  or constraint changes. Ship it in a later release than the code that stops
+  using the object, and deploy it with `maintenance`.
+
+Migrations up to `baseline` predate the first production release and are in
+every deployable release. The migrator ships the policy and answers
+`classify NAME...` without a database connection.
 
 ## Failure and rollback
 
-Any failure after replacement starts stops further replacement, stores
+Any failure after replacement starts stops further replacement and stores
 `docker compose ps` and the last 300 log lines of each application service in
-`/var/lib/orderflow/deploy/failures/<UTC time>/`, and returns the replaced
-services to the recorded current release, re-running the probes. The result is
-written to `history.log` and the command exits non-zero. The database is not
-restored: an application rollback never replaces data.
+`/var/lib/orderflow/deploy/failures/<UTC time>/`. The controller then decides
+whether the recorded release may run on the current schema:
 
-`rollback ENVIRONMENT` returns every application service to the `previous`
-release. It first asks the previous release's migrator for the schema state
-and refuses if that release does not know an applied migration.
+- If the deployment applied no migration, or the recorded release's migrator
+  reports that every migration it does not know is classified `compatible` by
+  the candidate, the replaced services return to the recorded release and the
+  probes run again.
+- Otherwise, including when the recorded release cannot report the schema,
+  every API and worker is stopped and left stopped, `rollback-refused` is
+  written to `history.log`, and the deployment exits non-zero. Old code,
+  including payment-processing workers, is never restarted on a schema it may
+  not support. Recover by deploying a forward fix with `maintenance`.
+
+`rollback ENVIRONMENT` applies the same rule before touching anything: the
+previous release's migrator lists the migrations it does not know and the
+current release classifies them. Any `breaking` or unclassified migration
+refuses the rollback.
+
+Migrations are never reversed and backups are never restored by the
+controller. Restoring PostgreSQL is a separate, approved recovery procedure
+([recovery](recovery.md)).
+
+## Deployment state
+
+`/var/lib/orderflow/deploy/current` records the running release. A missing
+record is not proof of an empty database. Without it, `deploy` proceeds only
+when there is no other state (`previous`, `rolled-back` or history) and the
+candidate migrator reports neither migration history nor application tables.
+A malformed record stops the controller.
+
+When state is lost on a populated host, for example after rebuilding the
+host's disks from a backup, adopt the release that is actually running:
+
+1. Identify the application and migrator digests from the release manifest
+   and confirm `docker compose ps` shows the APIs and workers on that
+   application digest.
+2. Move any remaining state files aside for investigation.
+3. Run, as the operator (the SSH forced command does not offer it):
+
+   ```sh
+   sudo /usr/local/sbin/orderflow-deploy adopt production APP@sha256 MIGRATOR@sha256
+   ```
+
+`adopt` verifies the release pair, trusted history and checkout, that the
+database is exactly at that release's schema (nothing pending or unknown), a
+healthy recent backup, and that every API and worker is running that
+application digest and healthy. It records the release without changing any
+service or data. If the services run something else, restore them to a
+verified release manually first.
 
 Restoring PostgreSQL from backup is a separate, approved recovery procedure
 ([recovery](recovery.md)).
@@ -111,11 +168,21 @@ Restoring PostgreSQL from backup is a separate, approved recovery procedure
 ## GitHub deployment workflow
 
 The [deploy workflow](../../.github/workflows/deploy.yml) is manually
-dispatched from `main` with an environment, strategy and the two digests from
-`release.json`. It runs one deployment per environment at a time without
-cancelling a running one, verifies both images' GitHub provenance from this
-repository's release workflow, and connects over SSH with a pinned host key.
-Configure in each GitHub environment:
+dispatched from `main` with an environment, strategy, the two digests from
+`release.json`, and the ID of the release run that produced it. It runs one
+deployment per environment at a time without cancelling a running one and,
+before connecting over SSH with a pinned host key:
+
+- reads the run through the GitHub API and requires the release workflow,
+  this repository (not a fork), a `push` or `workflow_dispatch` event and a
+  successful conclusion;
+- downloads the run's `release.json` and requires its run ID, attempt and
+  revision to match the run and both requested digests to equal its pair
+  ([verify-release.mjs](../../infra/production/deploy/verify-release.mjs));
+- requires the revision to be in `main` history;
+- when the repository supports attestations, also verifies both images'
+  GitHub provenance.
+  Configure in each GitHub environment:
 
 | Name                           | Kind     | Contents                                     |
 | ------------------------------ | -------- | -------------------------------------------- |
@@ -149,10 +216,20 @@ bash infra/production/test/smoke-deployment.sh orderflow-application:ci orderflo
 ```
 
 Build both images from the checked-out commit first. The rehearsal serves
-them by digest from a disposable local registry and exercises: a clean
-install of a "previous" release (a relabelled image with its own digest);
-populating data; refusal on missing or stale backup metrics, the wrong
-environment, a mutable tag, a held deployment lock and a held migration lock;
-a rolling upgrade under continuous HTTPS traffic; a candidate that crashes on
-start, with automatic rollback; and a manual rollback. Both releases share
-one schema, so it does not exercise a schema change between releases.
+them by digest from a disposable local registry and builds migrator releases
+with real schema differences: M1 adds a nullable column (`compatible`), M2 adds
+a defaulted column (`compatible`) and M3 drops M1's column (`breaking`). It
+exercises:
+
+- clean installation and populated data;
+- refusal on missing or stale backup metrics, the wrong environment, a
+  mutable tag, a revision outside trusted main, a mixed image pair, a held
+  deployment lock and a held migration lock;
+- refusal on missing, partial or malformed deployment state, refused and
+  successful adoption;
+- a rolling upgrade applying M1 under continuous HTTPS traffic;
+- a compatible manual rollback that keeps M1;
+- a crashing candidate applying M2, rolled back automatically;
+- M3 refused under `rolling`; under `maintenance` with a crashing candidate,
+  rollback refused and every API and worker left stopped;
+- a forward fix with `maintenance`, then refusal of a manual rollback across M3.

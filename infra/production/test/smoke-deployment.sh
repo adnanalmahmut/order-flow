@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Rehearses the host deployment controller against a disposable single-host
-# topology: clean install, populated rolling upgrade, migration and deployment
-# serialization, the backup gate, a failing candidate with automatic rollback,
-# and a manual rollback. Images are served by digest from a local registry.
+# topology with real schema differences between releases: clean install,
+# deployment-state and trust checks, an additive migration under traffic,
+# compatible automatic and manual rollback, a breaking migration that holds the
+# application after a failed candidate, a forward fix, and refusal of an unsafe
+# rollback. Images are served by digest from a local registry.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 repo_root=$(cd "$here/../.." && pwd)
@@ -32,10 +34,18 @@ cleanup() {
     rehearsal_compose ps --all >&2 || true
     rehearsal_compose logs --no-color --tail 25 >&2 || true
   fi
+  # Diagnostics the controller preserved for every failed deployment.
+  local failure
+  for failure in "$work"/state/failures/* "$work"/state.saved/failures/*; do
+    [[ -d "$failure" ]] || continue
+    printf '\n--- controller diagnostics %s\n' "${failure##*/}" >&2
+    tail -n 15 "$failure"/worker-*.log "$failure"/api-*.log >&2 2>/dev/null || true
+  done
   if [[ "${ORDERFLOW_REHEARSAL_KEEP:-}" == 1 ]]; then
     echo "Kept rehearsal project $project and $work for inspection" >&2
     return
   fi
+  [[ -z "${metrics_refresher:-}" ]] || kill "$metrics_refresher" 2>/dev/null || true
   [[ ! -f "$work/compose.env" ]] || rehearsal_compose down --timeout 25 >/dev/null 2>&1 || true
   docker rm -f "$registry" >/dev/null 2>&1 || true
   # Caddy writes its data as root; remove it from inside a container.
@@ -60,12 +70,13 @@ publish() {
   docker image inspect --format '{{join .RepoDigests "\n"}}' "$target" | grep -F "${target%:*}@" | head -1
 }
 variant() {
-  # A distinct digest from the same revision: stands in for an earlier release.
+  # A distinct digest from the same revision: stands in for another release.
   local base=$1 tag=$2 extra=${3:-}
   printf 'FROM %s\nLABEL io.orderflow.rehearsal=%s\n%s\n' "$base" "$tag" "$extra" |
     docker build --quiet -t "$tag" - >/dev/null
 }
 variant "$candidate_app" orderflow-rehearsal-app:previous
+variant "$candidate_app" orderflow-rehearsal-app:forward-fix
 variant "$candidate_migrator" orderflow-rehearsal-migrator:previous
 variant "$candidate_app" orderflow-rehearsal-app:broken \
   'ENTRYPOINT ["/sbin/tini", "--", "node", "-e", "process.exit(1)"]'
@@ -73,7 +84,49 @@ previous_app=$(publish orderflow-rehearsal-app:previous "$repo/orderflow-applica
 previous_migrator=$(publish orderflow-rehearsal-migrator:previous "$repo/orderflow-migrator:previous")
 next_app=$(publish "$candidate_app" "$repo/orderflow-application:candidate")
 next_migrator=$(publish "$candidate_migrator" "$repo/orderflow-migrator:candidate")
+fix_app=$(publish orderflow-rehearsal-app:forward-fix "$repo/orderflow-application:forward-fix")
 broken_app=$(publish orderflow-rehearsal-app:broken "$repo/orderflow-application:broken")
+
+# Real schema differences between releases. The candidate migrator plus:
+# M1 adds a nullable column (compatible), M2 adds a defaulted column
+# (compatible), M3 drops M1's column (breaking: a release using it would fail).
+m1=20991231000001_rehearsal_add_store_note
+m2=20991231000002_rehearsal_add_store_flag
+m3=20991231000003_rehearsal_drop_store_note
+declare -A rehearsal_sql=(
+  [$m1]='ALTER TABLE "stores" ADD COLUMN "rehearsal_note" text;'
+  [$m2]='ALTER TABLE "stores" ADD COLUMN "rehearsal_flag" boolean DEFAULT false NOT NULL;'
+  [$m3]='ALTER TABLE "stores" DROP COLUMN "rehearsal_note";'
+)
+schema_variant() {
+  # schema_variant TAG NAME=CLASS... builds a migrator release with those migrations.
+  local tag=$1 context="$work/variants/$1" spec
+  shift
+  (
+    umask 022
+    mkdir -p "$context/drizzle"
+    for spec in "$@"; do
+      mkdir -p "$context/drizzle/${spec%%=*}"
+      printf '%s\n' "${rehearsal_sql[${spec%%=*}]}" > "$context/drizzle/${spec%%=*}/migration.sql"
+    done
+    node -e '
+      const [file, ...specs] = process.argv.slice(1);
+      const policy = JSON.parse(require("node:fs").readFileSync(file, "utf8"));
+      for (const spec of specs) {
+        const [name, compatibility] = spec.split("=");
+        policy.migrations[name] = compatibility;
+      }
+      process.stdout.write(`${JSON.stringify(policy, null, 2)}\n`);
+    ' "$repo_root/apps/api/migration-compatibility.json" "$@" > "$context/migration-compatibility.json"
+    printf 'FROM %s\nLABEL io.orderflow.rehearsal=%s\nCOPY drizzle/ ./drizzle/\nCOPY migration-compatibility.json ./\n' \
+      "$candidate_migrator" "$tag" > "$context/Dockerfile"
+  )
+  docker build --quiet -t "orderflow-rehearsal-migrator:$tag" "$context" >/dev/null
+  publish "orderflow-rehearsal-migrator:$tag" "$repo/orderflow-migrator:$tag"
+}
+migrator_m1=$(schema_variant m1 "$m1=compatible")
+migrator_m12=$(schema_variant m12 "$m1=compatible" "$m2=compatible")
+migrator_m123=$(schema_variant m123 "$m1=compatible" "$m2=compatible" "$m3=breaking")
 
 # The deployment checkout: an independent clone at the release revision.
 # Mounted configuration must stay readable by container users, as in /srv/orderflow.
@@ -83,6 +136,19 @@ broken_app=$(publish orderflow-rehearsal-app:broken "$repo/orderflow-application
   git -C "$work/checkout" -c advice.detachedHead=false checkout --quiet --detach "$revision"
 )
 chmod 0755 "$work"
+# The rehearsal's trusted main ends at the release revision. A child commit
+# outside it stands in for an unmerged branch.
+git -C "$work/checkout" update-ref refs/remotes/origin/main "$revision"
+untrusted=$(GIT_AUTHOR_NAME=rehearsal GIT_AUTHOR_EMAIL=rehearsal@example.invalid \
+  GIT_COMMITTER_NAME=rehearsal GIT_COMMITTER_EMAIL=rehearsal@example.invalid \
+  git -C "$work/checkout" commit-tree "$revision^{tree}" -p "$revision" -m 'untrusted rehearsal commit')
+for image in app migrator; do
+  base=$candidate_app; [[ $image == migrator ]] && base=$candidate_migrator
+  printf 'FROM %s\nLABEL org.opencontainers.image.revision=%s\n' "$base" "$untrusted" |
+    docker build --quiet -t "orderflow-rehearsal-$image:untrusted" - >/dev/null
+done
+untrusted_app=$(publish orderflow-rehearsal-app:untrusted "$repo/orderflow-application:untrusted")
+untrusted_migrator=$(publish orderflow-rehearsal-migrator:untrusted "$repo/orderflow-migrator:untrusted")
 
 fixtures="$work/secrets"
 install -d "$fixtures" "$work/state" "$work/caddy/caddy/pki/authorities/local"
@@ -218,6 +284,31 @@ outbox_completed() {
   echo "outbox delivery $id was not processed" >&2
   return 1
 }
+column_exists() {
+  psql_admin -c "SELECT EXISTS (SELECT FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'stores' AND column_name = '$1')"
+}
+refuse() {
+  # refuse DESCRIPTION EXPECTED_MESSAGE CONTROLLER_ARGS... requires a refusal for that reason.
+  local description=$1 expected=$2
+  shift 2
+  if "${controller[@]}" "$@" 2> "$work/refusal.log"; then
+    cat "$work/refusal.log" >&2
+    echo "accepted unsafe request: $description" >&2
+    return 1
+  fi
+  grep -qF -- "$expected" "$work/refusal.log" ||
+    { cat "$work/refusal.log" >&2; echo "refused for another reason: $description" >&2; return 1; }
+  echo "refused: $description -> $(grep -F -- "$expected" "$work/refusal.log" | head -1)"
+}
+app_stopped() {
+  local service id
+  for service in api-1 api-2 worker-1 worker-2; do
+    id=$(rehearsal_compose ps --all -q "$service")
+    [[ -z "$id" || "$(docker inspect --format '{{.State.Running}}' "$id")" == false ]] ||
+      { echo "$service is running" >&2; return 1; }
+  done
+}
 step() { printf '\n== %s\n' "$*"; }
 
 step 'Clean installation of the previous release'
@@ -242,42 +333,54 @@ outbox_completed "$event_id"
 
 step 'Deployment preconditions fail closed'
 rm -f "$metrics"
-if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator"; then
-  echo 'deployment proceeded without backup health' >&2; exit 1
-fi
+refuse 'missing backup metrics' 'backup metrics are missing' deploy rehearsal rolling "$next_app" "$migrator_m1"
 healthy_backup
 touch -d '10 minutes ago' "$metrics"
-if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator"; then
-  echo 'deployment proceeded with stale backup metrics' >&2; exit 1
-fi
+refuse 'stale backup metrics' 'backup metrics are stale' deploy rehearsal rolling "$next_app" "$migrator_m1"
 healthy_backup
-if "${controller[@]}" deploy production rolling "$next_app" "$next_migrator"; then
-  echo 'deployment accepted the wrong environment identity' >&2; exit 1
-fi
-if "${controller[@]}" deploy rehearsal rolling "${next_app%@*}:candidate" "$next_migrator"; then
-  echo 'deployment accepted a mutable tag' >&2; exit 1
-fi
+refuse 'wrong environment' 'this host is rehearsal, not production' deploy production rolling "$next_app" "$migrator_m1"
+refuse 'mutable tag' 'approved repository digest' deploy rehearsal rolling "${next_app%@*}:candidate" "$migrator_m1"
+refuse 'revision outside trusted main' 'not in trusted main history' \
+  deploy rehearsal rolling "$untrusted_app" "$untrusted_migrator"
+refuse 'mixed release pair' 'not from the same release revision' deploy rehearsal rolling "$next_app" "$untrusted_migrator"
 # Hold the host lock in this shell; closing the descriptor releases it.
 exec 8> "$work/state/deploy.lock"
 flock 8
-if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator" 8>&-; then
-  echo 'concurrent deployment was not serialized' >&2; exit 1
-fi
+refuse 'concurrent deployment' 'another deployment holds the lock' deploy rehearsal rolling "$next_app" "$migrator_m1"
 exec 8>&-
 # A migrator already holding the database lock blocks a second migration.
 psql_admin -c 'SELECT pg_advisory_lock(263741245, 944697), pg_sleep(25)' >/dev/null &
 db_lock=$!
 sleep 2
-if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator" 2> "$work/db-lock.log"; then
-  echo 'migration ran while another migrator held the lock' >&2; exit 1
-fi
-cat "$work/db-lock.log" >&2
-grep -q 'Another OrderFlow migrator holds the database lock' "$work/db-lock.log"
+refuse 'held migration lock' 'Another OrderFlow migrator holds the database lock' \
+  deploy rehearsal rolling "$next_app" "$migrator_m1"
 wait "$db_lock" || true
 expect_images "$previous_app"
-echo 'Backup gate, identity, digest, deployment lock and migration lock refused unsafe deployments'
+# From here on, publish healthy metrics every 30 s as the real metrics timer does.
+( while true; do healthy_backup; sleep 30; done ) &
+metrics_refresher=$!
+[[ "$(column_exists rehearsal_note)" == f ]]
 
-step 'Rolling upgrade under continuous traffic'
+step 'Missing or malformed deployment state is not a clean installation'
+mv "$work/state/current" "$work/current.saved"
+refuse 'missing release record with history' 'deployment state is incomplete' \
+  deploy rehearsal rolling "$next_app" "$migrator_m1"
+mv "$work/state" "$work/state.saved"
+install -d -m 0700 "$work/state"
+refuse 'lost state on a populated database' 'has migrations or data but no deployment record' \
+  deploy rehearsal rolling "$previous_app" "$previous_migrator"
+printf 'APP=unexpected\n' > "$work/state/current"
+refuse 'malformed release record' 'invalid release record' deploy rehearsal rolling "$next_app" "$migrator_m1"
+rm -f "$work/state/current"
+refuse 'adopting a release that is not running' 'is not running' adopt rehearsal "$next_app" "$next_migrator"
+refuse 'adopting a release ahead of the schema' 'the database is behind this release' \
+  adopt rehearsal "$previous_app" "$migrator_m1"
+"${controller[@]}" adopt rehearsal "$previous_app" "$previous_migrator"
+[[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$previous_app" ]]
+grep -q "adopted app=$previous_app" "$work/state/history.log"
+expect_images "$previous_app"
+
+step 'Additive migration in a rolling upgrade under continuous traffic'
 traffic_log="$work/traffic.log"
 # Paced requests to the unthrottled liveness route through Caddy. Business
 # routes are rate limited per client, which would measure the limiter instead,
@@ -292,7 +395,7 @@ traffic_log="$work/traffic.log"
 ) > "$traffic_log" &
 traffic=$!
 started=$(date +%s)
-"${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator"
+"${controller[@]}" deploy rehearsal rolling "$next_app" "$migrator_m1"
 rolling_seconds=$(( $(date +%s) - started ))
 touch "$work/stop-traffic"; wait "$traffic"
 total=$(wc -l < "$traffic_log"); failed=$(awk '$2 != 200' "$traffic_log" | wc -l)
@@ -301,8 +404,8 @@ outage=$(awk '$2 != 200 { if (!start) start = $1; last = $1; next }
   start { if (last - start > max) max = last - start; start = 0 }
   END { if (start && last - start > max) max = last - start; printf "%.1f", max }' "$traffic_log")
 expect_images "$next_app"
-tail -1 "$work/state/history.log" |
-  grep -Eq 'migrations=\{"applied":[1-9][0-9]*,"available":[1-9][0-9]*,"pending":0,"unknown":0\}$'
+tail -1 "$work/state/history.log" | grep -q '"pending":0,"unknown":0,"breaking":0,"unclassified":0'
+[[ "$(column_exists rehearsal_note)" == t ]]
 [[ "$(psql_admin -c 'SELECT count(*) FROM auth."user"')" == "$users_before" ]]
 expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-in/email" \
   -d "{\"email\":\"deploy@example.test\",\"password\":\"$password\"}"
@@ -310,24 +413,58 @@ event_id=$(cat /proc/sys/kernel/random/uuid)
 publish_outbox_event "$event_id"
 outbox_completed "$event_id"
 statuses=$(awk '$2 != 200 { print ($2 == "" ? "none" : $2) }' "$traffic_log" | sort | uniq -c | xargs)
-echo "Rolling upgrade took ${rolling_seconds}s; ${failed} of ${total} requests did not return 200 (${statuses:-none}); longest failure window ${outage}s"
+echo "Rolling upgrade with $m1 took ${rolling_seconds}s; ${failed} of ${total} requests did not return 200 (${statuses:-none}); longest failure window ${outage}s"
 
-step 'Failing candidate is rolled back automatically'
-if "${controller[@]}" deploy rehearsal rolling "$broken_app" "$next_migrator"; then
-  echo 'the failing candidate was reported as deployed' >&2; exit 1
-fi
+step 'Compatible manual rollback keeps the additive migration'
+"${controller[@]}" rollback rehearsal
+expect_images "$previous_app"
+[[ "$(column_exists rehearsal_note)" == t ]]
+expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-in/email" \
+  -d "{\"email\":\"deploy@example.test\",\"password\":\"$password\"}"
+"${controller[@]}" deploy rehearsal rolling "$next_app" "$migrator_m1"
 expect_images "$next_app"
+
+step 'Failed candidate with a compatible migration is rolled back'
+refuse 'failing candidate with a compatible migration' 'migrations were not reversed' \
+  deploy rehearsal rolling "$broken_app" "$migrator_m12"
+expect_images "$next_app"
+[[ "$(column_exists rehearsal_flag)" == t ]]
 grep -q "rollback-succeeded candidate=$broken_app" "$work/state/history.log"
 compgen -G "$work/state/failures/*/api-1.log" >/dev/null
 [[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$next_app" ]]
 expect_status 200 "https://api.example.test:$https_port/api/v1/stores"
-echo 'Failed candidate stopped at the first API replica and was restored; diagnostics preserved'
 
-step 'Manual rollback to the previous release'
-"${controller[@]}" rollback rehearsal
-expect_images "$previous_app"
+step 'Breaking migration is refused in a rolling deployment'
+refuse 'breaking migration with the rolling strategy' 'deploy it with the maintenance strategy' \
+  deploy rehearsal rolling "$fix_app" "$migrator_m123"
+[[ "$(column_exists rehearsal_note)" == t ]]
+expect_images "$next_app"
+
+step 'Failed candidate after a breaking migration holds the application'
+refuse 'automatic rollback across a breaking migration' 'ROLLBACK REFUSED' \
+  deploy rehearsal maintenance "$broken_app" "$migrator_m123"
+[[ "$(column_exists rehearsal_note)" == f ]]
+app_stopped
+grep -q "rollback-refused candidate=$broken_app" "$work/state/history.log"
+[[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$next_app" ]]
+[[ "$(api -o /dev/null -w '%{http_code}' "https://api.example.test:$https_port/api/health/live" || true)" != 200 ]]
+echo 'APIs and workers stayed stopped; the earlier release was not restarted on the breaking schema'
+
+step 'Forward fix with the maintenance strategy'
+"${controller[@]}" deploy rehearsal maintenance "$fix_app" "$migrator_m123"
+expect_images "$fix_app"
 expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-in/email" \
   -d "{\"email\":\"deploy@example.test\",\"password\":\"$password\"}"
+event_id=$(cat /proc/sys/kernel/random/uuid)
+publish_outbox_event "$event_id"
+outbox_completed "$event_id"
+
+step 'Unsafe manual rollback is refused'
+refuse 'manual rollback across a breaking migration' 'previous release cannot run on the current schema' \
+  rollback rehearsal
+grep -q "manual-rollback-refused app=$next_app" "$work/state/history.log"
+expect_images "$fix_app"
+expect_status 200 "https://api.example.test:$https_port/api/v1/stores"
 
 step 'Exposure and invariants'
 published=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}} {{.Ports}}' |
@@ -355,5 +492,5 @@ SQL
 # Performance, chaos and simulator tooling stays outside release images.
 docker run --rm --entrypoint sh "$next_app" -c \
   'test ! -e /workspace/infra && test ! -e /workspace/apps/api/test && test ! -e /workspace/apps/api/src'
-printf '\nDeployment rehearsal passed: clean install, populated rolling upgrade (%ss, %s/%s non-200, longest failure window %ss), fail-closed preconditions, automatic and manual rollback.\n' \
+printf '\nDeployment rehearsal passed: clean install, state and trust refusals, additive rolling upgrade (%ss, %s/%s non-200, longest failure window %ss), compatible automatic and manual rollback, breaking-migration hold, forward fix and unsafe-rollback refusal.\n' \
   "$rolling_seconds" "$failed" "$total" "$outage"

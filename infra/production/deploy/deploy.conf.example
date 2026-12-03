@@ -11,6 +11,8 @@ ORDERFLOW_APP_REPOSITORY=ghcr.io/your-org/orderflow-application
 ORDERFLOW_MIGRATOR_REPOSITORY=ghcr.io/your-org/orderflow-migrator
 ORDERFLOW_DEPLOY_PUBLIC_HOST=api.example.com
 ORDERFLOW_DEPLOY_FETCH_SOURCE=true
+# Release revisions must be reachable from this ref (refreshed from origin/main).
+ORDERFLOW_DEPLOY_TRUSTED_REF=refs/remotes/origin/main
 ORDERFLOW_DEPLOY_BACKUP_METRICS_FILE=/var/lib/node_exporter/textfile_collector/orderflow_pgbackrest.prom
 ORDERFLOW_DEPLOY_BACKUP_MAX_AGE_SECONDS=93600
 ORDERFLOW_DEPLOY_WAIT_TIMEOUT_SECONDS=120

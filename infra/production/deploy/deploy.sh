@@ -2,6 +2,7 @@
 # OrderFlow host deployment controller.
 #   deploy.sh deploy ENVIRONMENT rolling|maintenance APP_IMAGE@sha256 MIGRATOR_IMAGE@sha256
 #   deploy.sh rollback ENVIRONMENT
+#   deploy.sh adopt ENVIRONMENT APP_IMAGE@sha256 MIGRATOR_IMAGE@sha256   (operator only)
 #   deploy.sh status
 # Runs as root from a root-owned copy outside the checkout, because a deployment
 # may update the checkout it reads Compose files from.
@@ -34,6 +35,8 @@ probe_address=${ORDERFLOW_DEPLOY_PROBE_ADDRESS:-127.0.0.1}
 probe_port=${ORDERFLOW_DEPLOY_PROBE_PORT:-443}
 probe_ca=${ORDERFLOW_DEPLOY_PROBE_CA_FILE:-}
 fetch_source=${ORDERFLOW_DEPLOY_FETCH_SOURCE:-true}
+# Release revisions must be reachable from this ref, refreshed from origin/main.
+trusted_ref=${ORDERFLOW_DEPLOY_TRUSTED_REF:-refs/remotes/origin/main}
 backup_metrics=${ORDERFLOW_DEPLOY_BACKUP_METRICS_FILE:-/var/lib/node_exporter/textfile_collector/orderflow_pgbackrest.prom}
 backup_max_age=${ORDERFLOW_DEPLOY_BACKUP_MAX_AGE_SECONDS:-93600}
 wait_timeout=${ORDERFLOW_DEPLOY_WAIT_TIMEOUT_SECONDS:-120}
@@ -51,6 +54,7 @@ for profile in "${profiles[@]}"; do compose_args+=(--profile "$profile"); done
 # The controller owns image selection. Every Compose call sees the active
 # release; replace() overrides the application image for one service.
 compose() { timeout -k 10s "$((wait_timeout + 60))s" docker compose "${compose_args[@]}" "$@"; }
+app_services=(api-1 api-2 worker-1 worker-2)
 
 install -d -m 0700 -- "$state"
 history="$state/history.log"
@@ -61,9 +65,11 @@ digest_ref() {
 }
 
 read_release() {
-  # A release file holds exactly four validated KEY=VALUE lines.
+  # A release file holds exactly four validated KEY=VALUE lines. A malformed
+  # record stops the controller: it is never treated as "no release".
   local file=$1
-  [[ -f "$file" ]] || return 1
+  [[ -e "$file" ]] || return 1
+  [[ -f "$file" && ! -L "$file" ]] || fail "release record $file is not a regular file"
   local key value
   release_app='' release_migrator='' release_revision='' release_time=''
   while IFS='=' read -r key value; do
@@ -105,11 +111,30 @@ pull_verified() {
     fail "pulled image does not carry digest $reference"
 }
 
+release_revision_of() {
+  # Prints the revision shared by an application and migration image pair.
+  local app=$1 migrator=$2 revision
+  pull_verified "$app"
+  pull_verified "$migrator"
+  revision=$(image_revision "$app")
+  [[ "$revision" =~ ^[a-f0-9]{40}$ && "$(image_revision "$migrator")" == "$revision" ]] ||
+    fail 'application and migration images are not from the same release revision'
+  printf '%s\n' "$revision"
+}
+
+verify_trusted_revision() {
+  local revision=$1
+  if [[ "$fetch_source" == true ]]; then
+    timeout 120s git -C "$root" fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" ||
+      fail 'could not fetch trusted main history'
+  fi
+  git -C "$root" merge-base --is-ancestor "$revision" "$trusted_ref" 2>/dev/null ||
+    fail "revision $revision is not in trusted main history"
+}
+
 checkout_revision() {
   local revision=$1
   if [[ "$fetch_source" == true ]]; then
-    timeout 120s git -C "$root" fetch --quiet --depth=1 origin "$revision" ||
-      fail 'could not fetch the release revision'
     git -C "$root" -c advice.detachedHead=false checkout --quiet --detach "$revision" ||
       fail 'could not check out the release revision'
   fi
@@ -134,11 +159,44 @@ backup_healthy() {
   ' "$backup_metrics" || { log 'backup or WAL archive health check failed'; return 1; }
 }
 
-migrations() {
-  local image=$1 mode=$2 output
+run_migrator() {
+  # run_migrator IMAGE ARGS... prints the migrator's machine-readable lines.
+  local image=$1 output
+  shift
   output=$(ORDERFLOW_MIGRATOR_IMAGE=$image compose --profile migrate run --rm --no-deps -T \
-    migrate migrate.mjs "$mode" 2>&1) || { printf '%s\n' "$output" >&2; return 1; }
-  printf '%s\n' "$output" | sed -n 's/^orderflow-migrations //p' | tail -1
+    migrate migrate.mjs "$@" 2>&1) || { printf '%s\n' "$output" >&2; return 1; }
+  printf '%s\n' "$output" | grep -E '^orderflow-migration'
+}
+counts_of() { sed -n 's/^orderflow-migrations //p' <<< "$1" | tail -1; }
+count() {
+  # count JSON KEY prints a non-negative integer field or fails.
+  local pattern="\"$2\":([0-9]+)"
+  [[ "$1" =~ $pattern ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+schema_compatible_with() {
+  # schema_compatible_with TARGET_MIGRATOR POLICY_MIGRATOR
+  # True only when the target release knows every applied migration, or the
+  # newer release classifies each one it does not know as compatible.
+  local target=$1 policy=$2 report counts verdicts name verdict
+  local -a unknown=() verdict_list=()
+  report=$(run_migrator "$target" inspect) || { log 'the earlier release cannot inspect the schema'; return 1; }
+  counts=$(counts_of "$report")
+  [[ "$(count "$counts" pending)" == 0 ]] || { log 'the earlier release has unapplied migrations'; return 1; }
+  read -r -a unknown <<< "$(sed -n 's/^orderflow-migrations-unknown//p' <<< "$report" | tail -1)"
+  [[ "$(count "$counts" unknown)" == "${#unknown[@]}" ]] || { log 'unexpected migration report'; return 1; }
+  (( ${#unknown[@]} > 0 )) || return 0
+  for name in "${unknown[@]}"; do
+    [[ "$name" =~ ^[0-9]{14}_[a-z0-9_]+$ ]] || { log 'invalid migration name in report'; return 1; }
+  done
+  verdicts=$(run_migrator "$policy" classify "${unknown[@]}") || { log 'could not classify migrations'; return 1; }
+  read -r -a verdict_list <<< "$(sed -n 's/^orderflow-migration-policy //p' <<< "$verdicts" | tail -1)"
+  (( ${#verdict_list[@]} == ${#unknown[@]} )) || { log 'incomplete migration classification'; return 1; }
+  for verdict in "${verdict_list[@]}"; do
+    [[ "$verdict" == *=compatible ]] || { log "earlier release cannot run on $verdict"; return 1; }
+  done
+  log "earlier release is compatible with ${unknown[*]}"
 }
 
 probe() {
@@ -158,11 +216,16 @@ probe() {
       .catch(() => { process.exitCode = 1; });" || { log "replica probe failed for $service"; return 1; }
 }
 
+service_health() {
+  local id
+  id=$(compose ps -q "$1") && [[ -n "$id" ]] || { printf 'missing\n'; return 0; }
+  docker inspect --format '{{.State.Health.Status}}' "$id"
+}
+
 verify_runtime() {
   local service
-  for service in api-1 api-2 worker-1 worker-2 app-redis queue-redis; do
-    [[ "$(docker inspect --format '{{.State.Health.Status}}' "$(compose ps -q "$service")")" == healthy ]] ||
-      { log "$service is not healthy"; return 1; }
+  for service in "${app_services[@]}" app-redis queue-redis; do
+    [[ "$(service_health "$service")" == healthy ]] || { log "$service is not healthy"; return 1; }
   done
   compose exec -T api-1 node -e "
     fetch('http://collector:13133', { signal: AbortSignal.timeout(2000) })
@@ -182,7 +245,7 @@ preserve_diagnostics() {
   install -d -m 0700 -- "$directory"
   compose ps --all > "$directory/ps.txt" 2>&1 || true
   local service
-  for service in api-1 api-2 worker-1 worker-2 caddy; do
+  for service in "${app_services[@]}" caddy; do
     compose logs --no-color --tail 300 "$service" > "$directory/$service.log" 2>&1 || true
   done
   log "diagnostics preserved in $directory"
@@ -200,6 +263,21 @@ restore_previous() {
   return "$status"
 }
 
+hold_application() {
+  # After a schema the recorded release cannot run on, keep every API and
+  # worker stopped rather than restarting old code against it.
+  compose stop --timeout 25 "${app_services[@]}" || log 'could not stop every application service'
+}
+
+genuinely_new_database() {
+  # Only an empty database may skip the backup gate. Missing deployment state
+  # is not evidence of that.
+  local migrator=$1 report counts
+  report=$(run_migrator "$migrator" inspect) || fail 'could not inspect the database'
+  counts=$(counts_of "$report")
+  [[ "$(count "$counts" applied)" == 0 && "$(count "$counts" tables)" == 0 ]]
+}
+
 deploy() {
   local target=$1 strategy=$2 app=$3 migrator=$4
   [[ "$target" == "$environment" ]] || fail "this host is $environment, not $target"
@@ -207,29 +285,43 @@ deploy() {
   digest_ref "$app_repository" "$app" || fail 'application image must be an approved repository digest'
   digest_ref "$migrator_repository" "$migrator" || fail 'migration image must be an approved repository digest'
 
-  local first_install=false
-  read_release "$state/current" || first_install=true
-  export ORDERFLOW_APP_IMAGE=${release_app:-$app} ORDERFLOW_MIGRATOR_IMAGE=$migrator
+  local first_install=false current_app='' current_migrator=''
+  if read_release "$state/current"; then
+    current_app=$release_app current_migrator=$release_migrator
+  else
+    [[ ! -e "$state/previous" && ! -e "$state/rolled-back" && ! -s "$history" ]] ||
+      fail 'deployment state is incomplete; restore it or follow the adoption procedure'
+    first_install=true
+  fi
+  export ORDERFLOW_APP_IMAGE=${current_app:-$app} ORDERFLOW_MIGRATOR_IMAGE=$migrator
 
-  pull_verified "$app"
-  pull_verified "$migrator"
   local revision
-  revision=$(image_revision "$app")
-  [[ "$revision" =~ ^[a-f0-9]{40}$ && "$(image_revision "$migrator")" == "$revision" ]] ||
-    fail 'application and migration images are not from the same release revision'
+  revision=$(release_revision_of "$app" "$migrator")
   log "release revision $revision"
+  verify_trusted_revision "$revision"
   checkout_revision "$revision"
   compose config --quiet || fail 'Compose configuration is invalid'
 
-  if [[ "$first_install" == false ]]; then
-    backup_healthy || fail 'refusing to migrate without a healthy recent backup'
+  if [[ "$first_install" == true ]]; then
+    genuinely_new_database "$migrator" ||
+      fail 'the database has migrations or data but no deployment record; follow the adoption procedure'
+    log 'clean installation: empty database, skipping backup gate'
   else
-    log 'clean installation: no prior data to protect, skipping backup gate'
+    backup_healthy || fail 'refusing to migrate without a healthy recent backup'
   fi
 
-  local before after
-  before=$(migrations "$migrator" status) || fail 'could not read the migration state'
-  log "migration state before: $before"
+  local before counts pending breaking unclassified after
+  before=$(run_migrator "$migrator" status) || fail 'could not read the migration state'
+  counts=$(counts_of "$before")
+  pending=$(count "$counts" pending) && breaking=$(count "$counts" breaking) &&
+    unclassified=$(count "$counts" unclassified) || fail 'unexpected migration report'
+  log "migration state before: $counts"
+  (( unclassified == 0 )) || fail 'pending migrations lack a compatibility classification'
+  if [[ "$strategy" == rolling && "$first_install" == false ]] && (( breaking > 0 )); then
+    fail 'the release has breaking migrations; deploy it with the maintenance strategy'
+  fi
+  local apply_args=(apply)
+  [[ "$strategy" == rolling && "$first_install" == false ]] || apply_args+=(--allow-breaking)
 
   local replaced=()
   on_failure() {
@@ -237,16 +329,23 @@ deploy() {
     trap - ERR
     log "deployment failed (exit $code); stopping further replacement"
     preserve_diagnostics
-    if (( ${#replaced[@]} > 0 )) && [[ "$first_install" == false ]]; then
+    if [[ "$first_install" == true ]]; then
+      record "deploy-failed candidate=$app first-install"
+    elif (( ${#replaced[@]} == 0 )); then
+      record "deploy-failed candidate=$app replaced=none"
+    elif (( pending == 0 )) || schema_compatible_with "$current_migrator" "$migrator"; then
       if restore_previous "${replaced[@]}"; then
-        record "rollback-succeeded candidate=$app restored=$release_app"
-        log "rolled back ${replaced[*]} to $release_app; migrations were not reversed"
+        record "rollback-succeeded candidate=$app restored=$current_app"
+        log "rolled back ${replaced[*]} to $current_app; migrations were not reversed"
       else
         record "rollback-failed candidate=$app"
         log 'ROLLBACK FAILED: operator action required'
       fi
     else
-      record "deploy-failed candidate=$app replaced=none"
+      hold_application
+      record "rollback-refused candidate=$app restored=none reason=incompatible-schema"
+      log 'ROLLBACK REFUSED: the recorded release cannot run on the migrated schema.'
+      log 'APIs and workers are stopped. Deploy a forward fix with the maintenance strategy.'
     fi
     exit 1
   }
@@ -255,9 +354,12 @@ deploy() {
   if [[ "$strategy" == maintenance ]]; then
     log 'maintenance strategy: stopping workers and APIs before migrating'
     compose stop --timeout 25 worker-1 worker-2 api-1 api-2
-    replaced=(api-1 api-2 worker-1 worker-2)
+    replaced=("${app_services[@]}")
   fi
-  after=$(migrations "$migrator" apply)
+  # Separate steps: a nested substitution would hide the migrator's failure.
+  local applied_report
+  applied_report=$(run_migrator "$migrator" "${apply_args[@]}")
+  after=$(counts_of "$applied_report")
   log "migration state after: $after"
   if [[ "$first_install" == true && " ${profiles[*]} " == *' database '* ]]; then
     # Grants on schemas created by the first migration. Later tables inherit
@@ -267,7 +369,7 @@ deploy() {
 
   if [[ "$first_install" == true ]]; then
     ORDERFLOW_APP_IMAGE=$app compose up --detach --wait --wait-timeout "$wait_timeout"
-    replaced=(api-1 api-2 worker-1 worker-2)
+    replaced=("${app_services[@]}")
     probe api-1
     probe api-2
   else
@@ -297,14 +399,16 @@ rollback() {
   read_release "$state/previous" || fail 'no previous release recorded'
   local app=$release_app migrator=$release_migrator revision=$release_revision
   read_release "$state/current" || fail 'no current release recorded'
+  local current_migrator=$release_migrator
   export ORDERFLOW_APP_IMAGE=$release_app ORDERFLOW_MIGRATOR_IMAGE=$migrator
-  pull_verified "$app"
-  # The database is never rolled back: refuse if it has migrations the
-  # previous release's journal does not know (it cannot run on them safely).
+  [[ "$(release_revision_of "$app" "$migrator")" == "$revision" ]] ||
+    fail 'previous release images do not match their recorded revision'
+  verify_trusted_revision "$revision"
+  # The database is never rolled back. The previous release may only run on
+  # migrations the current release classifies as compatible.
   checkout_revision "$revision"
-  local state_line
-  state_line=$(migrations "$migrator" status) || fail 'previous release cannot read the current schema'
-  log "schema seen by previous release: $state_line"
+  schema_compatible_with "$migrator" "$current_migrator" ||
+    { record "manual-rollback-refused app=$app reason=incompatible-schema"; fail 'refusing rollback: the previous release cannot run on the current schema'; }
   local service
   for service in api-1 api-2; do replace "$service" "$app"; probe "$service"; done
   for service in worker-1 worker-2; do replace "$service" "$app"; done
@@ -316,12 +420,42 @@ rollback() {
   log "rolled back to $revision"
 }
 
+adopt() {
+  # Records the release that is already running when deployment state was lost.
+  # It changes no service and no data.
+  local target=$1 app=$2 migrator=$3
+  [[ "$target" == "$environment" ]] || fail "this host is $environment, not $target"
+  [[ ! -e "$state/current" ]] || fail 'a release record exists; move it aside before adopting'
+  digest_ref "$app_repository" "$app" || fail 'application image must be an approved repository digest'
+  digest_ref "$migrator_repository" "$migrator" || fail 'migration image must be an approved repository digest'
+  export ORDERFLOW_APP_IMAGE=$app ORDERFLOW_MIGRATOR_IMAGE=$migrator
+  local revision service id
+  revision=$(release_revision_of "$app" "$migrator")
+  verify_trusted_revision "$revision"
+  checkout_revision "$revision"
+  local report counts
+  report=$(run_migrator "$migrator" status) || fail 'the release does not match the database schema'
+  counts=$(counts_of "$report")
+  [[ "$(count "$counts" pending)" == 0 ]] || fail 'the database is behind this release'
+  backup_healthy || fail 'refusing to adopt without a healthy recent backup'
+  for service in "${app_services[@]}"; do
+    id=$(compose ps -q "$service") && [[ -n "$id" ]] || fail "$service is not running"
+    [[ "$(docker inspect --format '{{.Config.Image}}' "$id")" == "$app" ]] ||
+      fail "$service is not running $app"
+    [[ "$(service_health "$service")" == healthy ]] || fail "$service is not healthy"
+  done
+  write_release "$state/current" "$app" "$migrator" "$revision"
+  record "adopted app=$app migrator=$migrator revision=$revision migrations=$counts"
+  log "adopted $revision"
+}
+
 exec 9> "$state/deploy.lock"
 flock --wait 5 9 || fail 'another deployment holds the lock'
 
 case "${1:-}" in
   deploy) [[ $# == 5 ]] || fail 'usage: deploy ENVIRONMENT STRATEGY APP MIGRATOR'; deploy "$2" "$3" "$4" "$5" ;;
   rollback) [[ $# == 2 ]] || fail 'usage: rollback ENVIRONMENT'; rollback "$2" ;;
+  adopt) [[ $# == 4 ]] || fail 'usage: adopt ENVIRONMENT APP MIGRATOR'; adopt "$2" "$3" "$4" ;;
   status)
     [[ $# == 1 ]] || fail 'usage: status'
     if read_release "$state/current"; then
@@ -331,5 +465,5 @@ case "${1:-}" in
       printf 'environment=%s\nrelease=none\n' "$environment"
     fi
     ;;
-  *) fail 'usage: deploy.sh {deploy|rollback|status}' ;;
+  *) fail 'usage: deploy.sh {deploy|rollback|adopt|status}' ;;
 esac

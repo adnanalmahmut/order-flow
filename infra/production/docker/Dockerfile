@@ -46,7 +46,8 @@ USER 1000:1000
 ENTRYPOINT ["/sbin/tini", "--", "node"]
 
 FROM runtime AS migrator
-COPY infra/production/docker/migrate.mjs ./migrate.mjs
+COPY infra/production/docker/migrate.mjs infra/production/docker/migration-policy.mjs ./
+COPY apps/api/migration-compatibility.json ./migration-compatibility.json
 CMD ["migrate.mjs"]
 
 FROM runtime AS application
