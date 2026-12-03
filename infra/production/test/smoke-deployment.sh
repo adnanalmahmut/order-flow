@@ -38,6 +38,7 @@ cleanup() {
     echo "Kept rehearsal project $project and $work for inspection" >&2
     return
   fi
+  [[ -z "${metrics_refresher:-}" ]] || kill "$metrics_refresher" 2>/dev/null || true
   [[ ! -f "$work/compose.env" ]] || rehearsal_compose down --timeout 25 >/dev/null 2>&1 || true
   docker rm -f "$registry" >/dev/null 2>&1 || true
   # Caddy writes its data as root; remove it from inside a container.
@@ -348,6 +349,9 @@ refuse 'held migration lock' 'Another OrderFlow migrator holds the database lock
   deploy rehearsal rolling "$next_app" "$migrator_m1"
 wait "$db_lock" || true
 expect_images "$previous_app"
+# From here on, publish healthy metrics every 30 s as the real metrics timer does.
+( while true; do healthy_backup; sleep 30; done ) &
+metrics_refresher=$!
 [[ "$(column_exists rehearsal_note)" == f ]]
 
 step 'Missing or malformed deployment state is not a clean installation'
