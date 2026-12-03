@@ -38,6 +38,7 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'printf "Deployment rehearsal failed at line %s\n" "$LINENO" >&2' ERR
 
 docker run -d --name "$registry" -p 127.0.0.1::5000 "$registry_image" >/dev/null
 registry_port=$(docker port "$registry" 5000/tcp | head -1 | sed 's/.*://')
