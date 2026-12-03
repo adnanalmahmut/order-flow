@@ -530,6 +530,13 @@ recover orderflow-pgbackrest --repo=1 --set="$label" --type=time --target="$targ
   --recovery-option='restore_command=timeout -k 5 45 /usr/local/bin/orderflow-pgbackrest --repo=1 archive-get %f "%p"' \
   restore
 recover pg_ctl -w -t 90 -l /tmp/recovery.log -o "-c listen_addresses='' -c archive_mode=off" start
+# pg_ctl returns once read-only connections are accepted; replay continues
+# until the target is reached and the server promotes.
+deadline=$((SECONDS + 180))
+until [[ "$(recover psql -XqAt -U postgres -d postgres -c 'SELECT pg_is_in_recovery()' 2>/dev/null)" == f ]]; do
+  (( SECONDS < deadline )) || { echo 'recovery did not reach its target' >&2; recover tail -n 25 /tmp/recovery.log >&2; exit 1; }
+  sleep 1
+done
 recovered=$(recover psql -XqAt -v ON_ERROR_STOP=1 -U postgres -d orderflow -c \
   "SELECT pg_is_in_recovery()::int, string_agg(label, ',' ORDER BY label), (SELECT count(*) FROM auth.\"user\") FROM rehearsal_recovery_marker" || true)
 if [[ "$recovered" != "0|before-target|$users_before" ]]; then
