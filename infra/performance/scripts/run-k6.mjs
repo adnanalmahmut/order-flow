@@ -86,13 +86,40 @@ function parseArgs(argv) {
   return opts;
 }
 
-function runDockerAsync(args, env) {
+function runDockerAsync(args, env, hooks = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
+    const observeOutput =
+      typeof hooks.onSetupComplete === 'function' ||
+      typeof hooks.onOutputLine === 'function';
     const child = spawn('docker', args, {
       cwd: REPO_ROOT,
       env,
-      stdio: 'inherit',
+      stdio: observeOutput ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     });
+
+    let setupSignaled = false;
+    const scanOutput = (stream, dest) => {
+      let buf = '';
+      stream.on('data', (chunk) => {
+        dest.write(chunk);
+        buf += chunk.toString('utf8');
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!setupSignaled && line.includes('__ORDERFLOW_K6_SETUP_DONE__')) {
+            setupSignaled = true;
+            hooks.onSetupComplete?.({ atMs: Date.now() });
+          }
+          hooks.onOutputLine?.(line);
+        }
+      });
+    };
+
+    if (observeOutput) {
+      scanOutput(child.stdout, process.stdout);
+      scanOutput(child.stderr, process.stderr);
+    }
+
     child.on('error', rejectPromise);
     child.on('close', (status) => resolvePromise({ status: status ?? 1 }));
   });
@@ -184,15 +211,25 @@ export async function runK6Scenario(options = {}) {
   if (options.maxVUs) {
     extraK6EnvArgs.push('-e', `PERF_MAX_VUS=${options.maxVUs}`);
   }
+  if (options.customerOffset !== undefined && options.customerOffset !== null) {
+    extraK6EnvArgs.push('-e', `PERF_CUSTOMER_OFFSET=${options.customerOffset}`);
+  }
   for (const [k, v] of Object.entries(options.extraEnv ?? {})) {
     extraK6EnvArgs.push('-e', `${k}=${v}`);
   }
 
   const k6PrometheusRwEnabled =
     env.PERF_OBSERVABILITY === 'true' && env.PERF_K6_PROMETHEUS_RW !== 'false';
-  const k6OutputArgs = k6PrometheusRwEnabled
-    ? ['-o', 'experimental-prometheus-rw', '--tag', `scenario=${scenario}`]
-    : [];
+  const k6OutputArgs = [];
+  if (k6PrometheusRwEnabled) {
+    k6OutputArgs.push('-o', 'experimental-prometheus-rw', '--tag', `scenario=${scenario}`);
+  }
+  const timelinePath = options.captureTimeline
+    ? resolve(runDir, 'k6-events.json')
+    : null;
+  if (options.captureTimeline) {
+    k6OutputArgs.push('--out', `json=/results/${runId}/k6-events.json`);
+  }
 
   const k6Args = [
     ...composeArgs,
@@ -239,13 +276,25 @@ export async function runK6Scenario(options = {}) {
   ];
 
   const startedMs = Date.now();
+  let setupCompletedAtMs = null;
   const stopStatsSampler = startContainerStatsSampler(2_000);
   let k6Result;
   try {
     if (typeof options.onK6Starting === 'function') {
       options.onK6Starting();
     }
-    k6Result = await runDockerAsync(k6Args, { ...process.env, ...env });
+    k6Result = await runDockerAsync(
+      k6Args,
+      { ...process.env, ...env },
+      {
+        onSetupComplete: ({ atMs }) => {
+          setupCompletedAtMs = atMs;
+          if (typeof options.onSetupComplete === 'function') {
+            options.onSetupComplete({ atMs });
+          }
+        },
+      },
+    );
   } finally {
     // Always stop sampler cleanly even if k6 crashes.
   }
@@ -291,8 +340,7 @@ export async function runK6Scenario(options = {}) {
     (invariantCheck === null || invariantCheck.passed === true);
   const completedCleanly =
     passed ||
-    (options.allowFailure === true &&
-      k6Summary !== null &&
+    (options.deferAcceptanceToChaosRunner === true &&
       (drainResult === null || drainResult.drained === true) &&
       (invariantCheck === null || invariantCheck.passed === true));
 
@@ -302,6 +350,10 @@ export async function runK6Scenario(options = {}) {
     scenario,
     exitCode: k6Result.status ?? 1,
     passed,
+    startedAtMs: startedMs,
+    endedAtMs: endedMs,
+    setupCompletedAtMs,
+    timelinePath,
     prometheusRemoteWrite: k6PrometheusRwEnabled,
     metadata,
     simulatorCallsDelta: {

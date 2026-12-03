@@ -1,5 +1,9 @@
 import { check, sleep } from 'k6';
-import { batchSignIn } from '../lib/auth.js';
+import {
+  batchSignIn,
+  notifySetupComplete,
+  selectCustomerSlice,
+} from '../lib/auth.js';
 import { getConfig } from '../lib/config.js';
 import { apiRequest, safeJson, simulatorControlRequest } from '../lib/http.js';
 import {
@@ -42,8 +46,9 @@ export function setup() {
   const count = Math.min(effectiveMaxVUs, manifest.customers.length);
   const customerSessions = batchSignIn(
     config,
-    manifest.customers.slice(0, count),
+    selectCustomerSlice(manifest, count),
   );
+  notifySetupComplete();
   return { customerSessions };
 }
 
@@ -64,6 +69,11 @@ export function runFullPurchase(data) {
       expectedStatuses: [200],
     },
   );
+  if (!check(putRes, { 'cart put 200': (r) => r.status === 200 })) {
+    recordWorkflowOutcome('full-purchase', 'error', Date.now() - workflowStart);
+    return;
+  }
+
   const quoteRes = apiRequest(config, 'POST', '/api/v1/checkout/quote', {
     route: 'POST /api/v1/checkout/quote',
     cookie: customer.cookie,
@@ -71,13 +81,21 @@ export function runFullPurchase(data) {
     expectedStatuses: [200],
   });
   const quoteBody = safeJson(quoteRes);
+  if (
+    !check(quoteRes, { 'quote 200': (r) => r.status === 200 }) ||
+    !quoteBody ||
+    !quoteBody.quoteToken
+  ) {
+    recordWorkflowOutcome('full-purchase', 'error', Date.now() - workflowStart);
+    return;
+  }
 
   const checkoutStart = Date.now();
   const createRes = apiRequest(config, 'POST', '/api/v1/checkouts', {
     route: 'POST /api/v1/checkouts',
     cookie: customer.cookie,
     idempotencyKey: createIdempotencyKey(),
-    body: { quoteToken: quoteBody ? quoteBody.quoteToken : '' },
+    body: { quoteToken: quoteBody.quoteToken },
     expectedStatuses: [201],
     conflictStatuses: [409],
   });
@@ -107,7 +125,7 @@ export function runFullPurchase(data) {
       'payment initiated': (r) => r.status === 200 || r.status === 202,
     });
 
-    if (payOk) {
+    if (payRes.status === 200) {
       const capRes = simulatorControlRequest(
         config,
         'POST',
@@ -119,7 +137,11 @@ export function runFullPurchase(data) {
       });
 
       if (capOk) {
-        for (let attempt = 0; attempt < 40; attempt += 1) {
+        const maxPollAttempts = Math.max(
+          5,
+          Number(__ENV.PERF_CONFIRM_POLL_ATTEMPTS || 40),
+        );
+        for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
           const readRes = apiRequest(
             config,
             'GET',

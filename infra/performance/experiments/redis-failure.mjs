@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { REPO_ROOT } from '../lib/env.mjs';
-import { probeHealthOnce, runChaosExperiment } from '../lib/chaos.mjs';
+import {
+  createChaosK6WorkloadStarter,
+  probeHealthOnce,
+  runChaosExperiment,
+} from '../lib/chaos.mjs';
 import { assertSafeChaosQueuePrefix } from '../lib/safety.mjs';
-import { runK6Scenario } from '../scripts/run-k6.mjs';
 
 function composeExec(composeArgs, env, args) {
   execFileSync('docker', [...composeArgs, ...args], {
@@ -28,9 +31,17 @@ export const queueRedisOutageSpec = {
     scenario: 'single-store-checkout',
     rate: 6,
     warmupDuration: '2s',
-    measureDuration: '8s',
+    measureDuration: '16s',
     vus: 4,
     maxVUs: 8,
+  },
+  workloadPolicy: {
+    mode: 'zero_errors',
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 6,
+    minFaultActiveRequests: 4,
+    minPostRecoveryRequests: 6,
+    minPostRecoveryWorkflows: 2,
   },
   target: {
     component: 'perf-queue-redis',
@@ -45,9 +56,8 @@ export const queueRedisOutageSpec = {
   },
   fault: {
     kind: 'queue_redis_stop',
-    preFaultDelayMs: 2_000,
+    preFaultDelayMs: 4_000,
     durationMs: 4_000,
-    allowWorkloadErrorsDuringFault: false,
     description:
       'Stop perf-queue-redis while API continues handling checkouts and persisting outbox work to PostgreSQL, then restart perf-queue-redis.',
   },
@@ -77,15 +87,22 @@ export const queueRedisDataLossSpec = {
     scenario: 'mixed-commerce',
     rate: 8,
     warmupDuration: '2s',
-    measureDuration: '10s',
+    measureDuration: '16s',
     vus: 4,
     maxVUs: 8,
   },
+  workloadPolicy: {
+    mode: 'zero_errors',
+    allowDroppedIterationsDuringFault: false,
+    minPreFaultRequests: 6,
+    minFaultActiveRequests: 4,
+    minPostRecoveryRequests: 8,
+    minPostRecoveryWorkflows: 3,
+  },
   fault: {
     kind: 'queue_redis_flushdb',
-    preFaultDelayMs: 5_000,
+    preFaultDelayMs: 4_500,
     durationMs: 1_000,
-    allowWorkloadErrorsDuringFault: false,
     description:
       'Execute FLUSHDB exclusively on verified isolated perf-queue-redis during active processing, then allow PostgreSQL repair + relay to reconstruct queue jobs.',
   },
@@ -107,6 +124,11 @@ export const appRedisOutageSpec = {
   workload: {
     scenario: 'none',
     description: 'Explicit readiness, liveness, throttled, and auth fail-closed probes.',
+  },
+  workloadPolicy: {
+    mode: 'probe_only',
+    allowedFailureKinds: ['http_500', 'http_503'],
+    requireHealthyBusinessTrafficAfterRecovery: true,
   },
   target: {
     component: 'perf-redis',
@@ -148,21 +170,10 @@ export function runQueueRedisOutage(options = {}) {
   return runChaosExperiment(
     queueRedisOutageSpec,
     {
-      startWorkload: ({ runId, markWorkloadStarted }) =>
-        runK6Scenario({
-          scenario: queueRedisOutageSpec.workload.scenario,
-          dataset: queueRedisOutageSpec.dataset.profile,
-          runId: `${runId}-k6`,
-          rate: String(queueRedisOutageSpec.workload.rate),
-          warmupDuration: queueRedisOutageSpec.workload.warmupDuration,
-          measureDuration: queueRedisOutageSpec.workload.measureDuration,
-          preAllocatedVUs: String(queueRedisOutageSpec.workload.vus),
-          maxVUs: String(queueRedisOutageSpec.workload.maxVUs),
-          noDeps: true,
-          allowFailure: Boolean(queueRedisOutageSpec.fault.allowWorkloadErrorsDuringFault),
-          onK6Starting: markWorkloadStarted,
-          envOverrides,
-        }),
+      startWorkload: createChaosK6WorkloadStarter(
+        queueRedisOutageSpec,
+        envOverrides,
+      ),
       injectFault: async ({ composeArgs, env }) => {
         composeExec(composeArgs, env, ['stop', '-t', '2', 'perf-queue-redis']);
       },
@@ -186,21 +197,10 @@ export function runQueueRedisDataLoss(options = {}) {
   return runChaosExperiment(
     queueRedisDataLossSpec,
     {
-      startWorkload: ({ runId, markWorkloadStarted }) =>
-        runK6Scenario({
-          scenario: queueRedisDataLossSpec.workload.scenario,
-          dataset: queueRedisDataLossSpec.dataset.profile,
-          runId: `${runId}-k6`,
-          rate: String(queueRedisDataLossSpec.workload.rate),
-          warmupDuration: queueRedisDataLossSpec.workload.warmupDuration,
-          measureDuration: queueRedisDataLossSpec.workload.measureDuration,
-          preAllocatedVUs: String(queueRedisDataLossSpec.workload.vus),
-          maxVUs: String(queueRedisDataLossSpec.workload.maxVUs),
-          noDeps: true,
-          allowFailure: Boolean(queueRedisDataLossSpec.fault.allowWorkloadErrorsDuringFault),
-          onK6Starting: markWorkloadStarted,
-          envOverrides,
-        }),
+      startWorkload: createChaosK6WorkloadStarter(
+        queueRedisDataLossSpec,
+        envOverrides,
+      ),
       injectFault: async ({ env, queueRedis }) => {
         assertSafeChaosQueuePrefix(env.PERF_QUEUE_PREFIX);
         if (env.PERF_QUEUE_REDIS_URL === env.PERF_REDIS_URL) {
@@ -223,6 +223,13 @@ export function runAppRedisOutage(options = {}) {
   return runChaosExperiment(
     appRedisOutageSpec,
     {
+      preCheck: async ({ env }) => {
+        const probe = await probeHealthOnce(env.PERF_BASE_URL, 2_000);
+        if (!probe.ok) {
+          throw new Error(`Expected ready=200 before app Redis outage, got ${probe.status}`);
+        }
+        return { preFaultOk: true };
+      },
       injectFault: async ({ composeArgs, env }) => {
         composeExec(composeArgs, env, ['stop', '-t', '2', 'perf-redis']);
         // Bounded readiness failure + liveness independence.
@@ -270,6 +277,7 @@ export function runAppRedisOutage(options = {}) {
             `Fail-closed violation: /api/auth/sign-in/email returned ${authRes.status} during app Redis outage`,
           );
         }
+        return { faultObserved: true };
       },
       recover: async ({ composeArgs, env }) => {
         composeExec(composeArgs, env, ['start', 'perf-redis']);
@@ -279,30 +287,7 @@ export function runAppRedisOutage(options = {}) {
           if (probe.ok) break;
           await new Promise((r) => setTimeout(r, 250));
         }
-        const manifest = JSON.parse(
-          readFileSync(`${REPO_ROOT}/.perf-results/manifests/smoke.json`, 'utf8'),
-        );
-        const customer = manifest.customers[0];
-        const recoveredAuth = await fetch(
-          `${env.PERF_BASE_URL}/api/auth/sign-in/email`,
-          {
-            method: 'POST',
-            headers: {
-              'content-type': 'application/json',
-              origin: env.PERF_BASE_URL,
-              connection: 'close',
-            },
-            body: JSON.stringify({
-              email: customer.email,
-              password: customer.password,
-            }),
-          },
-        );
-        if (!recoveredAuth.ok) {
-          throw new Error(
-            `Expected /api/auth/sign-in/email to recover after Redis restart, got ${recoveredAuth.status}`,
-          );
-        }
+        return { postRecoveryOk: true };
       },
       cleanup: async ({ composeArgs, env }) => {
         try {

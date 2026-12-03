@@ -1,17 +1,16 @@
-import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   chmodSync,
-  closeSync,
+  existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { resolve } from 'node:path';
 import { loadApiDependencies } from './api-deps.mjs';
 import { loadPerfEnv, REPO_ROOT } from './env.mjs';
 import {
+  acquireOperationLock,
   assertApprovedTargetUrl,
   assertChaosOptIn,
   assertSafeChaosQueuePrefix,
@@ -25,10 +24,12 @@ import {
   verifyLiveSimulatorIdentity,
 } from './safety.mjs';
 import { captureDbAndRedisSnapshot } from '../scripts/diagnostics.mjs';
+import { runK6Scenario } from '../scripts/run-k6.mjs';
 import { runSeed } from '../scripts/seed.mjs';
 import { getComposeArgs } from '../scripts/stack.mjs';
 import {
   evaluateBacklogDrainWithPool,
+  evaluateFinancialAuditWithPool,
   verifyDatabaseInvariants,
   waitForBacklogDrain,
 } from '../scripts/verify-invariants.mjs';
@@ -39,6 +40,7 @@ const REQUIRED_SPEC_FIELDS = [
   'topology',
   'dataset',
   'workload',
+  'workloadPolicy',
   'target',
   'fault',
   'expectedDegradedBehavior',
@@ -48,6 +50,71 @@ const REQUIRED_SPEC_FIELDS = [
   'expectedTerminals',
   'cleanup',
 ];
+
+const VALID_WORKLOAD_POLICY_MODES = new Set([
+  'zero_errors',
+  'allow_expected_during_disruption',
+  'probe_only',
+]);
+
+export function validateWorkloadPolicy(spec) {
+  if (spec?.fault?.allowWorkloadErrorsDuringFault !== undefined) {
+    throw new Error(
+      `Fail-closed: experiment "${spec?.id ?? 'unknown'}" still sets deprecated fault.allowWorkloadErrorsDuringFault; define explicit spec.workloadPolicy instead.`,
+    );
+  }
+  const policy = spec?.workloadPolicy;
+  if (!policy || typeof policy !== 'object') {
+    throw new Error(
+      `Fail-closed: experiment "${spec?.id ?? 'unknown'}" missing required workloadPolicy.`,
+    );
+  }
+  if (!VALID_WORKLOAD_POLICY_MODES.has(policy.mode)) {
+    throw new Error(
+      `Fail-closed: experiment "${spec?.id ?? 'unknown'}" invalid workloadPolicy.mode "${policy.mode}".`,
+    );
+  }
+  const isProbeOnly = spec?.workload?.scenario === 'none';
+  if (isProbeOnly && policy.mode !== 'probe_only') {
+    throw new Error(
+      `Fail-closed: probe-only experiment "${spec?.id}" (workload.scenario === "none") must use workloadPolicy.mode="probe_only".`,
+    );
+  }
+  if (!isProbeOnly && policy.mode === 'probe_only') {
+    throw new Error(
+      `Fail-closed: workload experiment "${spec?.id}" cannot use workloadPolicy.mode="probe_only".`,
+    );
+  }
+  if (policy.mode === 'allow_expected_during_disruption') {
+    if (
+      !Array.isArray(policy.allowedFailureKinds) ||
+      policy.allowedFailureKinds.length === 0
+    ) {
+      throw new Error(
+        `Fail-closed: experiment "${spec?.id}" with allow_expected_during_disruption must declare non-empty allowedFailureKinds.`,
+      );
+    }
+    if (
+      !Array.isArray(policy.allowedFailureRoutes) ||
+      policy.allowedFailureRoutes.length === 0
+    ) {
+      throw new Error(
+        `Fail-closed: experiment "${spec?.id}" with allow_expected_during_disruption must declare non-empty allowedFailureRoutes.`,
+      );
+    }
+  }
+  if (
+    policy.inFlightDrainGraceMs !== undefined &&
+    (!Number.isFinite(policy.inFlightDrainGraceMs) ||
+      policy.inFlightDrainGraceMs < 0 ||
+      policy.inFlightDrainGraceMs > 20_000)
+  ) {
+    throw new Error(
+      `Fail-closed: experiment "${spec?.id}" inFlightDrainGraceMs must be between 0 and 20000ms.`,
+    );
+  }
+  return policy;
+}
 
 export function validateExperimentSpec(spec) {
   if (!spec || typeof spec !== 'object') {
@@ -88,71 +155,17 @@ export function validateExperimentSpec(spec) {
       'Fail-closed: experiment dataset must define profile and numeric seed.',
     );
   }
+  validateWorkloadPolicy(spec);
   return spec;
 }
 
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error?.code === 'EPERM';
-  }
-}
-
-export function acquireExperimentLock(lockDir, experimentId) {
-  mkdirSync(lockDir, { recursive: true });
-  const lockPath = resolve(lockDir, '.chaos-experiment.lock');
-
-  const tryCreate = () => {
-    const fd = openSync(lockPath, 'wx');
-    try {
-      const payload = JSON.stringify({
-        experimentId,
-        pid: process.pid,
-        startedAt: new Date().toISOString(),
-      });
-      writeFileSync(fd, payload, 'utf8');
-    } finally {
-      closeSync(fd);
-    }
-  };
-
-  try {
-    tryCreate();
-  } catch (error) {
-    if (error?.code !== 'EEXIST') throw error;
-    let existing = null;
-    try {
-      existing = JSON.parse(readFileSync(lockPath, 'utf8'));
-    } catch {
-      existing = null;
-    }
-    if (existing && isPidAlive(existing.pid)) {
-      throw new Error(
-        `Fail-closed: overlapping chaos experiment blocked ("${existing.experimentId}" running under pid ${existing.pid}).`,
-      );
-    }
-    // Stale lock from an exited process; clean and re-acquire once.
-    try {
-      unlinkSync(lockPath);
-    } catch {
-      // Ignore race; next tryCreate will fail closed if another process won.
-    }
-    tryCreate();
-  }
-
-  let released = false;
-  return function release() {
-    if (released) return;
-    released = true;
-    try {
-      unlinkSync(lockPath);
-    } catch {
-      // Ignore if already removed.
-    }
-  };
+export function acquireExperimentLock(lockDir, experimentId, options = {}) {
+  const { release } = acquireOperationLock(lockDir, experimentId, {
+    ...options,
+    operation: 'chaos_experiment',
+    lockFileName: '.chaos-experiment.lock',
+  });
+  return release;
 }
 
 export async function withBoundedTimeout(workPromise, timeoutMs, label) {
@@ -242,6 +255,676 @@ export async function waitForHealthyReady(
     elapsedMs: Date.now() - startedMs,
     probes,
   };
+}
+
+async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 4_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        connection: 'close',
+        ...(init.headers ?? {}),
+      },
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    return { ok: res.ok, status: res.status, headers: res.headers, body };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 0,
+      headers: null,
+      body: null,
+      error: error instanceof Error ? error.message : 'fetch_error',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function executeAuthenticatedCheckoutFlow(
+  baseUrl,
+  customer,
+  productId,
+) {
+  const origin = new URL(baseUrl).origin;
+  const loginRes = await fetchJsonWithTimeout(
+    `${baseUrl.replace(/\/+$/, '')}/api/auth/sign-in/email`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin },
+      body: JSON.stringify({
+        email: customer.email,
+        password: customer.password,
+      }),
+    },
+  );
+  if (!loginRes.ok || loginRes.status !== 200) {
+    return {
+      ok: false,
+      step: 'sign_in',
+      status: loginRes.status,
+      error: loginRes.error ?? `HTTP ${loginRes.status}`,
+    };
+  }
+  const cookie = loginRes.headers
+    .getSetCookie()
+    .map((c) => c.split(';')[0])
+    .join('; ');
+  if (!cookie) {
+    return { ok: false, step: 'sign_in', status: 200, error: 'missing_cookie' };
+  }
+
+  const catalogRes = await fetchJsonWithTimeout(
+    `${baseUrl.replace(/\/+$/, '')}/api/v1/products?limit=1`,
+  );
+  if (!catalogRes.ok || catalogRes.status !== 200) {
+    return {
+      ok: false,
+      step: 'catalog_read',
+      status: catalogRes.status,
+      error: catalogRes.error ?? `HTTP ${catalogRes.status}`,
+    };
+  }
+  const chosenProductId =
+    productId || catalogRes.body?.items?.[0]?.id;
+  if (!chosenProductId) {
+    return { ok: false, step: 'catalog_read', status: 200, error: 'no_product' };
+  }
+
+  const putRes = await fetchJsonWithTimeout(
+    `${baseUrl.replace(/\/+$/, '')}/api/v1/cart/items/${chosenProductId}`,
+    {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie, origin },
+      body: JSON.stringify({ quantity: 1 }),
+    },
+  );
+  if (!putRes.ok || putRes.status !== 200) {
+    return {
+      ok: false,
+      step: 'cart_put',
+      status: putRes.status,
+      error: putRes.error ?? `HTTP ${putRes.status}`,
+    };
+  }
+
+  const quoteRes = await fetchJsonWithTimeout(
+    `${baseUrl.replace(/\/+$/, '')}/api/v1/checkout/quote`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie, origin },
+      body: JSON.stringify({}),
+    },
+  );
+  if (!quoteRes.ok || quoteRes.status !== 200 || !quoteRes.body?.quoteToken) {
+    return {
+      ok: false,
+      step: 'quote',
+      status: quoteRes.status,
+      error: quoteRes.error ?? `HTTP ${quoteRes.status}`,
+    };
+  }
+
+  const idempotencyKey = randomUUID();
+  const createRes = await fetchJsonWithTimeout(
+    `${baseUrl.replace(/\/+$/, '')}/api/v1/checkouts`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie,
+        origin,
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify({ quoteToken: quoteRes.body.quoteToken }),
+    },
+  );
+  if (createRes.status !== 201 || !createRes.body?.id) {
+    return {
+      ok: false,
+      step: 'create_checkout',
+      status: createRes.status,
+      error: createRes.error ?? `HTTP ${createRes.status}`,
+    };
+  }
+
+  const readRes = await fetchJsonWithTimeout(
+    `${baseUrl.replace(/\/+$/, '')}/api/v1/checkouts/${createRes.body.id}`,
+    { headers: { cookie } },
+  );
+  if (readRes.status !== 200 || readRes.body?.id !== createRes.body.id) {
+    return {
+      ok: false,
+      step: 'read_checkout',
+      status: readRes.status,
+      error: readRes.error ?? `HTTP ${readRes.status}`,
+    };
+  }
+
+  return {
+    ok: true,
+    checkoutId: createRes.body.id,
+    customerUserId: customer.userId,
+    customer,
+    cookie,
+    idempotencyKey,
+    totalAmountMinor: Number(createRes.body.totalAmountMinor),
+    currency: String(createRes.body.currency ?? 'USD'),
+    acknowledgedStatus: String(createRes.body.status ?? 'pending_payment'),
+  };
+}
+
+export async function waitForStableServiceRecovery({
+  baseUrl,
+  timeoutMs,
+  customer,
+  productId,
+  consecutiveReadyRequired = 3,
+  pollIntervalMs = 250,
+  runBusinessFlow = executeAuthenticatedCheckoutFlow,
+}) {
+  const startedMs = Date.now();
+  const deadline = startedMs + timeoutMs;
+  let consecutiveReady = 0;
+  let attempts = 0;
+  let lastError = null;
+  let lastBusinessResult = null;
+
+  while (Date.now() < deadline) {
+    const probe = await probeHealthOnce(baseUrl);
+    if (!probe.ok) {
+      consecutiveReady = 0;
+      lastError = `readiness_status=${probe.status}`;
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+      continue;
+    }
+    consecutiveReady += 1;
+    if (consecutiveReady < consecutiveReadyRequired) {
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+      continue;
+    }
+
+    attempts += 1;
+    if (!customer) {
+      const recoveredAtMs = Date.now();
+      return {
+        healthy: true,
+        recoveredAtMs,
+        elapsedMs: recoveredAtMs - startedMs,
+        consecutiveReady,
+        attempts,
+        businessCheck: { ok: true, skippedCheckoutFlow: true },
+      };
+    }
+
+    const businessResult = await runBusinessFlow(baseUrl, customer, productId);
+    lastBusinessResult = businessResult;
+    if (businessResult.ok) {
+      const recoveredAtMs = Date.now();
+      return {
+        healthy: true,
+        recoveredAtMs,
+        elapsedMs: recoveredAtMs - startedMs,
+        consecutiveReady,
+        attempts,
+        businessCheck: {
+          ok: true,
+          checkoutId: businessResult.checkoutId,
+          totalAmountMinor: businessResult.totalAmountMinor,
+        },
+      };
+    }
+    consecutiveReady = 0;
+    lastError = `${businessResult.step}:${businessResult.error ?? businessResult.status}`;
+    await new Promise((r) => setTimeout(r, pollIntervalMs));
+  }
+
+  return {
+    healthy: false,
+    recoveredAtMs: null,
+    elapsedMs: Date.now() - startedMs,
+    consecutiveReady,
+    attempts,
+    lastError,
+    lastBusinessResult,
+  };
+}
+
+function emptyTimelineBucket() {
+  return {
+    appRequests: 0,
+    simulatorRequests: 0,
+    setupRequests: 0,
+    unexpectedFailures: 0,
+    failures: [],
+    failuresByKind: {},
+    failuresByRoute: {},
+    rateLimited: 0,
+    businessConflicts: 0,
+    workflowIterations: 0,
+    workflowByOutcome: {},
+    successfulCheckouts: 0,
+    droppedIterations: 0,
+  };
+}
+
+export function bucketK6TimelineEvents(ndjsonContent, windows) {
+  const buckets = {
+    setup: emptyTimelineBucket(),
+    preFault: emptyTimelineBucket(),
+    faultActive: emptyTimelineBucket(),
+    postRecovery: emptyTimelineBucket(),
+  };
+
+  if (!ndjsonContent || typeof ndjsonContent !== 'string') {
+    return {
+      setupCompleted: Boolean(windows?.setupCompletedAtMs),
+      totalPointsParsed: 0,
+      buckets,
+    };
+  }
+
+  const setupCompletedAtMs = windows?.setupCompletedAtMs ?? null;
+  const faultStartAtMs = windows?.faultStartAtMs ?? Number.POSITIVE_INFINITY;
+  const disruptionEndAtMs =
+    windows?.disruptionEndAtMs ?? Number.POSITIVE_INFINITY;
+  const asyncRecoveryEndAtMs =
+    windows?.asyncRecoveryEndAtMs ?? disruptionEndAtMs;
+
+  let totalPointsParsed = 0;
+  for (const rawLine of ndjsonContent.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed?.type !== 'Point' || !parsed?.data) continue;
+    totalPointsParsed += 1;
+
+    const metric = parsed.metric;
+    const val = Number(parsed.data.value ?? 0);
+    const tags = parsed.data.tags ?? {};
+    const timeMs = Date.parse(parsed.data.time);
+
+    let phaseKey;
+    if (
+      setupCompletedAtMs === null ||
+      tags.phase === 'setup' ||
+      tags.traffic_class === 'setup' ||
+      tags.group === '::setup' ||
+      (Number.isFinite(timeMs) && timeMs < setupCompletedAtMs)
+    ) {
+      phaseKey = 'setup';
+    } else if (Number.isFinite(timeMs) && timeMs < faultStartAtMs) {
+      phaseKey = 'preFault';
+    } else if (Number.isFinite(timeMs) && timeMs <= disruptionEndAtMs) {
+      phaseKey = 'faultActive';
+    } else {
+      phaseKey = 'postRecovery';
+    }
+
+    const target = buckets[phaseKey];
+    if (metric === 'http_reqs') {
+      if (tags.traffic_class === 'simulator_control') {
+        target.simulatorRequests += val;
+      } else if (tags.traffic_class === 'setup' || phaseKey === 'setup') {
+        target.setupRequests += val;
+      } else {
+        target.appRequests += val;
+      }
+    } else if (metric === 'orderflow_unexpected_failures_total') {
+      target.unexpectedFailures += val;
+      const kind = String(tags.kind ?? 'unknown');
+      const route = String(tags.route ?? 'unknown');
+      target.failuresByKind[kind] = (target.failuresByKind[kind] ?? 0) + val;
+      target.failuresByRoute[route] = (target.failuresByRoute[route] ?? 0) + val;
+      target.failures.push({
+        timeMs: Number.isFinite(timeMs) ? timeMs : null,
+        route,
+        kind,
+        phase: String(tags.phase ?? phaseKey),
+        trafficClass: String(tags.traffic_class ?? 'app'),
+      });
+    } else if (metric === 'orderflow_rate_limited_total') {
+      target.rateLimited += val;
+    } else if (metric === 'orderflow_business_conflicts_total') {
+      target.businessConflicts += val;
+    } else if (metric === 'orderflow_workflow_iterations_total') {
+      target.workflowIterations += val;
+      const outcome = String(tags.outcome ?? 'unknown');
+      target.workflowByOutcome[outcome] =
+        (target.workflowByOutcome[outcome] ?? 0) + val;
+      if (phaseKey === 'postRecovery' && Number.isFinite(timeMs)) {
+        if (timeMs > asyncRecoveryEndAtMs) {
+          target.postAsyncWorkflowIterations =
+            (target.postAsyncWorkflowIterations ?? 0) + val;
+          if (outcome === 'error') {
+            target.postAsyncWorkflowErrors =
+              (target.postAsyncWorkflowErrors ?? 0) + val;
+          }
+        }
+      }
+    } else if (metric === 'orderflow_checkout_success_total') {
+      target.successfulCheckouts += val;
+    } else if (metric === 'dropped_iterations') {
+      target.droppedIterations += val;
+    }
+  }
+
+  return {
+    setupCompleted: setupCompletedAtMs !== null,
+    totalPointsParsed,
+    buckets,
+  };
+}
+
+function matchesAllowedRoute(route, allowedRoutes) {
+  if (!Array.isArray(allowedRoutes) || allowedRoutes.length === 0) {
+    return false;
+  }
+  return allowedRoutes.includes('*') || allowedRoutes.includes(route);
+}
+
+export function evaluateWorkloadAcceptance(
+  spec,
+  workloadResult,
+  timelineAnalysis,
+  probeSummary = null,
+) {
+  const policy = validateWorkloadPolicy(spec);
+  const failures = [];
+
+  if (policy.mode === 'probe_only') {
+    if (!probeSummary?.preFaultOk) {
+      failures.push('probe_prefault_failed');
+    }
+    if (!probeSummary?.faultActiveObserved) {
+      failures.push('probe_fault_not_observed');
+    }
+    if (!probeSummary?.postRecoveryBusinessOk) {
+      failures.push('probe_post_recovery_business_failed');
+    }
+    return {
+      passed: failures.length === 0,
+      failures,
+      mode: policy.mode,
+      buckets: null,
+    };
+  }
+
+  const report = workloadResult?.report;
+  const k6Summary = report?.k6Summary ?? null;
+  if (!report || !k6Summary) {
+    failures.push('missing_workload_execution');
+    return { passed: false, failures, mode: policy.mode, buckets: null };
+  }
+
+  if (!timelineAnalysis?.setupCompleted) {
+    failures.push('workload_setup_incomplete');
+  }
+
+  const buckets = timelineAnalysis?.buckets;
+  if (!buckets || timelineAnalysis.totalPointsParsed === 0) {
+    failures.push('missing_workload_timeline_points');
+    return { passed: false, failures, mode: policy.mode, buckets: buckets ?? null };
+  }
+
+  if (policy.requireSetupZeroErrors !== false && buckets.setup.unexpectedFailures > 0) {
+    failures.push(`setup_failures=${buckets.setup.unexpectedFailures}`);
+  }
+
+  const minPreFaultRequests = policy.minPreFaultRequests ?? 3;
+  const minFaultActiveRequests = policy.minFaultActiveRequests ?? 2;
+  const minPostRecoveryRequests = policy.minPostRecoveryRequests ?? 3;
+  const minPostRecoveryWorkflows = policy.minPostRecoveryWorkflows ?? 1;
+
+  if (buckets.preFault.appRequests < minPreFaultRequests) {
+    failures.push(
+      `insufficient_prefault_traffic=${buckets.preFault.appRequests} (min=${minPreFaultRequests})`,
+    );
+  }
+  if (policy.requirePreFaultZeroErrors !== false && buckets.preFault.unexpectedFailures > 0) {
+    failures.push(`prefault_workload_failures=${buckets.preFault.unexpectedFailures}`);
+  }
+  if (buckets.preFault.droppedIterations > 0) {
+    failures.push(`prefault_dropped_iterations=${buckets.preFault.droppedIterations}`);
+  }
+
+  const faultTraffic =
+    buckets.faultActive.appRequests + buckets.faultActive.simulatorRequests;
+  if (faultTraffic < minFaultActiveRequests) {
+    failures.push(
+      `fault_did_not_overlap_traffic=${faultTraffic} (min=${minFaultActiveRequests})`,
+    );
+  }
+
+  if (policy.mode === 'zero_errors') {
+    if (buckets.faultActive.unexpectedFailures > 0) {
+      failures.push(
+        `unexpected_fault_active_failures=${buckets.faultActive.unexpectedFailures}`,
+      );
+    }
+    if (!policy.allowDroppedIterationsDuringFault && buckets.faultActive.droppedIterations > 0) {
+      failures.push(
+        `unexpected_fault_active_dropped_iterations=${buckets.faultActive.droppedIterations}`,
+      );
+    }
+    if (report.exitCode !== 0) {
+      failures.push(`unexpected_k6_nonzero_exit=${report.exitCode}`);
+    }
+  } else if (policy.mode === 'allow_expected_during_disruption') {
+    if (report.exitCode !== 0 && report.exitCode !== 99) {
+      failures.push(`k6_execution_error=${report.exitCode}`);
+    }
+    if (
+      !policy.allowDroppedIterationsDuringFault &&
+      buckets.faultActive.droppedIterations > 0
+    ) {
+      failures.push(
+        `unexpected_fault_active_dropped_iterations=${buckets.faultActive.droppedIterations}`,
+      );
+    }
+    for (const failure of buckets.faultActive.failures) {
+      const kindOk = policy.allowedFailureKinds.includes(failure.kind);
+      const routeOk = matchesAllowedRoute(
+        failure.route,
+        policy.allowedFailureRoutes,
+      );
+      if (!kindOk || !routeOk) {
+        failures.push(
+          `disallowed_fault_active_failure=${failure.kind}@${failure.route}`,
+        );
+      }
+    }
+    if (
+      policy.maxFaultFailures !== undefined &&
+      policy.maxFaultFailures !== null &&
+      buckets.faultActive.unexpectedFailures > policy.maxFaultFailures
+    ) {
+      failures.push(
+        `fault_active_failures_exceeded_cap=${buckets.faultActive.unexpectedFailures} (max=${policy.maxFaultFailures})`,
+      );
+    }
+  }
+
+  if (buckets.postRecovery.appRequests < minPostRecoveryRequests) {
+    failures.push(
+      `insufficient_post_recovery_traffic=${buckets.postRecovery.appRequests} (min=${minPostRecoveryRequests})`,
+    );
+  }
+  const hasAsyncWindow =
+    Number.isFinite(policy.asyncRecoveryWindowMs) &&
+    policy.asyncRecoveryWindowMs > 0;
+  const effectivePostWorkflows = hasAsyncWindow
+    ? (buckets.postRecovery.postAsyncWorkflowIterations ?? 0)
+    : buckets.postRecovery.workflowIterations;
+  const effectivePostWorkflowErrors = hasAsyncWindow
+    ? (buckets.postRecovery.postAsyncWorkflowErrors ?? 0)
+    : (buckets.postRecovery.workflowByOutcome.error ?? 0);
+
+  if (effectivePostWorkflows < minPostRecoveryWorkflows) {
+    failures.push(
+      `insufficient_post_recovery_workflows=${effectivePostWorkflows} (min=${minPostRecoveryWorkflows})`,
+    );
+  }
+  if (
+    policy.requirePostRecoveryZeroErrors !== false &&
+    buckets.postRecovery.unexpectedFailures > 0
+  ) {
+    failures.push(
+      `post_recovery_workload_failures=${buckets.postRecovery.unexpectedFailures}`,
+    );
+  }
+  if (effectivePostWorkflowErrors > 0) {
+    failures.push(
+      `post_recovery_workflow_errors=${effectivePostWorkflowErrors}`,
+    );
+  }
+  if (buckets.postRecovery.droppedIterations > 0) {
+    failures.push(
+      `post_recovery_dropped_iterations=${buckets.postRecovery.droppedIterations}`,
+    );
+  }
+
+  return {
+    passed: failures.length === 0,
+    failures,
+    mode: policy.mode,
+    buckets,
+  };
+}
+
+export async function verifyTrackedCheckoutsWithPool(pool, trackedCheckouts, baseUrl) {
+  if (!Array.isArray(trackedCheckouts) || trackedCheckouts.length === 0) {
+    return { passed: false, failures: ['no_tracked_prefault_checkouts'], verified: [] };
+  }
+
+  const failures = [];
+  const verified = [];
+  const ids = trackedCheckouts.map((c) => c.checkoutId);
+
+  const { rows } = await pool.query(
+    `
+    SELECT
+      c.id,
+      c.customer_user_id,
+      c.idempotency_key,
+      c.status,
+      c.total_amount_minor,
+      c.currency,
+      c.reservation_expires_at,
+      NOW() AS db_now,
+      (SELECT count(*)::int FROM order_items oi WHERE oi.checkout_id = c.id) AS item_count,
+      (SELECT count(*)::int FROM order_items oi JOIN inventory_reservations ir ON ir.order_item_id = oi.id WHERE oi.checkout_id = c.id) AS reservation_count
+    FROM checkouts c
+    WHERE c.id = ANY($1::uuid[])
+    `,
+    [ids],
+  );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+
+  for (const expected of trackedCheckouts) {
+    const row = byId.get(expected.checkoutId);
+    if (!row) {
+      failures.push(`tracked_checkout_missing=${expected.checkoutId}`);
+      continue;
+    }
+    if (
+      expected.customerUserId &&
+      row.customer_user_id !== expected.customerUserId
+    ) {
+      failures.push(`tracked_checkout_customer_mismatch=${expected.checkoutId}`);
+    }
+    if (
+      expected.idempotencyKey &&
+      row.idempotency_key !== expected.idempotencyKey
+    ) {
+      failures.push(`tracked_checkout_idempotency_mismatch=${expected.checkoutId}`);
+    }
+    if (
+      expected.totalAmountMinor !== undefined &&
+      Number(row.total_amount_minor) !== Number(expected.totalAmountMinor)
+    ) {
+      failures.push(`tracked_checkout_amount_mismatch=${expected.checkoutId}`);
+    }
+    if (
+      expected.currency &&
+      String(row.currency).toUpperCase() !== String(expected.currency).toUpperCase()
+    ) {
+      failures.push(`tracked_checkout_currency_mismatch=${expected.checkoutId}`);
+    }
+    if (Number(row.item_count) === 0 || Number(row.item_count) !== Number(row.reservation_count)) {
+      failures.push(`tracked_checkout_reservation_corrupt=${expected.checkoutId}`);
+    }
+
+    let apiStatus = null;
+    if ((expected.cookie || expected.customer) && baseUrl) {
+      let cookie = expected.cookie ?? null;
+      let readRes = cookie
+        ? await fetchJsonWithTimeout(
+            `${baseUrl.replace(/\/+$/, '')}/api/v1/checkouts/${expected.checkoutId}`,
+            { headers: { cookie } },
+          )
+        : null;
+
+      if ((!readRes || readRes.status === 401) && expected.customer) {
+        const origin = new URL(baseUrl).origin;
+        const loginRes = await fetchJsonWithTimeout(
+          `${baseUrl.replace(/\/+$/, '')}/api/auth/sign-in/email`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', origin },
+            body: JSON.stringify({
+              email: expected.customer.email,
+              password: expected.customer.password,
+            }),
+          },
+        );
+        if (!loginRes.ok) {
+          failures.push(`tracked_checkout_api_signin_failed=${expected.checkoutId}:${loginRes.status}`);
+          readRes = null;
+        } else {
+          cookie = loginRes.headers
+            .getSetCookie()
+            .map((c) => c.split(';')[0])
+            .join('; ');
+          readRes = await fetchJsonWithTimeout(
+            `${baseUrl.replace(/\/+$/, '')}/api/v1/checkouts/${expected.checkoutId}`,
+            { headers: { cookie } },
+          );
+        }
+      }
+
+      if (readRes) {
+        apiStatus = readRes.status;
+        if (readRes.status !== 200 || readRes.body?.id !== expected.checkoutId) {
+          failures.push(`tracked_checkout_api_read_failed=${expected.checkoutId}:${readRes.status}`);
+        }
+      }
+    }
+
+    verified.push({
+      checkoutId: row.id,
+      status: row.status,
+      totalAmountMinor: Number(row.total_amount_minor),
+      currency: row.currency,
+      apiStatus,
+    });
+  }
+
+  return { passed: failures.length === 0, failures, verified };
 }
 
 export async function captureBusinessStateSnapshot(pool) {
@@ -442,6 +1125,81 @@ export function startBacklogSampler(pool, intervalMs = 500) {
   };
 }
 
+async function loadSeedManifestSafe(dataset) {
+  const manifestPath = resolve(REPO_ROOT, `.perf-results/manifests/${dataset}.json`);
+  if (!existsSync(manifestPath)) return null;
+  try {
+    return JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export async function waitForStrictFinancialReconciliation(
+  pool,
+  simulatorUrl,
+  options = {},
+) {
+  const timeoutMs = options.timeoutMs ?? 45_000;
+  const pollMs = options.pollMs ?? 500;
+  const deadline = Date.now() + timeoutMs;
+
+  let lastStats = null;
+  let lastState = null;
+  let lastAudit = null;
+  while (true) {
+    lastStats = await fetchSimulatorStats(simulatorUrl);
+    lastState = await fetchSimulatorState(simulatorUrl);
+    lastAudit = await evaluateFinancialAuditWithPool(pool, lastState, {
+      allowFutureReconcile: false,
+      allowOrphanedSimulatorObjects: options.allowOrphanedSimulatorObjects,
+      expectedScope: options.expectedScope,
+    });
+    if (
+      (lastAudit.passed && lastAudit.pendingReconciliationCount === 0) ||
+      Date.now() >= deadline
+    ) {
+      break;
+    }
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+
+  return {
+    settled: lastAudit.passed && lastAudit.pendingReconciliationCount === 0,
+    strictAudit: lastAudit,
+    simulatorStats: lastStats,
+    simulatorState: lastState,
+  };
+}
+
+export function createChaosK6WorkloadStarter(spec, envOverrides) {
+  return ({
+    runId,
+    markWorkloadStarted,
+    markWorkloadSetupComplete,
+    customerOffset,
+    dataset,
+  }) =>
+    runK6Scenario({
+      scenario: spec.workload.scenario,
+      dataset: dataset ?? spec.dataset.profile,
+      runId: `${runId}-k6`,
+      rate: String(spec.workload.rate),
+      warmupDuration: spec.workload.warmupDuration,
+      measureDuration: spec.workload.measureDuration,
+      preAllocatedVUs: String(spec.workload.vus),
+      maxVUs: String(spec.workload.maxVUs),
+      customerOffset,
+      extraEnv: spec.workload.extraEnv,
+      noDeps: true,
+      captureTimeline: true,
+      deferAcceptanceToChaosRunner: true,
+      onK6Starting: markWorkloadStarted,
+      onSetupComplete: markWorkloadSetupComplete,
+      envOverrides,
+    });
+}
+
 export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
   const spec = validateExperimentSpec(rawSpec);
   const env = loadPerfEnv(options.envOverrides);
@@ -462,7 +1220,15 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
   mkdirSync(resultsRoot, { recursive: true });
   chmodSync(resultsRoot, 0o777);
 
-  const releaseLock = acquireExperimentLock(resultsRoot, spec.id);
+  const { lockToken, release: releaseLock } = acquireOperationLock(
+    resultsRoot,
+    spec.id,
+    {
+      operation: 'chaos_experiment',
+      lockFileName: '.chaos-experiment.lock',
+      lockToken: options.lockToken,
+    },
+  );
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const runId = options.runId || `chaos-${spec.id}-${stamp}`;
   const runDir = resolve(resultsRoot, runId);
@@ -472,10 +1238,12 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
   const composeArgs = getComposeArgs(env);
   const { Pool, Redis } = await loadApiDependencies();
   const pool = new Pool({ connectionString: env.PERF_DATABASE_URL });
+  pool.on('error', () => undefined);
   const redis = new Redis(env.PERF_REDIS_URL, {
     maxRetriesPerRequest: 2,
     connectTimeout: 5_000,
   });
+  redis.on('error', () => undefined);
   const queueRedis =
     env.PERF_QUEUE_REDIS_URL !== env.PERF_REDIS_URL
       ? new Redis(env.PERF_QUEUE_REDIS_URL, {
@@ -483,11 +1251,15 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
           connectTimeout: 5_000,
         })
       : null;
+  queueRedis?.on('error', () => undefined);
 
   const startedAtMs = Date.now();
+  let setupCompletedAtMs = null;
   let faultStartAtMs = null;
   let faultRemovedAtMs = null;
-  let healthyResumedAtMs = null;
+  let recoverCompletedAtMs = null;
+  let readinessResumedAtMs = null;
+  let stableServiceResumedAtMs = null;
   let backlogDrainedAtMs = null;
   let workloadPromise = null;
   let stopBacklogSampler = null;
@@ -497,8 +1269,20 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
   const workloadStartedPromise = new Promise((resolveStart) => {
     markWorkloadStarted = resolveStart;
   });
+  let markWorkloadSetupComplete = () => undefined;
+  const workloadSetupCompletePromise = new Promise((resolveSetup) => {
+    markWorkloadSetupComplete = () => {
+      if (setupCompletedAtMs === null) {
+        setupCompletedAtMs = Date.now();
+      }
+      resolveSetup(setupCompletedAtMs);
+    };
+  });
   let earlyWorkloadError = null;
-  let context = {
+  const trackedCheckouts = [];
+
+  const effectiveDataset = options.dataset ?? spec.dataset.profile;
+  const context = {
     env,
     composeArgs,
     composeProject,
@@ -507,7 +1291,16 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
     pool,
     redis,
     queueRedis: queueRedis ?? redis,
+    lockToken,
+    dataset: effectiveDataset,
+    customerOffset: options.customerOffset ?? 0,
     markWorkloadStarted,
+    markWorkloadSetupComplete,
+    recordTrackedCheckout: (entry) => {
+      if (entry && entry.checkoutId) {
+        trackedCheckouts.push(entry);
+      }
+    },
   };
 
   try {
@@ -534,11 +1327,16 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       { ...process.env, ...env },
     );
 
-    // 2. Deterministic seed if requested.
-    if (spec.dataset.seedOnStart !== false) {
+    // 2. Deterministic seed if requested (skipped in persistent endurance after initial seed).
+    const shouldSeed =
+      options.seedOnStart !== undefined
+        ? options.seedOnStart === true
+        : spec.dataset.seedOnStart !== false;
+    if (shouldSeed) {
       await runSeed({
-        dataset: spec.dataset.profile,
+        dataset: effectiveDataset,
         seed: spec.dataset.seed,
+        lockToken,
         envOverrides: {
           ...options.envOverrides,
           ORDERFLOW_PERF_ALLOW_DESTRUCTIVE: 'true',
@@ -546,26 +1344,49 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       });
     }
 
+    const manifest = await loadSeedManifestSafe(effectiveDataset);
+    const probeCustomer =
+      manifest?.customers?.length > 0
+        ? manifest.customers[manifest.customers.length - 1]
+        : null;
+    const probeProductId = manifest?.products?.[0]?.id ?? null;
+
     const preBusiness = await captureBusinessStateSnapshot(pool);
     const preSimStats = await fetchSimulatorStats(env.PERF_SIMULATOR_URL);
     const preDbSnapshot = await captureDbAndRedisSnapshot(options.envOverrides);
 
+    let probeResultSummary = null;
     if (callbacks.preCheck) {
-      await withBoundedTimeout(
+      probeResultSummary = await withBoundedTimeout(
         callbacks.preCheck(context),
         30_000,
         `${spec.id} preCheck`,
       );
     }
 
+    if (spec.trackCheckouts !== false && probeCustomer && probeProductId) {
+      const ackCheckout = await executeAuthenticatedCheckoutFlow(
+        env.PERF_BASE_URL,
+        probeCustomer,
+        probeProductId,
+      );
+      if (!ackCheckout.ok) {
+        throw new Error(
+          `Pre-fault acknowledged checkout probe failed (${ackCheckout.step}: ${ackCheckout.error ?? ackCheckout.status})`,
+        );
+      }
+      trackedCheckouts.push(ackCheckout);
+    }
+
     stopBacklogSampler = startBacklogSampler(pool, 500);
 
-    // 3. Start steady-state workload (if concurrent with fault) and inject fault.
+    // 3. Start steady-state workload (if concurrent with fault) and wait for setup completion.
     if (callbacks.startWorkload) {
       workloadPromise = Promise.resolve(callbacks.startWorkload(context));
       workloadPromise.catch((err) => {
         earlyWorkloadError = err;
         markWorkloadStarted();
+        markWorkloadSetupComplete();
       });
       await Promise.race([
         workloadStartedPromise,
@@ -573,6 +1394,19 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       ]);
       if (earlyWorkloadError) {
         throw earlyWorkloadError;
+      }
+
+      const setupResult = await Promise.race([
+        workloadSetupCompletePromise,
+        new Promise((r) => setTimeout(() => r(null), 45_000)),
+      ]);
+      if (earlyWorkloadError) {
+        throw earlyWorkloadError;
+      }
+      if (setupResult === null && setupCompletedAtMs === null) {
+        throw new Error(
+          `Fail-closed: k6 setup for "${spec.id}" did not signal readiness within 45000ms.`,
+        );
       }
     }
 
@@ -583,8 +1417,33 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       }
     }
 
+    if (spec.trackCheckouts !== false) {
+      const { rows: recentRows } = await pool.query(
+        `
+        SELECT id, customer_user_id, idempotency_key, total_amount_minor, currency, status
+        FROM checkouts
+        WHERE created_at >= to_timestamp($1::double precision / 1000.0)
+        ORDER BY created_at DESC
+        LIMIT 5
+        `,
+        [startedAtMs],
+      );
+      for (const r of recentRows) {
+        if (!trackedCheckouts.some((c) => c.checkoutId === r.id)) {
+          trackedCheckouts.push({
+            checkoutId: r.id,
+            customerUserId: r.customer_user_id,
+            idempotencyKey: r.idempotency_key,
+            totalAmountMinor: Number(r.total_amount_minor),
+            currency: r.currency,
+            acknowledgedStatus: r.status,
+          });
+        }
+      }
+    }
+
     faultStartAtMs = Date.now();
-    await withBoundedTimeout(
+    const faultOutcome = await withBoundedTimeout(
       callbacks.injectFault(context),
       30_000,
       `${spec.id} injectFault`,
@@ -595,18 +1454,32 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
     }
 
     faultRemovedAtMs = Date.now();
-    await withBoundedTimeout(
+    const recoverOutcome = await withBoundedTimeout(
       callbacks.recover(context),
       Math.max(30_000, spec.recoveryDeadlineMs),
       `${spec.id} recover`,
     );
+    recoverCompletedAtMs = Date.now();
 
-    // 4. Measure recovery: service readiness + backlog drainage within recoveryDeadlineMs.
-    const healthRecovery = await waitForHealthyReady(
+    // 4. Measure readiness recovery separately from stable service business recovery.
+    const readinessRecovery = await waitForHealthyReady(
       env.PERF_BASE_URL,
       spec.recoveryDeadlineMs,
     );
-    healthyResumedAtMs = healthRecovery.recoveredAtMs;
+    readinessResumedAtMs = readinessRecovery.recoveredAtMs;
+
+    const stableRemainingMs = Math.max(
+      5_000,
+      spec.recoveryDeadlineMs - (Date.now() - faultRemovedAtMs),
+    );
+    const stableServiceRecovery = await waitForStableServiceRecovery({
+      baseUrl: env.PERF_BASE_URL,
+      timeoutMs: stableRemainingMs,
+      customer: probeCustomer,
+      productId: probeProductId,
+      consecutiveReadyRequired: 3,
+    });
+    stableServiceResumedAtMs = stableServiceRecovery.recoveredAtMs;
 
     if (workloadPromise) {
       await withBoundedTimeout(
@@ -616,12 +1489,12 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       );
     }
 
-    const remainingDeadlineMs = Math.max(
+    const drainRemainingMs = Math.max(
       5_000,
       spec.recoveryDeadlineMs - (Date.now() - faultRemovedAtMs),
     );
-    const drainResult = await waitForBacklogDrain({
-      timeoutMs: remainingDeadlineMs,
+    let drainResult = await waitForBacklogDrain({
+      timeoutMs: drainRemainingMs,
       envOverrides: options.envOverrides,
       expectedTerminals: spec.expectedTerminals,
     });
@@ -635,24 +1508,158 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       : { maxObserved: drainResult.maxObserved ?? {}, samples: [] };
     stopBacklogSampler = null;
 
-    // 5. Authoritative post-recovery verification.
-    const postBusiness = await captureBusinessStateSnapshot(pool);
-    const postSimStats = await fetchSimulatorStats(env.PERF_SIMULATOR_URL);
-    const postSimState = await fetchSimulatorState(env.PERF_SIMULATOR_URL);
-    const postDbSnapshot = await captureDbAndRedisSnapshot(options.envOverrides);
-    const invariantResult = await verifyDatabaseInvariants({
+    // 5. Evaluate phase-bucketed workload acceptance and tracked checkout persistence.
+    const graceMs = spec.workloadPolicy.inFlightDrainGraceMs ??
+      (spec.workloadPolicy.mode === 'allow_expected_during_disruption' ? 2_000 : 0);
+    const disruptionEndAtMs =
+      Math.max(
+        faultRemovedAtMs,
+        readinessResumedAtMs ?? faultRemovedAtMs,
+        recoverCompletedAtMs ?? faultRemovedAtMs,
+      ) + graceMs;
+    const asyncRecoveryEndAtMs = spec.workloadPolicy.asyncRecoveryWindowMs
+      ? Math.max(disruptionEndAtMs, faultStartAtMs + spec.workloadPolicy.asyncRecoveryWindowMs)
+      : disruptionEndAtMs;
+
+    let timelineAnalysis = null;
+    if (workloadResult?.report?.timelinePath && existsSync(workloadResult.report.timelinePath)) {
+      timelineAnalysis = bucketK6TimelineEvents(
+        readFileSync(workloadResult.report.timelinePath, 'utf8'),
+        {
+          setupCompletedAtMs:
+            setupCompletedAtMs ?? workloadResult.report.setupCompletedAtMs,
+          faultStartAtMs,
+          faultRemovedAtMs,
+          disruptionEndAtMs,
+          asyncRecoveryEndAtMs,
+        },
+      );
+    }
+
+    const probeSummary =
+      spec.workloadPolicy.mode === 'probe_only'
+        ? {
+            preFaultOk:
+              (probeResultSummary?.preFaultOk ?? true) &&
+              trackedCheckouts.length > 0,
+            faultActiveObserved:
+              faultOutcome?.faultObserved ?? true,
+            postRecoveryBusinessOk:
+              (recoverOutcome?.postRecoveryOk ?? true) &&
+              stableServiceRecovery.healthy,
+          }
+        : null;
+
+    const workloadAcceptance = evaluateWorkloadAcceptance(
+      spec,
+      workloadResult,
+      timelineAnalysis,
+      probeSummary,
+    );
+
+    const trackedCheckoutVerification =
+      spec.trackCheckouts === false
+        ? { passed: true, failures: [], verified: [] }
+        : await verifyTrackedCheckoutsWithPool(
+            pool,
+            trackedCheckouts,
+            env.PERF_BASE_URL,
+          );
+
+    // 6. Strict financial reconciliation checkpoint when requested, plus authoritative verification.
+    const allowFutureReconcile =
+      options.allowFutureReconcile ??
+      spec.invariantChecks?.allowFutureReconcile ??
+      (spec.workload?.scenario === 'mixed-commerce' &&
+        spec.invariantChecks?.strictFinalReconciliation !== true &&
+        options.strictFinalReconciliation !== true);
+
+    let postSimStats = await fetchSimulatorStats(env.PERF_SIMULATOR_URL);
+    let postSimState = await fetchSimulatorState(env.PERF_SIMULATOR_URL);
+
+    if (
+      spec.invariantChecks?.financialAudit !== false &&
+      (spec.invariantChecks?.strictFinalReconciliation === true ||
+        options.strictFinalReconciliation === true ||
+        !allowFutureReconcile)
+    ) {
+      const strictCheckpoint = await waitForStrictFinancialReconciliation(
+        pool,
+        env.PERF_SIMULATOR_URL,
+        {
+          timeoutMs: Math.max(15_000, drainRemainingMs),
+          allowOrphanedSimulatorObjects:
+            spec.invariantChecks?.allowOrphanedSimulatorObjects,
+          expectedScope: env.PERF_PAYMENTS_SIMULATED_SCOPE,
+        },
+      );
+      postSimStats = strictCheckpoint.simulatorStats;
+      postSimState = strictCheckpoint.simulatorState;
+      const postStrictDrain = await waitForBacklogDrain({
+        timeoutMs: 15_000,
+        envOverrides: options.envOverrides,
+        expectedTerminals: spec.expectedTerminals,
+      });
+      drainResult = postStrictDrain;
+      if (postStrictDrain.drained && backlogDrainedAtMs === null) {
+        backlogDrainedAtMs = Date.now();
+      }
+    }
+
+    let postBusiness = await captureBusinessStateSnapshot(pool);
+    let postDbSnapshot = await captureDbAndRedisSnapshot(options.envOverrides);
+    let invariantResult = await verifyDatabaseInvariants({
       envOverrides: options.envOverrides,
       simulatorStats: postSimStats,
       simulatorState:
         spec.invariantChecks?.financialAudit === false ? undefined : postSimState,
-      allowFutureReconcile:
-        spec.invariantChecks?.allowFutureReconcile ??
-        spec.workload?.scenario === 'mixed-commerce',
+      allowFutureReconcile,
       allowOrphanedSimulatorObjects: spec.invariantChecks?.allowOrphanedSimulatorObjects,
       expectedTerminals: spec.expectedTerminals,
+      expectedScope: env.PERF_PAYMENTS_SIMULATED_SCOPE,
       requireDrained: true,
       allowFailure: true,
     });
+
+    // If allowFutureReconcile is enabled and a payment's next_reconcile_at crossed clock_timestamp()
+    // or a simulator capture happened at the tail of k6 before the 2s reconciler tick ran,
+    // wait across real scheduler ticks so newly-due work finishes cleanly before concluding.
+    for (let settleAttempt = 0; settleAttempt < 5; settleAttempt += 1) {
+      if (
+        !allowFutureReconcile ||
+        invariantResult.passed ||
+        !invariantResult.failures.every(
+          (f) =>
+            f.startsWith('captured_intent_not_captured_in_db=') ||
+            f.startsWith('cancelled_intent_not_cancelled_in_db=') ||
+            f.startsWith('undrained_backlog='),
+        )
+      ) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 2_000));
+      drainResult = await waitForBacklogDrain({
+        timeoutMs: 10_000,
+        envOverrides: options.envOverrides,
+        expectedTerminals: spec.expectedTerminals,
+      });
+      postSimStats = await fetchSimulatorStats(env.PERF_SIMULATOR_URL);
+      postSimState = await fetchSimulatorState(env.PERF_SIMULATOR_URL);
+      postBusiness = await captureBusinessStateSnapshot(pool);
+      postDbSnapshot = await captureDbAndRedisSnapshot(options.envOverrides);
+      invariantResult = await verifyDatabaseInvariants({
+        envOverrides: options.envOverrides,
+        simulatorStats: postSimStats,
+        simulatorState:
+          spec.invariantChecks?.financialAudit === false ? undefined : postSimState,
+        allowFutureReconcile,
+        allowOrphanedSimulatorObjects: spec.invariantChecks?.allowOrphanedSimulatorObjects,
+        expectedTerminals: spec.expectedTerminals,
+        expectedScope: env.PERF_PAYMENTS_SIMULATED_SCOPE,
+        requireDrained: true,
+        allowFailure: true,
+      });
+    }
 
     const businessEffects = computeBusinessEffectsDelta(
       preBusiness,
@@ -662,9 +1669,13 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       invariantResult,
     );
 
-    const timeToHealthyMs =
-      healthyResumedAtMs !== null
-        ? Math.max(0, healthyResumedAtMs - faultRemovedAtMs)
+    const timeToReadinessMs =
+      readinessResumedAtMs !== null
+        ? Math.max(0, readinessResumedAtMs - faultRemovedAtMs)
+        : null;
+    const timeToStableServiceMs =
+      stableServiceResumedAtMs !== null
+        ? Math.max(0, stableServiceResumedAtMs - faultRemovedAtMs)
         : null;
     const timeToBacklogDrainMs =
       backlogDrainedAtMs !== null
@@ -672,32 +1683,40 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
         : null;
 
     const withinDeadline =
-      healthRecovery.healthy &&
+      readinessRecovery.healthy &&
+      stableServiceRecovery.healthy &&
       drainResult.drained &&
-      timeToHealthyMs !== null &&
+      timeToReadinessMs !== null &&
+      timeToStableServiceMs !== null &&
       timeToBacklogDrainMs !== null &&
-      Math.max(timeToHealthyMs, timeToBacklogDrainMs) <= spec.recoveryDeadlineMs;
+      Math.max(timeToReadinessMs, timeToStableServiceMs, timeToBacklogDrainMs) <=
+        spec.recoveryDeadlineMs;
+
+    const acceptanceFailures = [
+      ...(readinessRecovery.healthy ? [] : ['readiness_recovery_failed']),
+      ...(stableServiceRecovery.healthy
+        ? []
+        : [`stable_service_recovery_failed=${stableServiceRecovery.lastError ?? 'unknown'}`]),
+      ...(drainResult.drained ? [] : [`backlog_not_drained=${drainResult.reason ?? drainResult.remaining}`]),
+      ...(withinDeadline ? [] : ['recovery_deadline_exceeded']),
+      ...workloadAcceptance.failures,
+      ...trackedCheckoutVerification.failures,
+      ...invariantResult.failures,
+    ];
+
+    const passed = acceptanceFailures.length === 0;
 
     const k6Summary = workloadResult?.report?.k6Summary ?? null;
-    const workloadOk =
-      workloadResult === null ||
-      workloadResult?.report?.passed === true ||
-      spec.fault.allowWorkloadErrorsDuringFault === true;
-
-    const passed =
-      withinDeadline &&
-      invariantResult.passed === true &&
-      workloadOk;
-
     const completedAtMs = Date.now();
     const report = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       experimentId: spec.id,
       hypothesis: spec.hypothesis,
       runId,
       topology: spec.topology,
       dataset: spec.dataset,
       workload: spec.workload,
+      workloadPolicy: spec.workloadPolicy,
       target: {
         ...spec.target,
         verifiedIdentity: {
@@ -719,11 +1738,24 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       cleanup: spec.cleanup,
       timestamps: {
         startedAt: new Date(startedAtMs).toISOString(),
+        setupCompletedAt:
+          setupCompletedAtMs !== null
+            ? new Date(setupCompletedAtMs).toISOString()
+            : null,
         faultStartAt: new Date(faultStartAtMs).toISOString(),
         faultRemovedAt: new Date(faultRemovedAtMs).toISOString(),
+        disruptionEndAt: new Date(disruptionEndAtMs).toISOString(),
+        readinessResumedAt:
+          readinessResumedAtMs !== null
+            ? new Date(readinessResumedAtMs).toISOString()
+            : null,
+        stableServiceResumedAt:
+          stableServiceResumedAtMs !== null
+            ? new Date(stableServiceResumedAtMs).toISOString()
+            : null,
         healthyResumedAt:
-          healthyResumedAtMs !== null
-            ? new Date(healthyResumedAtMs).toISOString()
+          readinessResumedAtMs !== null
+            ? new Date(readinessResumedAtMs).toISOString()
             : null,
         backlogDrainedAt:
           backlogDrainedAtMs !== null
@@ -733,25 +1765,61 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       },
       durationsMs: {
         faultDurationMs: faultRemovedAtMs - faultStartAtMs,
-        timeToHealthyMs,
+        timeToReadinessMs,
+        timeToStableServiceMs,
+        timeToHealthyMs: timeToReadinessMs,
         timeToBacklogDrainMs,
         totalRecoveryMs:
-          healthyResumedAtMs !== null && backlogDrainedAtMs !== null
-            ? Math.max(healthyResumedAtMs, backlogDrainedAtMs) - faultRemovedAtMs
+          stableServiceResumedAtMs !== null && backlogDrainedAtMs !== null
+            ? Math.max(stableServiceResumedAtMs, backlogDrainedAtMs) -
+              faultRemovedAtMs
             : null,
         totalExperimentMs: completedAtMs - startedAtMs,
       },
+      readinessRecovery: {
+        healthy: readinessRecovery.healthy,
+        elapsedMs: readinessRecovery.elapsedMs,
+        probesCount: readinessRecovery.probes.length,
+      },
+      stableServiceRecovery: {
+        healthy: stableServiceRecovery.healthy,
+        elapsedMs: stableServiceRecovery.elapsedMs,
+        consecutiveReady: stableServiceRecovery.consecutiveReady,
+        attempts: stableServiceRecovery.attempts,
+        businessCheck: stableServiceRecovery.businessCheck ?? null,
+        lastError: stableServiceRecovery.lastError ?? null,
+      },
+      trackedCheckouts: trackedCheckoutVerification,
       workloadMetrics: k6Summary
         ? {
-            errorsDuringFault: k6Summary.outcomes?.unexpectedFailures ?? 0,
-            droppedIterations: k6Summary.outcomes?.droppedIterations ?? 0,
-            totalRequests: k6Summary.throughput?.httpRequestsTotal ?? 0,
-            workflowIterations: k6Summary.throughput?.workflowIterationsTotal ?? 0,
-            successfulCheckouts:
-              k6Summary.throughput?.successfulCheckoutsTotal ?? 0,
-            k6Passed: workloadResult?.report?.passed ?? null,
+            preFault: timelineAnalysis?.buckets?.preFault ?? null,
+            faultActive: timelineAnalysis?.buckets?.faultActive ?? null,
+            postRecovery: timelineAnalysis?.buckets?.postRecovery ?? null,
+            setup: timelineAnalysis?.buckets?.setup ?? null,
+            totals: {
+              unexpectedFailuresTotal: k6Summary.outcomes?.unexpectedFailures ?? 0,
+              droppedIterations: k6Summary.outcomes?.droppedIterations ?? 0,
+              totalRequests: k6Summary.throughput?.httpRequestsTotal ?? 0,
+              workflowIterations: k6Summary.throughput?.workflowIterationsTotal ?? 0,
+              successfulCheckouts:
+                k6Summary.throughput?.successfulCheckoutsTotal ?? 0,
+              k6Passed: workloadResult?.report?.passed ?? null,
+              k6ExitCode: workloadResult?.report?.exitCode ?? null,
+            },
+            policyEvaluation: {
+              mode: workloadAcceptance.mode,
+              passed: workloadAcceptance.passed,
+              failures: workloadAcceptance.failures,
+            },
           }
-        : null,
+        : {
+            probeOnly: true,
+            policyEvaluation: {
+              mode: workloadAcceptance.mode,
+              passed: workloadAcceptance.passed,
+              failures: workloadAcceptance.failures,
+            },
+          },
       businessEffects,
       backlog: {
         maxObservedBacklog: samplerSummary.maxObserved,
@@ -777,14 +1845,17 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
       simulatorFaultsInjected: postSimState.stats?.faultsInjected ?? null,
       postDbSnapshot: {
         pgActivity: postDbSnapshot.pgActivity,
+        pgDatabaseSizeBytes: postDbSnapshot.pgDatabaseSizeBytes ?? null,
         ungrantedLocks: postDbSnapshot.ungrantedLocks,
         redis: postDbSnapshot.redis,
       },
       preDbSnapshot: {
         pgActivity: preDbSnapshot.pgActivity,
+        pgDatabaseSizeBytes: preDbSnapshot.pgDatabaseSizeBytes ?? null,
         redis: preDbSnapshot.redis,
       },
       withinDeadline,
+      acceptanceFailures,
       passed,
     };
 
@@ -795,7 +1866,7 @@ export async function runChaosExperiment(rawSpec, callbacks, options = {}) {
 
     if (!passed && !options.allowFailure) {
       throw new Error(
-        `Chaos experiment "${spec.id}" failed (withinDeadline=${withinDeadline}, invariantsPassed=${invariantResult.passed}, failures=${invariantResult.failures.join('; ')}). See ${runDir}/report.json`,
+        `Chaos experiment "${spec.id}" failed (${acceptanceFailures.join('; ')}). See ${runDir}/report.json`,
       );
     }
 

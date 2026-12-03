@@ -56,11 +56,12 @@ ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:verify
 
-# Run periodic-fault endurance campaign (default 60 minutes; pass -- --duration-minutes N for shorter soak)
+# Run genuine persistent-state endurance campaign (default: --mode persistent, --duration-minutes 60)
+# Use --mode independent to re-seed cleanly between cycles
 ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
-pnpm chaos:endurance -- --duration-minutes 10
+pnpm chaos:endurance -- --mode persistent --duration-minutes 10
 ```
 
 Set `PERF_RELIABILITY=true` when using `pnpm perf:up` / `pnpm perf:config` to start an isolated `perf-queue-redis` instance (`QUEUE_REDIS_URL`) separate from application Redis (`REDIS_URL`).

@@ -45,9 +45,14 @@ export const postgresRestartRecoverySpec = {
   },
   dataset: { profile: 'smoke', seed: 20261202, seedOnStart: true },
   workload: {
-    scenario: 'committed-checkout-survival-and-idempotent-replay',
+    scenario: 'none',
     description:
       'Create and confirm a checkout before outage, verify 503 readiness and bounded failure during PG stop, restart PG, verify committed checkout survival and idempotent replay.',
+  },
+  workloadPolicy: {
+    mode: 'probe_only',
+    allowedFailureKinds: ['http_500', 'http_503'],
+    requireHealthyBusinessTrafficAfterRecovery: true,
   },
   target: {
     component: 'perf-postgres',
@@ -88,22 +93,22 @@ export function runPostgresRestartRecovery(options = {}) {
   let preOutageCheckoutId = null;
   let preOutageIdemKey = null;
   let customerCookie = null;
+  let customerObj = null;
   let quoteToken = null;
+  let expectedAmountMinor = null;
 
   return runChaosExperiment(
     postgresRestartRecoverySpec,
     {
-      preCheck: async ({ env }) => {
+      preCheck: async ({ env, dataset, recordTrackedCheckout }) => {
         const manifest = JSON.parse(
           readFileSync(
-            `${REPO_ROOT}/.perf-results/manifests/smoke.json`,
+            `${REPO_ROOT}/.perf-results/manifests/${dataset ?? 'smoke'}.json`,
             'utf8',
           ),
         );
-        customerCookie = await signInCustomer(
-          env.PERF_BASE_URL,
-          manifest.customers[0],
-        );
+        customerObj = manifest.customers[0];
+        customerCookie = await signInCustomer(env.PERF_BASE_URL, customerObj);
         const prodId = manifest.products[0].id;
         await fetch(`${env.PERF_BASE_URL}/api/v1/cart/items/${prodId}`, {
           method: 'PUT',
@@ -141,7 +146,19 @@ export function runPostgresRestartRecovery(options = {}) {
         if (chkRes.status !== 201) {
           throw new Error(`Pre-outage checkout failed: ${chkRes.status}`);
         }
-        preOutageCheckoutId = (await chkRes.json()).id;
+        const chkBody = await chkRes.json();
+        preOutageCheckoutId = chkBody.id;
+        expectedAmountMinor = Number(chkBody.totalAmountMinor);
+        recordTrackedCheckout?.({
+          checkoutId: preOutageCheckoutId,
+          customerUserId: customerObj.userId,
+          customer: customerObj,
+          idempotencyKey: preOutageIdemKey,
+          totalAmountMinor: expectedAmountMinor,
+          currency: chkBody.currency ?? 'USD',
+          acknowledgedStatus: chkBody.status ?? 'pending_payment',
+        });
+        return { preFaultOk: true };
       },
       injectFault: async ({ composeArgs, env }) => {
         composeExec(composeArgs, env, ['stop', '-t', '5', 'perf-postgres']);
@@ -157,10 +174,26 @@ export function runPostgresRestartRecovery(options = {}) {
             `Expected /api/health/ready=503 during PG stop, got ${readyProbe.status}`,
           );
         }
+        const writeProbe = await fetch(`${env.PERF_BASE_URL}/api/v1/checkouts`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            cookie: customerCookie,
+            origin: env.PERF_BASE_URL,
+            'Idempotency-Key': randomUUID(),
+            connection: 'close',
+          },
+          body: JSON.stringify({ quoteToken }),
+        });
+        if (writeProbe.status < 500) {
+          throw new Error(
+            `Expected write failure (>=500) during PG stop, got ${writeProbe.status}`,
+          );
+        }
+        return { faultObserved: true };
       },
       recover: async ({ composeArgs, env }) => {
         composeExec(composeArgs, env, ['start', 'perf-postgres']);
-        // Wait for PG container healthy before readiness check completes.
         const deadline = Date.now() + 30_000;
         while (Date.now() < deadline) {
           const probe = await probeHealthOnce(env.PERF_BASE_URL, 2_000);
@@ -168,7 +201,6 @@ export function runPostgresRestartRecovery(options = {}) {
           await new Promise((r) => setTimeout(r, 300));
         }
 
-        // Verify committed record survived restart and idempotent replay returns same ID.
         const readRes = await fetch(
           `${env.PERF_BASE_URL}/api/v1/checkouts/${preOutageCheckoutId}`,
           { headers: { cookie: customerCookie, connection: 'close' } },
@@ -195,6 +227,7 @@ export function runPostgresRestartRecovery(options = {}) {
             `Idempotent replay mismatch after PG restart: status=${replayRes.status}, id=${replayBody?.id}`,
           );
         }
+        return { postRecoveryOk: true };
       },
       cleanup: async ({ composeArgs, env }) => {
         try {
