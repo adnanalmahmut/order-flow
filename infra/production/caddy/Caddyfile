@@ -88,8 +88,11 @@
 			header_up -CF-Connecting-IP
 			header_up -X-OrderFlow-Auth-Client-IP
 
-			# Disable proxy retries and transport replays on reused connections.
-			lb_retries 0
+			# Retry only when no connection to a replica could be established,
+			# so a request is never replayed after reaching an upstream. This
+			# covers a replica that stopped before the health check noticed.
+			lb_retries 1
+			lb_retry_match expression `false`
 			transport http {
 				versions 1.1
 				keepalive off

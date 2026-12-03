@@ -40,14 +40,10 @@ an explicit destination and credentials.
 Use the [host instructions](host-bootstrap.md) and complete the
 [database role setup](database.md). Copy
 [the Compose template](../../infra/production/.env.compose.example) into
-a protected environment file and specify both image digests from the same
-release. Configure [runtime and migration inputs](runtime.md).
-From the deployment directory, validate and start the application.
-
-```bash
-docker compose --env-file /etc/orderflow/compose.env config --quiet
-docker compose --env-file /etc/orderflow/compose.env up --wait --wait-timeout 120
-```
+a protected environment file. Configure [runtime and migration inputs](runtime.md).
+Run the [deployment controller](deployment.md) with both image digests from the
+same release. On a host with no recorded release it migrates, applies the
+database grants (single host) and starts the complete topology.
 
 To run PostgreSQL on the same host, pass `--profile database` to Compose
 and use `postgres` as the private hostname in the database URLs. Start that

@@ -1,0 +1,19 @@
+# Deployment rehearsal overlay, applied after compose.topology.yaml.
+services:
+  caddy:
+    ports:
+      - "127.0.0.1:${ORDERFLOW_REHEARSAL_HTTPS_PORT:?Set the rehearsal port}:443"
+    # Docker publishes ports only through a non-internal network. The topology
+    # overlay makes every other network internal, so Caddy alone gets this one.
+    networks:
+      rehearsal-ingress: {}
+    # A pre-seeded local CA lets the host probe verify TLS like a public client.
+    volumes: !override
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${ORDERFLOW_REHEARSAL_CADDY_DATA:?Set the rehearsal Caddy data directory}:/data
+    tmpfs: !override
+      - /tmp:rw,nosuid,nodev,noexec,size=16m,mode=1777
+      - /config:rw,nosuid,nodev,noexec,size=16m
+
+networks:
+  rehearsal-ingress: {}

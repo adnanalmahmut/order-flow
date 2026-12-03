@@ -1,0 +1,90 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment (must match the host's configured identity)
+        required: true
+        type: choice
+        options: [staging, production]
+      strategy:
+        description: rolling for backward-compatible releases, maintenance otherwise
+        required: true
+        type: choice
+        options: [rolling, maintenance]
+      application:
+        description: Application image digest reference from the release manifest
+        required: true
+        type: string
+      migrator:
+        description: Migration image digest reference from the same release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One deployment per environment at a time. A queued run waits instead of
+# cancelling one that may be mid-migration.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.ref == 'refs/heads/main'
+    # Environment protection rules (required reviewers) gate access to its secrets.
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      attestations: read
+      packages: read
+    steps:
+      - name: Validate image references
+        env:
+          APPLICATION: ${{ inputs.application }}
+          MIGRATOR: ${{ inputs.migrator }}
+        run: |
+          owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          [[ "$APPLICATION" =~ ^ghcr\.io/$owner/orderflow-application@sha256:[a-f0-9]{64}$ ]] ||
+            { echo 'Application must be an orderflow-application digest' >&2; exit 1; }
+          [[ "$MIGRATOR" =~ ^ghcr\.io/$owner/orderflow-migrator@sha256:[a-f0-9]{64}$ ]] ||
+            { echo 'Migrator must be an orderflow-migrator digest' >&2; exit 1; }
+
+      - name: Verify build provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLICATION: ${{ inputs.application }}
+          MIGRATOR: ${{ inputs.migrator }}
+        run: |
+          for ref in "$APPLICATION" "$MIGRATOR"; do
+            gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null
+          done
+
+      - name: Run the host deployment controller
+        env:
+          SSH_KEY: ${{ secrets.ORDERFLOW_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ORDERFLOW_DEPLOY_KNOWN_HOSTS }}
+          HOST: ${{ vars.ORDERFLOW_DEPLOY_HOST }}
+          TARGET: ${{ inputs.environment }}
+          STRATEGY: ${{ inputs.strategy }}
+          APPLICATION: ${{ inputs.application }}
+          MIGRATOR: ${{ inputs.migrator }}
+        run: |
+          [[ -n "$SSH_KEY" && -n "$KNOWN_HOSTS" && "$HOST" =~ ^[A-Za-z0-9.-]+$ ]] ||
+            { echo 'Configure the environment deploy key, pinned host key and host' >&2; exit 1; }
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$dir/known_hosts"
+          # The forced command on the host ignores anything but this grammar.
+          timeout 1500 ssh -i "$dir/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+            "orderflow-deploy@$HOST" "deploy $TARGET $STRATEGY $APPLICATION $MIGRATOR"

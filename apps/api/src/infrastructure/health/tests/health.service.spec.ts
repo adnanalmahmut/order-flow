@@ -61,6 +61,24 @@ describe('HealthService', () => {
   });
 
   describe('getReadiness', () => {
+    it('reports not ready after a drain begins without probing dependencies', async () => {
+      mockRedis.ping.mockResolvedValue('PONG');
+      mockPostgres.query.mockResolvedValue({ rows: [{ '?column?': 1 }] });
+      await expect(service.getReadiness()).resolves.toMatchObject({
+        status: 'ok',
+      });
+
+      service.beginDrain();
+      vi.clearAllMocks();
+
+      await expect(service.getReadiness()).rejects.toBeInstanceOf(
+        ServiceUnavailableException,
+      );
+      expect(mockRedis.ping).not.toHaveBeenCalled();
+      expect(mockPostgres.query).not.toHaveBeenCalled();
+      expect(service.getLiveness().status).toBe('ok');
+    });
+
     it('returns readiness status when Redis and PostgreSQL are healthy', async () => {
       mockRedis.ping.mockResolvedValue('PONG');
       mockPostgres.query.mockResolvedValue({ rows: [{ '?column?': 1 }] });

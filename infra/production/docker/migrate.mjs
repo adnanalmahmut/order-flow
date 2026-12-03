@@ -1,8 +1,19 @@
 import { fileURLToPath } from 'node:url';
+import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { loadSecretFile } from './secret-files.mjs';
+
+const mode = process.argv[2] ?? 'apply';
+if (!['apply', 'status'].includes(mode)) {
+  throw new Error('Expected apply or status');
+}
+const migrationsFolder = fileURLToPath(new URL('./drizzle', import.meta.url));
+// The same reader drizzle's migrate() uses, so status and apply agree.
+const available = readMigrationFiles({ migrationsFolder }).map(
+  (migration) => migration.name,
+);
 
 loadSecretFile(process.env, 'MIGRATION_DATABASE_URL');
 const connectionString = process.env.MIGRATION_DATABASE_URL;
@@ -35,10 +46,19 @@ try {
     console.error('Another OrderFlow migrator holds the database lock');
     process.exitCode = 1;
   } else {
-    await migrate(drizzle({ client }), {
-      migrationsFolder: fileURLToPath(new URL('./drizzle', import.meta.url)),
-    });
-    console.log('OrderFlow migrations complete');
+    if (mode === 'apply') {
+      await migrate(drizzle({ client }), { migrationsFolder });
+    }
+    const state = await migrationState(client);
+    // One line of counts only: deployment automation parses this output.
+    console.log(`orderflow-migrations ${JSON.stringify(state)}`);
+    if (state.unknown > 0) {
+      console.error('The database has migrations this release does not know');
+      process.exitCode = 1;
+    } else if (mode === 'apply' && state.pending > 0) {
+      console.error('Migrations remain pending after apply');
+      process.exitCode = 1;
+    }
   }
 } catch (error) {
   const code =
@@ -49,4 +69,26 @@ try {
   process.exitCode = 1;
 } finally {
   await client.end();
+}
+
+async function migrationState(client) {
+  const {
+    rows: [{ exists }],
+  } = await client.query(
+    "SELECT to_regclass('drizzle.__drizzle_migrations') IS NOT NULL AS exists",
+  );
+  const applied = exists
+    ? (
+        await client.query('SELECT name FROM drizzle.__drizzle_migrations')
+      ).rows.map((row) => row.name)
+    : [];
+  // Drizzle runs every local migration whose name is not recorded.
+  const recorded = new Set(applied);
+  const known = new Set(available);
+  return {
+    applied: applied.length,
+    available: available.length,
+    pending: available.filter((name) => !recorded.has(name)).length,
+    unknown: applied.filter((name) => name === null || !known.has(name)).length,
+  };
 }
