@@ -177,6 +177,15 @@ api() {
   curl -sS --max-time 5 --cacert "$ca/root.crt" --resolve "api.example.test:$https_port:127.0.0.1" \
     -H 'origin: https://api.example.test' -H 'content-type: application/json' "$@"
 }
+expect_status() {
+  # expect_status CODE CURL_ARGS... — shows the response when the status differs.
+  local expected=$1 status
+  shift
+  status=$(api -o "$work/response" -w '%{http_code}' "$@") || true
+  [[ "$status" == "$expected" ]] && return 0
+  printf 'Expected HTTP %s, got %s: %s\n' "$expected" "$status" "$(head -c 300 "$work/response" 2>/dev/null)" >&2
+  return 1
+}
 publish_outbox_event() {
   local id=$1
   psql_admin <<SQL
@@ -214,8 +223,8 @@ expect_images "$previous_app"
 
 step 'Populate data through the previous release'
 password=$(openssl rand -hex 24)
-[[ "$(api -o /dev/null -w '%{http_code}' -X POST "https://api.example.test:$https_port/api/auth/sign-up/email" \
-  -d "{\"name\":\"Deploy Rehearsal\",\"email\":\"deploy@example.test\",\"password\":\"$password\"}")" == 200 ]]
+expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-up/email" \
+  -d "{\"name\":\"Deploy Rehearsal\",\"email\":\"deploy@example.test\",\"password\":\"$password\"}"
 psql_admin -c "UPDATE auth.\"user\" SET email_verified = true WHERE email = 'deploy@example.test'"
 users_before=$(psql_admin -c 'SELECT count(*) FROM auth."user"')
 event_id=$(cat /proc/sys/kernel/random/uuid)
@@ -274,8 +283,8 @@ expect_images "$next_app"
 tail -1 "$work/state/history.log" |
   grep -Eq 'migrations=\{"applied":[1-9][0-9]*,"available":[1-9][0-9]*,"pending":0,"unknown":0\}$'
 [[ "$(psql_admin -c 'SELECT count(*) FROM auth."user"')" == "$users_before" ]]
-[[ "$(api -o /dev/null -w '%{http_code}' -X POST "https://api.example.test:$https_port/api/auth/sign-in/email" \
-  -d "{\"email\":\"deploy@example.test\",\"password\":\"$password\"}")" == 200 ]]
+expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-in/email" \
+  -d "{\"email\":\"deploy@example.test\",\"password\":\"$password\"}"
 event_id=$(cat /proc/sys/kernel/random/uuid)
 publish_outbox_event "$event_id"
 outbox_completed "$event_id"
@@ -289,14 +298,14 @@ expect_images "$next_app"
 grep -q "rollback-succeeded candidate=$broken_app" "$work/state/history.log"
 compgen -G "$work/state/failures/*/api-1.log" >/dev/null
 [[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$next_app" ]]
-[[ "$(api -o /dev/null -w '%{http_code}' "https://api.example.test:$https_port/api/v1/stores")" == 200 ]]
+expect_status 200 "https://api.example.test:$https_port/api/v1/stores"
 echo 'Failed candidate stopped at the first API replica and was restored; diagnostics preserved'
 
 step 'Manual rollback to the previous release'
 "${controller[@]}" rollback rehearsal
 expect_images "$previous_app"
-[[ "$(api -o /dev/null -w '%{http_code}' -X POST "https://api.example.test:$https_port/api/auth/sign-in/email" \
-  -d "{\"email\":\"deploy@example.test\",\"password\":\"$password\"}")" == 200 ]]
+expect_status 200 -X POST "https://api.example.test:$https_port/api/auth/sign-in/email" \
+  -d "{\"email\":\"deploy@example.test\",\"password\":\"$password\"}"
 
 step 'Exposure and invariants'
 published=$(docker ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}} {{.Ports}}' |
