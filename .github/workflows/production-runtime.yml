@@ -16,7 +16,7 @@ jobs:
   runtime:
     name: Production Images & Configuration
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -51,6 +51,9 @@ jobs:
 
       - name: Rehearse private production topology
         run: bash infra/production/test/smoke-topology.sh orderflow-application:ci orderflow-migrator:ci
+
+      - name: Rehearse deployment, rolling upgrade and rollback
+        run: bash infra/production/test/smoke-deployment.sh orderflow-application:ci orderflow-migrator:ci
 
       - name: Rehearse encrypted logical backup and isolated restore
         env:

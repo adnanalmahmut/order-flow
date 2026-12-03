@@ -1,0 +1,16 @@
+# /etc/orderflow/deploy.conf — root:root 0600. Read by the deployment controller.
+ORDERFLOW_DEPLOY_ENVIRONMENT=production
+ORDERFLOW_DEPLOY_ROOT=/srv/orderflow
+ORDERFLOW_DEPLOY_STATE_DIR=/var/lib/orderflow/deploy
+ORDERFLOW_COMPOSE_ENV_FILE=/etc/orderflow/compose.env
+# Space-separated files relative to infra/production, e.g. "compose.observability.yaml".
+ORDERFLOW_COMPOSE_EXTRA_FILES=
+# "database" on the single-host topology; empty with a separate database host.
+ORDERFLOW_COMPOSE_PROFILES=database
+ORDERFLOW_APP_REPOSITORY=ghcr.io/adnanalmahmut/orderflow-application
+ORDERFLOW_MIGRATOR_REPOSITORY=ghcr.io/adnanalmahmut/orderflow-migrator
+ORDERFLOW_DEPLOY_PUBLIC_HOST=orderflow-api.adnan.works
+ORDERFLOW_DEPLOY_FETCH_SOURCE=true
+ORDERFLOW_DEPLOY_BACKUP_METRICS_FILE=/var/lib/node_exporter/textfile_collector/orderflow_pgbackrest.prom
+ORDERFLOW_DEPLOY_BACKUP_MAX_AGE_SECONDS=93600
+ORDERFLOW_DEPLOY_WAIT_TIMEOUT_SECONDS=120
