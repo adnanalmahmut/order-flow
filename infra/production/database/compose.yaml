@@ -1,0 +1,21 @@
+name: orderflow-database
+
+services:
+  postgres:
+    extends:
+      file: ./compose.base.yaml
+      service: postgres
+    ports:
+      - host_ip: 10.77.0.1
+        target: 5432
+        published: '5432'
+        protocol: tcp
+    volumes:
+      - ./pg_hba.wireguard.conf:/etc/orderflow/pg_hba.conf:ro
+
+volumes:
+  postgres_data:
+
+secrets:
+  postgres_admin_password:
+    file: ${POSTGRES_ADMIN_PASSWORD_FILE:-/etc/orderflow/secrets/postgres_admin_password}

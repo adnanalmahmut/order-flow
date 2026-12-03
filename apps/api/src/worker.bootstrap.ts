@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import type { ConfigType } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { Logger } from 'nestjs-pino';
@@ -15,10 +16,23 @@ export async function bootstrapWorker(): Promise<void> {
   await app.init();
 
   const queueCfg = app.get<ConfigType<typeof queueConfig>>(queueConfig.KEY);
+  const heartbeatFile = process.env.ORDERFLOW_WORKER_HEARTBEAT_FILE;
+  if (heartbeatFile) {
+    await writeFile(heartbeatFile, '', { mode: 0o600 });
+  }
 
   await new Promise<void>((resolve) => {
     let shuttingDown = false;
-    const keepalive = setInterval(() => undefined, 60_000);
+    const keepalive = setInterval(
+      () => {
+        if (heartbeatFile) {
+          void writeFile(heartbeatFile, '', { mode: 0o600 }).catch(() => {
+            logger.warn({ event: 'worker_heartbeat_write_failed' });
+          });
+        }
+      },
+      heartbeatFile ? 5_000 : 60_000,
+    );
 
     const handleSignal = (signal: NodeJS.Signals) => {
       if (shuttingDown) return;
