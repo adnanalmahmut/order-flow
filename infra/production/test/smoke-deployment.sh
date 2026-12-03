@@ -32,9 +32,12 @@ cleanup() {
     rehearsal_compose ps --all >&2 || true
     rehearsal_compose logs --no-color --tail 25 >&2 || true
   fi
+  if [[ "${ORDERFLOW_REHEARSAL_KEEP:-}" == 1 ]]; then
+    echo "Kept rehearsal project $project and $work for inspection" >&2
+    return
+  fi
   [[ ! -f "$work/compose.env" ]] || rehearsal_compose down --timeout 25 >/dev/null 2>&1 || true
   docker rm -f "$registry" >/dev/null 2>&1 || true
-  [[ -z "${lock_holder:-}" ]] || kill "$lock_holder" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -251,19 +254,22 @@ fi
 if "${controller[@]}" deploy rehearsal rolling "${next_app%@*}:candidate" "$next_migrator"; then
   echo 'deployment accepted a mutable tag' >&2; exit 1
 fi
-flock "$work/state/deploy.lock" sleep 30 & lock_holder=$!
-sleep 0.5
-if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator"; then
+# Hold the host lock in this shell; closing the descriptor releases it.
+exec 8> "$work/state/deploy.lock"
+flock 8
+if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator" 8>&-; then
   echo 'concurrent deployment was not serialized' >&2; exit 1
 fi
-kill "$lock_holder"; wait "$lock_holder" 2>/dev/null || true; lock_holder=
+exec 8>&-
 # A migrator already holding the database lock blocks a second migration.
 psql_admin -c 'SELECT pg_advisory_lock(263741245, 944697), pg_sleep(25)' >/dev/null &
 db_lock=$!
 sleep 2
-if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator"; then
+if "${controller[@]}" deploy rehearsal rolling "$next_app" "$next_migrator" 2> "$work/db-lock.log"; then
   echo 'migration ran while another migrator held the lock' >&2; exit 1
 fi
+cat "$work/db-lock.log" >&2
+grep -q 'Another OrderFlow migrator holds the database lock' "$work/db-lock.log"
 wait "$db_lock" || true
 expect_images "$previous_app"
 echo 'Backup gate, identity, digest, deployment lock and migration lock refused unsafe deployments'
