@@ -21,6 +21,10 @@ on:
         description: Migration image digest reference from the same release
         required: true
         type: string
+      release_run:
+        description: ID of the successful Release workflow run that published both images
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -41,9 +45,15 @@ jobs:
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
+      actions: read
       attestations: read
       packages: read
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Validate image references
         env:
           APPLICATION: ${{ inputs.application }}
@@ -68,6 +78,26 @@ jobs:
             gh attestation verify "oci://$ref" --repo "$GITHUB_REPOSITORY" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" >/dev/null
           done
+
+      - name: Verify the release run, manifest and source history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.release_run }}
+          APPLICATION: ${{ inputs.application }}
+          MIGRATOR: ${{ inputs.migrator }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]{1,20}$ ]] || { echo 'release_run must be a run ID' >&2; exit 1; }
+          dir=$(mktemp -d)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > "$dir/run.json"
+          gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --pattern 'release-*' --dir "$dir/evidence"
+          mapfile -t manifests < <(find "$dir/evidence" -name release.json -type f)
+          (( ${#manifests[@]} == 1 )) || { echo 'Expected exactly one release manifest' >&2; exit 1; }
+          # Digest identity from the trusted workflow run; not a build attestation.
+          node infra/production/deploy/verify-release.mjs "$dir/run.json" "${manifests[0]}" \
+            "$GITHUB_REPOSITORY" "$APPLICATION" "$MIGRATOR"
+          revision=$(jq -er .revision "${manifests[0]}")
+          git merge-base --is-ancestor "$revision" origin/main ||
+            { echo "Release revision $revision is not in main history" >&2; exit 1; }
 
       - name: Run the host deployment controller
         env:
