@@ -106,6 +106,8 @@ jobs:
           done
 
       - name: Attest application provenance
+        # GitHub stores attestations only for public or organization-owned repositories.
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-name: ${{ steps.release.outputs.application }}
@@ -113,6 +115,8 @@ jobs:
           push-to-registry: true
 
       - name: Attest migrator provenance
+        # GitHub stores attestations only for public or organization-owned repositories.
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-name: ${{ steps.release.outputs.migrator }}
@@ -120,6 +124,8 @@ jobs:
           push-to-registry: true
 
       - name: Attest application SBOM
+        # GitHub stores attestations only for public or organization-owned repositories.
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e
         with:
           subject-name: ${{ steps.release.outputs.application }}
@@ -128,6 +134,8 @@ jobs:
           push-to-registry: true
 
       - name: Attest migrator SBOM
+        # GitHub stores attestations only for public or organization-owned repositories.
+        if: ${{ !github.event.repository.private }}
         uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e
         with:
           subject-name: ${{ steps.release.outputs.migrator }}
@@ -137,13 +145,15 @@ jobs:
 
       - name: Write release manifest
         env:
+          ATTESTED: ${{ !github.event.repository.private }}
           VERSION: ${{ steps.release.outputs.version }}
           APPLICATION_REF: ${{ steps.build.outputs.application_ref }}
           MIGRATOR_REF: ${{ steps.build.outputs.migrator_ref }}
         run: |
           jq -n --arg version "$VERSION" --arg revision "$GITHUB_SHA" \
             --arg application "$APPLICATION_REF" --arg migrator "$MIGRATOR_REF" \
-            '{version: $version, revision: $revision, application: $application, migrator: $migrator}' \
+            --argjson attested "$ATTESTED" \
+            '{version: $version, revision: $revision, application: $application, migrator: $migrator, attested: $attested}' \
             > "$RUNNER_TEMP/release/release.json"
           {
             echo "### OrderFlow $VERSION"
@@ -151,6 +161,7 @@ jobs:
             echo "- Revision: \`$GITHUB_SHA\`"
             echo "- Application: \`$APPLICATION_REF\`"
             echo "- Migrator: \`$MIGRATOR_REF\`"
+            echo "- GitHub attestations: $ATTESTED"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release evidence

@@ -56,6 +56,9 @@ jobs:
             { echo 'Migrator must be an orderflow-migrator digest' >&2; exit 1; }
 
       - name: Verify build provenance
+        # Private user-owned repositories cannot store attestations; deployments
+        # then rely on the digest references from this repository's release run.
+        if: ${{ !github.event.repository.private }}
         env:
           GH_TOKEN: ${{ github.token }}
           APPLICATION: ${{ inputs.application }}
