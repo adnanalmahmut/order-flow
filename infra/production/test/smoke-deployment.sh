@@ -33,14 +33,14 @@ cleanup() {
     echo "Rehearsal failed (exit $status); recent service state:" >&2
     rehearsal_compose ps --all >&2 || true
     rehearsal_compose logs --no-color --tail 25 >&2 || true
+    # Diagnostics the controller preserved; expected refusals also leave some.
+    local failure
+    for failure in "$work"/state/failures/* "$work"/state.saved/failures/*; do
+      [[ -d "$failure" ]] || continue
+      printf '\n--- controller diagnostics %s\n' "${failure##*/}" >&2
+      tail -n 15 "$failure"/worker-*.log "$failure"/api-*.log >&2 2>/dev/null || true
+    done
   fi
-  # Diagnostics the controller preserved for every failed deployment.
-  local failure
-  for failure in "$work"/state/failures/* "$work"/state.saved/failures/*; do
-    [[ -d "$failure" ]] || continue
-    printf '\n--- controller diagnostics %s\n' "${failure##*/}" >&2
-    tail -n 15 "$failure"/worker-*.log "$failure"/api-*.log >&2 2>/dev/null || true
-  done
   if [[ "${ORDERFLOW_REHEARSAL_KEEP:-}" == 1 ]]; then
     echo "Kept rehearsal project $project and $work for inspection" >&2
     return
@@ -449,6 +449,19 @@ grep -q "rollback-refused candidate=$broken_app" "$work/state/history.log"
 [[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$next_app" ]]
 [[ "$(api -o /dev/null -w '%{http_code}' "https://api.example.test:$https_port/api/health/live" || true)" != 200 ]]
 echo 'APIs and workers stayed stopped; the earlier release was not restarted on the breaking schema'
+
+step 'Consecutive failed deployments keep the application held'
+# M3 is already applied, so nothing is pending: the rollback guard must still
+# refuse to restart the recorded release on the breaking schema.
+refuse 'second failed rolling deployment after a breaking migration' 'ROLLBACK REFUSED' \
+  deploy rehearsal rolling "$broken_app" "$migrator_m123"
+app_stopped
+refuse 'third failed maintenance deployment after a breaking migration' 'ROLLBACK REFUSED' \
+  deploy rehearsal maintenance "$broken_app" "$migrator_m123"
+app_stopped
+[[ "$(grep -c "rollback-refused candidate=$broken_app" "$work/state/history.log")" == 3 ]]
+[[ "$("${controller[@]}" status | sed -n 's/^app=//p')" == "$next_app" ]]
+echo 'APIs and workers stayed stopped after consecutive failed deployments on the breaking schema'
 
 step 'Forward fix with the maintenance strategy'
 "${controller[@]}" deploy rehearsal maintenance "$fix_app" "$migrator_m123"
