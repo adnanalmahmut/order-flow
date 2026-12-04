@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
-import { getStore, StoreView } from '@/features/catalog';
+import { StoreView } from '@/features/catalog';
+import { getStore } from '@/features/catalog/server';
 
 export async function generateMetadata({
   params,

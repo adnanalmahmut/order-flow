@@ -25,7 +25,8 @@ const ItemContext = createContext<{ id: string } | null>(null);
 export function FormField<
   TValues extends FieldValues,
   TName extends FieldPath<TValues>,
->(props: ControllerProps<TValues, TName>) {
+  TTransformed = TValues,
+>(props: ControllerProps<TValues, TName, TTransformed>) {
   return (
     <FieldContext.Provider value={{ name: props.name }}>
       <Controller {...props} />

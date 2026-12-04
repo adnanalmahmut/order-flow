@@ -212,27 +212,27 @@ module.exports = {
       name: 'web-feature-public-surface',
       severity: 'error',
       comment:
-        'Outside a feature, import it only through its index (features/<name>/index.ts).',
+        'Outside a feature, import it only through index.ts (client-safe) or server.ts (server-only).',
       from: {
         path: '^apps/([^/]+)/src/',
         pathNot: ['^apps/[^/]+/src/features/', ...TEST_FILE_OR_DIR],
       },
       to: {
         path: '^apps/$1/src/features/[^/]+/',
-        pathNot: '^apps/$1/src/features/[^/]+/index\\.tsx?$',
+        pathNot: '^apps/$1/src/features/[^/]+/(index|server)\\.tsx?$',
       },
     },
     {
       name: 'web-no-cross-feature-internals',
       severity: 'error',
-      comment: 'Features use each other only through their index.',
+      comment: 'Features use each other only through index.ts or server.ts.',
       from: {
         path: '^apps/([^/]+)/src/features/([^/]+)/',
         pathNot: TEST_FILE_OR_DIR,
       },
       to: {
         path: '^apps/$1/src/features/(?!$2/)[^/]+/',
-        pathNot: '^apps/$1/src/features/[^/]+/index\\.tsx?$',
+        pathNot: '^apps/$1/src/features/[^/]+/(index|server)\\.tsx?$',
       },
     },
     {
