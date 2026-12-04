@@ -13,11 +13,11 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 |---|---|---|---|
 | Docs: plan and staging status | Merged | #57 | `bd1655a` |
 | F0 Backend contract preparation | Merged | #58 | `c84f654` |
-| F1 Workspace, tooling and CI | In review | #61 (replaces #59) | |
-| F2 Design system | In review | #60 | |
-| F3 API client, auth modals, shells | In progress | | |
-| F4-F6 Storefront | Pending | | |
-| F7-F8 Merchant Dashboard | Pending | | |
+| F1 Workspace, tooling and CI | Merged | #61 (replaces #59) | `3764cb9` |
+| F2 Design system | Merged | #60 | `291057c` |
+| F3 API client, auth modals, shells | Merged | #62 | `22b9896` |
+| F4-F6 Storefront | Merged | #63 | `c7fd1db` |
+| F7-F8 Merchant Dashboard | In review | branch `feat/f7-merchant-dashboard` | |
 | F9-F10 Platform Admin | Pending | | |
 | F11-A Local full-stack acceptance | Pending | | |
 | F11-B Cloud deployment | Deferred | | |
@@ -62,8 +62,41 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
   modal after a fast sign-in (now handled once, with the token removed from
   history synchronously); the shop header broke feature layering (caught by
   the architecture check).
+- F4-F6: one storefront PR (catalog, cart, checkout, orders, account), so no
+  stage ships a dead "Checkout" link. Bugs the end-to-end tests found and the
+  PR fixes: Better Auth's client followed `callbackURL` with a full-page
+  redirect after sign-in (sign-in now posts through the API client); the
+  account-menu trigger failed WCAG 2.5.3 Label in Name; streamed metadata left
+  pages briefly without a `<title>` (metadata now resolves before streaming);
+  the cart line was unreadable on phones.
+- Idempotency proven end to end: the browser drops the order response after
+  the API created the order; the explicit retry sends the same
+  `Idempotency-Key` and the customer has exactly one new order.
+- Sandbox payments: `pnpm infra:dev:up` with `--profile payments` runs the
+  existing payment simulator; tests capture through its control API and the
+  storefront sees the order confirm asynchronously.
 - Stacked PRs: deleting a merged base branch closes PRs stacked on it (#59
   was replaced by #61). Retarget dependents before deleting a branch.
+
+- Stack recovery (2026-12-04): F2 was squash-merged; F3 was restacked with
+  `git rebase --onto main <pre-squash F2 commit>` (tree unchanged), retargeted
+  through the REST API (`gh pr edit --base` fails on a deprecated GraphQL
+  field), and its PR reopened so CI runs. GitHub showed F2 as conflicting
+  although it merged cleanly; closing and reopening the PR recomputed it.
+- F7-F8 findings: the stock-decrease message mapped
+  `INVENTORY_INSUFFICIENT_STOCK`, which checkout always converts to
+  `CHECKOUT_INSUFFICIENT_STOCK`; adjustments fail with
+  `INVENTORY_ADJUSTMENT_CONFLICT` (below reserved or above the maximum), now
+  mapped. The store profile inputs switched from uncontrolled to controlled
+  when the store loaded (React console error), now fixed and guarded by an
+  end-to-end console check.
+- F7-F8 evidence: 9 merchant end-to-end tests against the real API, including
+  reject, reapply, approve, owner workspace, store publish visible on the
+  storefront; admin and member roles with the API refusing hidden actions
+  (403); an adjustment whose response is dropped is retried with the same
+  `operationId` and applied once; cross-tenant denial (UI and API 403).
+  Members are added through Better Auth invitations accepted over the API,
+  since invitation emails are not delivered.
 
 ## Capability gaps
 
@@ -71,4 +104,6 @@ Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
 ## Next step
 
-Merge F1 (#61), F2 (#60) and F3, then the storefront (F4-F6).
+Merge the Merchant Dashboard PR, then the backend fix #64 (platform admins
+cannot act on super admins), then F9-F10 (Platform Admin, branch
+`feat/f9-platform-admin`).

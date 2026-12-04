@@ -171,4 +171,10 @@ pnpm web:edge                      # Caddy HTTPS edge on :8443 (local CA)
 
 Copy each `apps/<app>/.env.example` to `.env.local`. The edge uses Caddy's own certificate authority; trust it once with `docker compose -f infra/compose/compose.web.yaml exec edge caddy trust`, or accept the warning. Grafana's local port 3000 stays free.
 
+**Demo data.** `pnpm dev:seed` creates, through the real API, a platform administrator, two merchants with active stores, eight products with stock and a customer (password `OrderFlow-Demo-2026`; accounts `admin@`, `north@`, `harbor@`, `customer@orderflow.test`). Accounts are verified through the captured email links in `apps/api/var/mail`; the only direct database statement promotes the first administrator, which the API cannot do. Re-running it is safe.
+
+**Sandbox payments.** Start the payment simulator with `docker compose --env-file infra/compose/.env.development -f infra/compose/compose.yaml --profile payments up -d payment-sim` and set `PAYMENTS_PROVIDER=simulated` and `PAYMENTS_SIMULATED_URL=http://localhost:4195` in `apps/api/.env`. Payments stay pending until captured through the simulator's control API (`POST /control/intents/capture-by-correlation` with `{ "checkoutId": "…" }`), exactly as a provider would confirm them.
+
+**End-to-end tests.** With the API, worker, three apps, edge, seed and simulator running: `pnpm test:web-e2e`. A fast run renders many pages from one address; for local runs set `THROTTLE_LIMIT=1000` in `apps/api/.env` (Better Auth's own limits stay on and are tested).
+
 Checks: `pnpm test:scripts`, `pnpm frontend:check`, `pnpm architecture:check` (see AGENTS.md).

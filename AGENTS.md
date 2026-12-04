@@ -30,7 +30,7 @@ Instructions for AI coding assistants working in the `order-flow` repository.
    - If HTTP routes, schemas, or auth metadata change, regenerate `apps/api/openapi.json` via `pnpm export:openapi`.
 4. **Frontend Architecture:**
    - Applications never import each other. `packages/ui` never imports `api-client`, `authz-policy`, Next.js, TanStack Query or Better Auth; `packages/api-client` never imports `ui`. Enforced by `pnpm architecture:check`.
-   - Organize each app by business feature: `src/features/<name>/{views,components,hooks,api,schemas,utils}` plus `index.ts`. Create only the folders a feature needs. Outside a feature, import it only through its `index.ts`; app-wide `src/components` and `src/lib` never import features.
+   - Organize each app by business feature: `src/features/<name>/{views,components,hooks,api,schemas,utils}` plus `index.ts`. Create only the folders a feature needs. Outside a feature, import it only through `index.ts` (client-safe) or `server.ts` (server-only reads); app-wide `src/components` and `src/lib` never import features.
    - Route files under `src/app/` stay thin: params, metadata, layouts, loading/error boundaries and server-side orchestration. Feature rendering lives in feature views.
    - Prefer Server Components; add `'use client'` only where interaction needs it. Avoid god components, giant files, duplicated API calls, global state without need, effect-driven data flow and `any`.
 5. **Frontend Security & Data Rules:**
