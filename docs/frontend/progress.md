@@ -18,8 +18,8 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | F3 API client, auth modals, shells | Merged | #62 | `22b9896` |
 | F4-F6 Storefront | Merged | #63 | `c7fd1db` |
 | F7-F8 Merchant Dashboard | Merged | #65 | `86e399f` |
-| Backend: platform admins cannot act on super admins | In review | #64 | |
-| F9-F10 Platform Admin | In progress | branch `feat/f9-platform-admin` | |
+| Backend: platform admins cannot act on super admins | Merged | #64 | `b5e0004` |
+| F9-F10 Platform Admin | In review | branch `feat/f9-platform-admin` | |
 | F11-A Local full-stack acceptance | Pending | | |
 | F11-B Cloud deployment | Deferred | | |
 
@@ -121,6 +121,7 @@ Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
 ## Next step
 
-Merge #64 once its refreshed CI passes, rebase `feat/f9-platform-admin` on
-main, rebuild and restart the local API, run `e2e/admin.spec.ts`, then open
-the F9-F10 PR. Then F11-A.
+Merge the F9-F10 PR, then F11-A (local full-stack acceptance).
+
+Latest full web end-to-end run (API with #64, worker, three apps, edge,
+simulator): 29 passed (7 admin, 7 auth, 8 merchant, 7 storefront).
