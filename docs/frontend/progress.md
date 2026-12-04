@@ -19,8 +19,8 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | F4-F6 Storefront | Merged | #63 | `c7fd1db` |
 | F7-F8 Merchant Dashboard | Merged | #65 | `86e399f` |
 | Backend: platform admins cannot act on super admins | Merged | #64 | `b5e0004` |
-| F9-F10 Platform Admin | In review | branch `feat/f9-platform-admin` | |
-| F11-A Local full-stack acceptance | Pending | | |
+| F9-F10 Platform Admin | Merged | #66 | `f77e108` |
+| F11-A Local full-stack acceptance | In review | branch `feat/f11a-local-acceptance` | |
 | F11-B Cloud deployment | Deferred | | |
 
 ## Decisions
@@ -119,9 +119,57 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 
 Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
+## F11-A acceptance evidence (2026-12-04)
+
+Stack: API and worker built from `main` (including #64), PostgreSQL 17,
+Redis 8, local captured email, payment simulator, Caddy HTTPS edge, and the
+three applications from **production builds** (`pnpm frontend:build &&
+pnpm web:start`).
+
+- `pnpm test:web-e2e`: 32 tests (3 acceptance, 7 admin, 7 auth, 8 merchant,
+  7 storefront). Final run: 31 passed; the one failure was a console 429 from
+  the sign-in helper deliberately waiting out Better Auth's rate limit,
+  now excluded narrowly. That test passed on rerun.
+- `e2e/acceptance.spec.ts`: modal registration and emailed verification,
+  merchant application, admin approval, workspace, store publishing, product
+  creation and stock, public discovery by a new customer, a cross-store cart,
+  checkout, sandbox payment confirmed by the provider, stock reserved while
+  pending (5 on hand, 2 reserved) and consumed after confirmation (3 on hand,
+  0 reserved), the merchant's part of the order, and the admin order and
+  payment (captured, applied). Merchant, admin and customer each run in
+  their own browser context. No script, hydration or 5xx errors, no failed
+  requests. The only 4xx responses are the API's 404s for "no application
+  yet" and "no payment started yet". Also: host-only `__Host-` cookies
+  (HttpOnly, Secure, invisible to `document.cookie`) not shared across
+  hosts, no previous tenant's data after switching accounts in one tab, and
+  keyboard-only navigation with focus moving into and back from the modal.
+- Existing suites cover CSRF (foreign `Origin` refused), spoofed
+  `X-Forwarded-For`, checkout and stock-adjustment idempotency on explicit
+  retry, cross-tenant and cross-customer denial, and role restrictions.
+- Repository checklist: format, typecheck, lint, architecture, `db:check`,
+  build, unit (490), OpenAPI sync, `audit --prod`, `test:scripts` and
+  `frontend:check` pass. Backend integration (139) and e2e (81) pass when run
+  without the demo `apps/api/.env` (see the development guide; CI has none).
+- Local performance (production builds, no throttling, warm cache): LCP
+  60-276 ms, CLS at most 0.027, TTFB at most 64 ms across storefront home,
+  listing, search, product and stores; merchant overview and products; admin
+  overview and payments.
+- Screens at 1280, 820 and 390 px in light and dark themes for the merchant
+  and admin applications: no console errors and no horizontal page overflow.
+
+## Deferred: F11-B cloud deployment
+
+Not started, by decision. Requirements carried from
+[staging-status.md](../production/staging-status.md): fix the v0.9.4
+rollback defect and rehearse deploy and rollback; complete t3.small
+acceptance (rolling deployment, full backup and verify, memory under load);
+frontend images and release pipeline, Caddy hosts, `TRUSTED_ORIGINS` and the
+trusted production proxy addresses; R2 off-site and encrypted logical
+backups; Grafana Cloud export; real email delivery; AWS Budgets alerts;
+Stripe test-mode card entry once credentials exist. The staging EC2 instance
+stays stopped.
+
 ## Next step
 
-Merge the F9-F10 PR, then F11-A (local full-stack acceptance).
-
-Latest full web end-to-end run (API with #64, worker, three apps, edge,
-simulator): 29 passed (7 admin, 7 auth, 8 merchant, 7 storefront).
+Merge the F11-A PR. All F0-F11-A stages are then complete; F11-B waits for
+an explicit decision to resume cloud work.
