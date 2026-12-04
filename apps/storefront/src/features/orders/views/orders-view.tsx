@@ -9,6 +9,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { EmptyState, ErrorState } from '@repo/ui/components/states';
 import { FilterPills } from '@repo/ui/components/filter-pills';
 import { Container, Section } from '@repo/ui/layout/container';
+import { PageBand } from '@repo/ui/layout/page-band';
 import { Lock, Receipt } from 'lucide-react';
 import type { Route } from 'next';
 import Link from 'next/link';
@@ -114,17 +115,21 @@ export function OrdersView() {
   }
 
   return (
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-6">
-        <h1 className="text-h2 font-semibold tracking-tight">Your orders</h1>
+    <>
+      <PageBand
+        title="Your orders"
+        description="Every order you placed, newest first."
+      >
         <FilterPills
           label="Filter orders by status"
           options={FILTERS}
           value={filter}
           onChange={setFilter}
         />
-        {body}
-      </Container>
-    </Section>
+      </PageBand>
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-6">{body}</Container>
+      </Section>
+    </>
   );
 }

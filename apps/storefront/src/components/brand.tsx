@@ -1,19 +1,11 @@
+import { Logo } from '@repo/ui/components/logo';
 import Link from 'next/link';
 
-/** OrderFlow mark: KAF blue with the yellow accent. */
-export function Brand() {
+/** The OrderFlow logo linking home (KAF ui/Logo.tsx placement). */
+export function Brand({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
   return (
-    <Link
-      href="/"
-      className="flex items-center gap-2 rounded-full text-base font-semibold tracking-tight text-foreground"
-    >
-      <span
-        aria-hidden="true"
-        className="flex size-8 items-center justify-center rounded-full bg-brand text-xs font-bold text-brand-foreground"
-      >
-        OF
-      </span>
-      OrderFlow
+    <Link href="/" className="inline-block flex-none rounded-xs">
+      <Logo size={size} alt="OrderFlow home" />
     </Link>
   );
 }

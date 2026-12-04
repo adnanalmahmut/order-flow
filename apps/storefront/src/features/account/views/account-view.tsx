@@ -4,6 +4,7 @@ import { useAuth } from '@repo/api-client/auth-controller';
 import { Button } from '@repo/ui/components/button';
 import { EmptyState } from '@repo/ui/components/states';
 import { Container, Section } from '@repo/ui/layout/container';
+import { PageBand } from '@repo/ui/layout/page-band';
 import { Lock } from 'lucide-react';
 import Link from 'next/link';
 
@@ -14,16 +15,20 @@ import { SessionsCard } from '../components/sessions-card';
 export function AccountView() {
   const auth = useAuth();
   return (
+    <>
+    <PageBand
+      title="Account"
+      description="Your profile, password and signed-in devices."
+      actions={
+        auth.session ? (
+          <Button asChild variant="outline" arrow>
+            <Link href="/account/orders">Your orders</Link>
+          </Button>
+        ) : null
+      }
+    />
     <Section spacing="compact">
       <Container size="reading" className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <h1 className="text-h2 font-semibold tracking-tight">Account</h1>
-          {auth.session ? (
-            <Button asChild variant="outline" size="sm">
-              <Link href="/account/orders">Your orders</Link>
-            </Button>
-          ) : null}
-        </div>
         {auth.session ? (
           <>
             <ProfileCard
@@ -46,5 +51,6 @@ export function AccountView() {
         )}
       </Container>
     </Section>
+    </>
   );
 }

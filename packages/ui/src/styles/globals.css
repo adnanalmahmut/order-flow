@@ -21,6 +21,9 @@
   --color-primary: var(--primary);
   --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-fill: var(--primary-fill);
+  --color-primary-fill-hover: var(--primary-fill-hover);
+  --color-primary-fill-foreground: var(--primary-fill-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -59,6 +62,15 @@
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-active: var(--sidebar-active);
   --color-sidebar-active-foreground: var(--sidebar-active-foreground);
+  --color-surface-glass: var(--surface-glass);
+  --color-loop-light: var(--loop-light);
+  --color-loop-hero: var(--loop-hero);
+  --color-loop-hero-soft: var(--loop-hero-soft);
+  --color-loop-blue: var(--loop-blue);
+  --color-loop-panel: var(--loop-panel);
+  --color-brand-ice: var(--brand-ice);
+  --color-on-brand: var(--on-brand);
+  --color-on-brand-muted: var(--on-brand-muted);
 
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
@@ -231,4 +243,178 @@
   to {
     height: 0;
   }
+}
+
+
+/* KAF storefront surfaces and motion (KAF globals.css). */
+@layer components {
+  /* Hero band: soft blue glow over a vertical wash; it reaches under the
+     transparent header (`-mt-nav pt-nav` on the band). */
+  .hero-band {
+    background:
+      radial-gradient(
+        circle at 12% 88%,
+        var(--hero-glow) 0%,
+        transparent 48%
+      ),
+      linear-gradient(180deg, var(--hero-top) 0%, var(--hero-bottom) 100%);
+  }
+
+  .decor-bounds {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .loop path {
+    --loop-len: 2560;
+    stroke-dasharray: var(--loop-len);
+    stroke-dashoffset: var(--loop-len);
+    animation: draw-loop 1.85s var(--ease-smooth) both;
+  }
+  .loop-hero path {
+    --loop-len: 1800;
+    animation-delay: 0.15s;
+  }
+
+  .header-glass {
+    animation: nav-in 0.25s ease;
+  }
+
+  /* Ticker: yellow edges around a blue band, scrolling toward the inline start. */
+  .ticker-shell::before,
+  .ticker-shell::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0;
+    height: 8px;
+    background: var(--highlight);
+    z-index: 1;
+  }
+  .ticker-shell::before {
+    top: 0;
+    clip-path: polygon(0 0, 100% 0, 100% 30%, 0 100%);
+  }
+  .ticker-shell::after {
+    bottom: 0;
+    clip-path: polygon(0 0, 100% 40%, 100% 100%, 0 100%);
+  }
+  .ticker-track {
+    animation: marquee 39s linear infinite;
+  }
+  .ticker:hover .ticker-track,
+  .ticker:focus-within .ticker-track {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes draw-loop {
+  0% {
+    stroke-dashoffset: var(--loop-len);
+    opacity: 0;
+  }
+  3% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+@keyframes nav-in {
+  from {
+    opacity: 0.85;
+    transform: translateY(-6px);
+  }
+}
+@keyframes marquee {
+  to {
+    transform: translateX(-33.333%);
+  }
+}
+
+/*
+ * KAF concentric pill call to action (KAF globals.css `.btn:has(.btn-arrow)`):
+ * a round accent capsule at the inline end that widens behind the label on
+ * hover and keyboard focus. Colors come from the variant. Unlayered on
+ * purpose: it must override the variant's padding and color utilities.
+ */
+.btn-cta {
+  --cta-pad: 4px;
+  --cta-size: 30px;
+  --cta-capsule: var(--highlight);
+  --cta-arrow-color: var(--brand);
+  --cta-label: var(--brand-foreground);
+  --cta-label-hover: var(--brand);
+  position: relative;
+  isolation: isolate;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding-inline-end: var(--cta-pad);
+  background: var(--brand);
+  border: 1.5px solid var(--brand);
+  color: var(--cta-label);
+  font-weight: 700;
+}
+.btn-cta:hover {
+  filter: none;
+}
+.btn-cta::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--cta-pad);
+  inset-inline-end: var(--cta-pad);
+  width: var(--cta-size);
+  border-radius: 9999px;
+  background: var(--cta-capsule);
+  z-index: 0;
+  transition: width 0.36s var(--ease-smooth);
+}
+.btn-cta-sm {
+  --cta-pad: 3px;
+  --cta-size: 24px;
+}
+.btn-cta-lg {
+  --cta-size: 38px;
+}
+.btn-cta > * {
+  position: relative;
+  z-index: 1;
+}
+.btn-cta [data-slot='cta-label'] {
+  padding-inline-start: 2px;
+  transition: color var(--duration-base) ease;
+}
+.btn-cta .btn-arrow {
+  display: grid;
+  place-items: center;
+  width: var(--cta-size);
+  height: var(--cta-size);
+  color: var(--cta-arrow-color);
+}
+.btn-cta:hover::before,
+.btn-cta:focus-visible::before {
+  width: calc(100% - 2 * var(--cta-pad));
+}
+.btn-cta:hover [data-slot='cta-label'],
+.btn-cta:focus-visible [data-slot='cta-label'] {
+  color: var(--cta-label-hover);
+}
+.btn-cta.bg-highlight {
+  --cta-capsule: var(--brand);
+  --cta-arrow-color: var(--highlight);
+  --cta-label: var(--brand);
+  --cta-label-hover: var(--highlight);
+  background: var(--highlight);
+  border-color: var(--highlight);
+}
+.btn-cta.bg-transparent {
+  --cta-label: var(--brand);
+  background: transparent;
+}
+.dark .btn-cta.bg-transparent {
+  --cta-label: var(--kaf-blue-200);
+  border-color: var(--kaf-blue-400);
 }
