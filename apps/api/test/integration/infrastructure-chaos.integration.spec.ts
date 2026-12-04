@@ -985,21 +985,49 @@ describe('Infrastructure & distributed chaos verification (Stage 02)', () => {
         },
       ]);
 
-      await waitUntil(
-        async () => {
-          const [p] = await db
-            .select()
-            .from(outboxDeliveries)
-            .where(eq(outboxDeliveries.id, poisonDelId));
-          const [h] = await db
-            .select()
-            .from(outboxDeliveries)
-            .where(eq(outboxDeliveries.id, healthyDelId));
-          return p?.state === 'dead_lettered' && h?.state === 'completed';
-        },
-        15_000,
-        'poison dead-lettered while healthy delivery completes',
-      );
+      const readDelivery = async (id: string) => {
+        const [row] = await db
+          .select()
+          .from(outboxDeliveries)
+          .where(eq(outboxDeliveries.id, id));
+        return row;
+      };
+      try {
+        await waitUntil(
+          async () => {
+            const p = await readDelivery(poisonDelId);
+            const h = await readDelivery(healthyDelId);
+            return p?.state === 'dead_lettered' && h?.state === 'completed';
+          },
+          15_000,
+          'poison dead-lettered while healthy delivery completes',
+        );
+      } catch (error) {
+        // Keep the final delivery state, so a timeout says where each
+        // delivery stopped (claim, dispatch, processing or retry backoff).
+        const formatDelivery = (
+          row: Awaited<ReturnType<typeof readDelivery>>,
+        ) =>
+          row
+            ? JSON.stringify({
+                state: row.state,
+                generation: row.generation,
+                dispatchAttempts: row.dispatchAttempts,
+                processAttempts: row.processAttempts,
+                lastErrorCode: row.lastErrorCode,
+                nextAttemptAt: row.nextAttemptAt,
+                leaseUntil: row.leaseUntil,
+              })
+            : 'missing';
+        const [p, h] = await Promise.all([
+          readDelivery(poisonDelId),
+          readDelivery(healthyDelId),
+        ]);
+        throw new Error(
+          `${(error as Error).message}\npoison: ${formatDelivery(p)}\nhealthy: ${formatDelivery(h)}`,
+          { cause: error },
+        );
+      }
 
       // Dead-lettered delivery for a payment already in review_required with exhausted op must NOT reset review or attemptCount.
       const { customerId: revCustomerId, checkoutId: chkReview } =
