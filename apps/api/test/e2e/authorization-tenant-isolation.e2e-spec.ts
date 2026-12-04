@@ -529,6 +529,108 @@ describe('Authorization Tenant Isolation (E2E)', () => {
       expect(stored?.role).toBe('admin');
     });
 
+    describe('super administrator protection', () => {
+      let superAdmin: SignedInUser;
+      let customer: SignedInUser;
+
+      beforeAll(async () => {
+        const credentials = {
+          name: 'Protected Super Admin',
+          email: 'sec-super-admin@example.com',
+          password: 'Password123!',
+        };
+        superAdmin = await signUp(app, credentials);
+        await setGlobalRole(db, superAdmin.userId, 'super_admin');
+        superAdmin = {
+          ...superAdmin,
+          cookies: await signIn(app, credentials),
+        };
+        customer = await signUp(app, {
+          name: 'Bannable Customer',
+          email: 'sec-bannable-customer@example.com',
+          password: 'Password123!',
+        });
+      });
+
+      const adminCall = (path: string, cookies: string[], body: object) =>
+        request(app.getHttpServer())
+          .post(`/api/auth/admin/${path}`)
+          .set('Origin', TRUSTED_ORIGIN)
+          .set('Cookie', cookies)
+          .send(body);
+
+      it('rejects a platform admin acting on a super_admin with 403', async () => {
+        for (const [path, body] of [
+          ['ban-user', { userId: superAdmin.userId }],
+          ['unban-user', { userId: superAdmin.userId }],
+          ['update-user', { userId: superAdmin.userId, data: { name: 'x' } }],
+          ['revoke-user-sessions', { userId: superAdmin.userId }],
+        ] as const) {
+          const response = await adminCall(path, platformAdmin.cookies, body);
+          expect(response.status, path).toBe(403);
+          expect(response.body.code, path).toBe('SUPER_ADMIN_PROTECTED');
+        }
+
+        const [stored] = await db
+          .select({ banned: user.banned, name: user.name })
+          .from(user)
+          .where(eq(user.id, superAdmin.userId));
+        expect(stored).toEqual({
+          banned: false,
+          name: 'Protected Super Admin',
+        });
+        // The super_admin's session survived the revoke attempt.
+        await request(app.getHttpServer())
+          .get('/api/auth/admin/list-users')
+          .set('Cookie', superAdmin.cookies)
+          .expect(200);
+      });
+
+      it('lets a platform admin ban and unban a regular user', async () => {
+        await adminCall('ban-user', platformAdmin.cookies, {
+          userId: customer.userId,
+          banReason: 'Chargeback abuse',
+        }).expect(200);
+        const [banned] = await db
+          .select({ banned: user.banned })
+          .from(user)
+          .where(eq(user.id, customer.userId));
+        expect(banned?.banned).toBe(true);
+
+        await adminCall('unban-user', platformAdmin.cookies, {
+          userId: customer.userId,
+        }).expect(200);
+        const [unbanned] = await db
+          .select({ banned: user.banned })
+          .from(user)
+          .where(eq(user.id, customer.userId));
+        expect(unbanned?.banned).toBe(false);
+      });
+
+      it('lets a super_admin manage a platform admin but not change their own role', async () => {
+        await adminCall('set-role', superAdmin.cookies, {
+          userId: customer.userId,
+          role: 'admin',
+        }).expect(200);
+        await adminCall('set-role', superAdmin.cookies, {
+          userId: customer.userId,
+          role: 'user',
+        }).expect(200);
+
+        const self = await adminCall('set-role', superAdmin.cookies, {
+          userId: superAdmin.userId,
+          role: 'user',
+        });
+        expect(self.status).toBe(403);
+        expect(self.body.code).toBe('YOU_CANNOT_CHANGE_YOUR_OWN_ROLE');
+        const [stored] = await db
+          .select({ role: user.role })
+          .from(user)
+          .where(eq(user.id, superAdmin.userId));
+        expect(stored?.role).toBe('super_admin');
+      });
+    });
+
     it('rejects organization admin self-promotion to owner with 403', async () => {
       await request(app.getHttpServer())
         .post('/api/auth/organization/update-member-role')
