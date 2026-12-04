@@ -51,6 +51,25 @@ services:
       retries: 10
       start_period: 5s
 
+  # Sandbox payment provider for local development (opt in: --profile payments,
+  # with PAYMENTS_PROVIDER=simulated and PAYMENTS_SIMULATED_URL=http://localhost:4195
+  # in apps/api/.env). Payments are captured only through its control API.
+  payment-sim:
+    profiles: ['payments']
+    image: node:26.13.1-alpine
+    restart: unless-stopped
+    working_dir: /sim
+    command: ['node', 'server.mjs']
+    environment:
+      SIM_HOST: 0.0.0.0
+      SIM_PORT: 4195
+      SIM_IDENTITY: orderflow-dev-sim
+      SIM_SCOPE: sim_default
+    ports:
+      - '127.0.0.1:${PAYMENT_SIM_PORT:-4195}:4195'
+    volumes:
+      - ../performance/simulator:/sim:ro
+
 volumes:
   postgres-data:
   redis-data:

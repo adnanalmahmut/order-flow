@@ -86,7 +86,8 @@
     "frontend:test:browser": "pnpm --filter @repo/ui test:browser",
     "api-client:generate": "pnpm --filter @repo/api-client generate",
     "api-client:check": "pnpm api-client:generate && git diff --exit-code -- packages/api-client/src/generated && test -z \"$(git status --porcelain -- packages/api-client/src/generated)\"",
-    "test:web-e2e": "playwright test"
+    "test:web-e2e": "playwright test",
+    "dev:seed": "node scripts/dev-seed.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",

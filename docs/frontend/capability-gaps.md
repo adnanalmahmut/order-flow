@@ -29,4 +29,7 @@ any. Adding a capability is a backend product decision, not frontend work.
 | Admin | Search on admin lists | Status filters only, where the API supports them |
 | Admin | Two-factor authentication | Not available; impersonation and user removal are deliberately excluded from the UI |
 | Lists | Meaningful ordering | Stores, products, categories and applications come back in a stable but arbitrary order (`id DESC` over random UUIDs). Pagination is correct; the UI does not label lists as newest-first |
-| Payments | Stripe publishable key from the API | The storefront reads a test-mode key from its own environment |
+| Storefront | Store lookup by id | Products carry only `storeId`; store names come from one request for the first 100 active stores. Beyond 100 stores, product cards omit the store name |
+| Storefront | Search stemming | Search matches whole words (`simple` text search): "pen" finds "Pen Set", "pens" does not |
+| Payments | Card entry for Stripe test mode | Not implemented: verifying Stripe Elements needs Stripe test credentials, which are unavailable. The storefront supports the disabled provider (explained, never faked) and the simulated sandbox (confirmed asynchronously by the provider) |
+| Payments | Stripe publishable key from the API | Not needed until card entry is implemented |

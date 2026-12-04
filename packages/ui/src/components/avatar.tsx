@@ -14,19 +14,25 @@ function initials(name: string): string {
   );
 }
 
-/** A person or store mark; the name is the accessible label. */
+/**
+ * A person or store mark. The name is its accessible label, unless
+ * `decorative` (inside a control that already names the person).
+ */
 export function Avatar({
   name,
   src,
   className,
+  decorative = false,
 }: {
   name: string;
   src?: string | null;
   className?: string;
+  decorative?: boolean;
 }) {
   return (
     <AvatarPrimitive.Root
       data-slot="avatar"
+      aria-hidden={decorative || undefined}
       className={cn(
         'relative flex size-9 shrink-0 overflow-hidden rounded-full',
         className,
@@ -35,13 +41,13 @@ export function Avatar({
       {src ? (
         <AvatarPrimitive.Image
           src={src}
-          alt={name}
+          alt={decorative ? '' : name}
           className="aspect-square size-full object-cover"
         />
       ) : null}
       <AvatarPrimitive.Fallback
-        role="img"
-        aria-label={name}
+        role={decorative ? undefined : 'img'}
+        aria-label={decorative ? undefined : name}
         className="flex size-full items-center justify-center bg-secondary text-xs font-semibold text-secondary-foreground"
       >
         {initials(name)}
