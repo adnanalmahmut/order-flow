@@ -20,7 +20,7 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | F7-F8 Merchant Dashboard | Merged | #65 | `86e399f` |
 | Backend: platform admins cannot act on super admins | Merged | #64 | `b5e0004` |
 | F9-F10 Platform Admin | Merged | #66 | `f77e108` |
-| F11-A Local full-stack acceptance | In review | branch `feat/f11a-local-acceptance` | |
+| F11-A Local full-stack acceptance | Merged | #67 | `44b3f51` |
 | F11-B Cloud deployment | Deferred | | |
 
 ## Decisions
@@ -171,5 +171,5 @@ stays stopped.
 
 ## Next step
 
-Merge the F11-A PR. All F0-F11-A stages are then complete; F11-B waits for
-an explicit decision to resume cloud work.
+F0-F11-A are merged. F11-B (cloud deployment) waits for an explicit decision
+to resume cloud work; start from "Deferred: F11-B cloud deployment" above.
