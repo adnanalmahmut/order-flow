@@ -301,6 +301,8 @@ test('an administrator bans and unbans a user', async ({ browser, page }) => {
     .fill(email);
   await page
     .getByRole('table', { name: 'Users' })
+    .getByRole('row')
+    .filter({ hasText: email })
     .getByRole('link', { name: 'Bo Bannable' })
     .click();
   await expect(
@@ -349,6 +351,8 @@ test('only a super admin changes roles, and an admin cannot act on a super admin
     .fill(email);
   await page
     .getByRole('table', { name: 'Users' })
+    .getByRole('row')
+    .filter({ hasText: email })
     .getByRole('link', { name: 'Nia Newadmin' })
     .click();
   await page.getByRole('combobox', { name: 'Role' }).click();
