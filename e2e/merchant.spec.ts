@@ -36,7 +36,7 @@ async function organizationOf(
   return id;
 }
 
-test('an owner manages a product from draft to stocked and published', async ({
+test('an owner takes a product from draft through stock, publishing, editing and archiving', async ({
   page,
 }) => {
   await signInMerchant(page, 'north@orderflow.test');
@@ -109,6 +109,33 @@ test('an owner manages a product from draft to stocked and published', async ({
   ).toBeVisible();
   // The rejected decrease left stock and history unchanged.
   await expect(page.getByRole('cell', { name: '-50' })).toHaveCount(0);
+
+  // Edit the live product, then archive it; shoppers follow each change.
+  const publicPrice = () =>
+    page.evaluate(
+      (id) =>
+        fetch(`/api/v1/products/${id}`).then((r) =>
+          r.ok
+            ? r.json().then((p: { priceMinor: number }) => p.priceMinor)
+            : r.status,
+        ),
+      productId,
+    );
+  await page.goto(
+    page.url().replace(/\/inventory\/.*/, `/products/${productId}`),
+  );
+  await page.getByLabel('Price (USD)').fill('16.00');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Product saved')).toBeVisible();
+  expect(await publicPrice()).toBe(1600);
+  await page.getByRole('button', { name: 'Archive product' }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Archive' })
+    .click();
+  await expect(page.getByText('Product archived')).toBeVisible();
+  await expect(page.getByText('Archived products are hidden')).toBeVisible();
+  expect(await publicPrice()).toBe(404);
 });
 
 test('merchant orders show the store part of customer orders', async ({
@@ -265,19 +292,24 @@ test('a rejected applicant reapplies, is approved and publishes the new store', 
 
   // Shoppers can now open the store page.
   const organizationId = new URL(page.url()).pathname.split('/')[2]!;
-  const slug = await page.evaluate(
+  const store = await page.evaluate(
     (id) =>
-      fetch(`/api/v1/organizations/${id}/store`)
-        .then((r) => r.json() as Promise<{ slug: string }>)
-        .then((s) => s.slug),
+      fetch(`/api/v1/organizations/${id}/store`).then(
+        (r) => r.json() as Promise<{ id: string; slug: string }>,
+      ),
     organizationId,
   );
   const shopper = await browser.newPage({ ignoreHTTPSErrors: true });
-  await shopper.goto(`${SHOP}/stores/${slug}`);
+  await shopper.goto(`${SHOP}/stores/${store.slug}`);
   await expect(
     shopper.getByRole('heading', { level: 1, name: storeName }),
   ).toBeVisible();
   await shopper.close();
+
+  // Keep repeated runs from filling the public store list.
+  const cleanup = await apiSession(browser, ADMIN, 'admin@orderflow.test');
+  await cleanup.ok('POST', `/api/v1/admin/stores/${store.id}/suspend`, {});
+  await cleanup.close();
 });
 
 test('admins and members see only what their role allows, and the API agrees', async ({

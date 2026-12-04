@@ -64,8 +64,10 @@ export async function apiSession(
       password,
     });
     if (signIn.status === 200) break;
-    if (signIn.status !== 429 || attempt === 3)
+    if (signIn.status !== 429 || attempt === 3) {
+      await context.close();
       throw new Error(`Sign-in for ${email} failed: ${signIn.status}`);
+    }
     await page.waitForTimeout(11_000);
   }
   return { call, ok, close: () => context.close() };
