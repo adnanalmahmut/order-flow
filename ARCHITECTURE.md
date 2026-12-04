@@ -1,6 +1,6 @@
 # OrderFlow Architecture
 
-OrderFlow is a NestJS 12 modular monolith designed to keep multi-store commerce modules decoupled inside a single deployable backend (`@app/api`), backed by shared policy packages under `packages/`.
+OrderFlow is a NestJS 12 modular monolith designed to keep multi-store commerce modules decoupled inside a single deployable backend (`@app/api`), backed by shared policy packages under `packages/`. Three independently deployed Next.js applications (storefront, merchant dashboard, platform admin) are its clients; see section 9.
 
 ## 1. Repository Layout
 
@@ -22,8 +22,14 @@ order-flow/
 │       │   ├── worker.main.ts     # Worker entrypoint (starts telemetry, then loads worker.bootstrap)
 │       │   └── messaging.cli.ts   # One-shot worker:status and outbox DLQ CLI
 │       └── test/                  # Integration tests, E2E tests, Testcontainers fixtures
+│   ├── storefront/                # Next.js App Router storefront (@app/storefront)
+│   ├── merchant/                  # Next.js App Router merchant dashboard (@app/merchant)
+│   └── admin/                     # Next.js App Router platform admin (@app/admin)
 ├── packages/
-│   └── authz-policy/              # Shared RBAC permission statements and roles (@repo/authz-policy)
+│   ├── authz-policy/              # Shared RBAC permission statements and roles (@repo/authz-policy)
+│   ├── ui/                        # KAF-derived design system and Storybook (@repo/ui)
+│   └── api-client/                # Orval-generated client, same-origin proxy and transport, Better Auth client (@repo/api-client)
+├── e2e/                           # Playwright suites against the real local stack
 ├── docs/                          # Development guide, roadmap, and ADRs
 ├── .dependency-cruiser.cjs        # Automated module boundary enforcement
 └── .github/workflows/ci.yml       # Quality, security, contract, architecture, and test gates
@@ -98,3 +104,12 @@ HTTP Request
 - **Separated Redis failure domains & proxy semantics:** `infra/compose/compose.reliability.yaml` (`PERF_RELIABILITY=true`) splits queue transport (`QUEUE_REDIS_URL` / `perf-queue-redis`) from security/throttling state (`REDIS_URL` / `perf-redis`) and backs the simulated gateway with durable `SIM_STATE_FILE` state. Nginx keeps `proxy_next_upstream off`, `proxy_connect_timeout 2s`, and upstream `keepalive_timeout 50s` so unsafe mutations are never silently replayed across API backends.
 - **Authoritative verification:** Recovery checks require zero remaining overdue/active PostgreSQL backlog, expected terminal-outcome parity, 1-to-1 PostgreSQL-to-simulator financial parity, and verified logical `pg_dump`/`pg_restore` drill passage. See [docs/reliability/chaos-verification-report.md](./docs/reliability/chaos-verification-report.md) and ADRs `0024`–`0027`.
 
+## 9. Frontend Applications
+
+- **Same-origin only:** browsers call their own application's `/api/*`, which a thin route handler proxies to the API. Each application has its own host, so its `__Host-` session cookie is host-only and never shared. The proxy strips Better Auth session tokens from JSON responses, forwards the client address only when the edge token matches, and never exposes webhook routes.
+- **The API decides:** prices, totals, stock, state transitions and authorization come from the API. `@repo/authz-policy` permission checks only hide or disable controls; every action is authorized again by the API.
+- **Feature modules:** each application is organized as `src/features/<name>` with a client-safe `index.ts` and a server-only `server.ts`; route files stay thin. `pnpm architecture:check` enforces application, package and feature boundaries.
+- **Contracts:** business endpoints use the Orval client generated from `apps/api/openapi.json` (regenerated in the same change as the contract); users, sessions and organizations use the typed Better Auth client. Errors render through the shared RFC 9457 problem model.
+- **Mutations:** never retried automatically. Checkout uses one `Idempotency-Key` per attempt and stock adjustments one `operationId`, reused only for an explicit retry of the same request.
+
+Details: [docs/frontend/design-system.md](./docs/frontend/design-system.md), [docs/frontend/capability-gaps.md](./docs/frontend/capability-gaps.md).
