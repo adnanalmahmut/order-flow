@@ -15,8 +15,8 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | F0 Backend contract preparation | Merged | #58 | `c84f654` |
 | F1 Workspace, tooling and CI | Merged | #61 (replaces #59) | `3764cb9` |
 | F2 Design system | Merged | #60 | `291057c` |
-| F3 API client, auth modals, shells | In review | #62 | |
-| F4-F6 Storefront | In review | #63 | |
+| F3 API client, auth modals, shells | Merged | #62 | `22b9896` |
+| F4-F6 Storefront | Merged | #63 | `c7fd1db` |
 | F7-F8 Merchant Dashboard | In review | branch `feat/f7-merchant-dashboard` | |
 | F9-F10 Platform Admin | Pending | | |
 | F11-A Local full-stack acceptance | Pending | | |
@@ -104,6 +104,6 @@ Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
 ## Next step
 
-Merge F3 (#62), then retarget and merge the storefront PR (#63), then open
-and merge the Merchant Dashboard PR from `feat/f7-merchant-dashboard`, then
-F9-F10 (Platform Admin).
+Merge the Merchant Dashboard PR, then the backend fix #64 (platform admins
+cannot act on super admins), then F9-F10 (Platform Admin, branch
+`feat/f9-platform-admin`).
