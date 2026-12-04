@@ -21,7 +21,7 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | Backend: platform admins cannot act on super admins | Merged | #64 | `b5e0004` |
 | F9-F10 Platform Admin | Merged | #66 | `f77e108` |
 | F11-A Local full-stack acceptance | Merged | #67 | `44b3f51` |
-| KAF visual alignment, full-stack E2E CI | In review | #69 | |
+| KAF visual alignment, full-stack E2E CI | Merged | #69 | `36db2a8` |
 | F11-B Cloud deployment | Deferred | | |
 
 ## Decisions
