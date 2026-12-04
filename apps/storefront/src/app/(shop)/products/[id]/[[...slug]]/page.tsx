@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
-import { getProduct, isUuid, ProductView } from '@/features/catalog';
+import { ProductView } from '@/features/catalog';
+import { getProduct, isUuid } from '@/features/catalog/server';
 
 export async function generateMetadata({
   params,

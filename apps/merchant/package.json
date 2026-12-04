@@ -12,14 +12,17 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@hookform/resolvers": "5.9.2",
     "@repo/api-client": "workspace:*",
     "@repo/authz-policy": "workspace:*",
     "@repo/ui": "workspace:*",
     "@tanstack/react-query": "5.108.1",
+    "@tanstack/react-table": "8.21.3",
     "lucide-react": "1.76.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-hook-form": "7.92.0",
     "server-only": "0.0.1",
     "zod": "^4.6.7"
   },
