@@ -98,6 +98,10 @@ test('features are reached only through their index', () => {
     'apps/storefront/src/features/orders/api/queries.ts': 'export {};\n',
     'apps/storefront/src/components/header.tsx':
       "import '../features/orders';\n",
+    // server.ts is the second public surface (server-only reads).
+    'apps/storefront/src/app/layout.tsx':
+      "import '../features/orders/server';\n",
+    'apps/storefront/src/features/orders/server.ts': 'export {};\n',
   });
   const rules = found.map((v) => v.split(':')[0]).sort();
   assert.deepEqual(

@@ -12,7 +12,8 @@
     "./components/*": "./src/components/*.tsx",
     "./layout/*": "./src/layout/*.tsx",
     "./theme/*": "./src/theme/*.tsx",
-    "./auth/*": "./src/auth/*.tsx"
+    "./auth/*": "./src/auth/*.tsx",
+    "./hooks/*": "./src/components/use-*.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
