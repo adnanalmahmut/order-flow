@@ -23,6 +23,7 @@ import type { Database } from '../database/database.types.js';
 import * as schema from '../database/schema/index.js';
 import type { AuthMailService } from '../mail/auth-mail.service.js';
 import { createAuthRateLimitStorage } from './auth-rate-limit.storage.js';
+import { protectSuperAdmins } from './super-admin-guard.js';
 
 export const AUTH_CLIENT_IP_HEADER = 'x-orderflow-auth-client-ip';
 
@@ -107,6 +108,10 @@ export const createAuth = (
           },
         },
       },
+    },
+
+    hooks: {
+      before: protectSuperAdmins(db),
     },
 
     rateLimit: {
