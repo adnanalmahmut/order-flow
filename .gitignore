@@ -77,3 +77,9 @@ storybook-static/
 apps/*/AGENTS.md
 apps/*/CLAUDE.md
 .vitest-attachments/
+
+# Brand assets copied from packages/ui/assets (scripts/sync-brand-assets.mjs)
+apps/*/public/brand/
+
+# Full-stack E2E logs and process ids (scripts/e2e-stack.sh)
+.e2e-stack/

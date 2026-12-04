@@ -16,6 +16,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { EmptyState, ErrorState } from '@repo/ui/components/states';
 import { toast } from '@repo/ui/components/toaster';
 import { Container, Section } from '@repo/ui/layout/container';
+import { PageBand } from '@repo/ui/layout/page-band';
 import { ShoppingBag } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -157,26 +158,29 @@ export function CartView() {
   }
 
   return (
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-6">
-        <h1 className="text-h2 font-semibold tracking-tight">Your cart</h1>
-        {body}
-      </Container>
-      <ConfirmDialog
-        open={confirmClear}
-        onOpenChange={setConfirmClear}
-        title="Remove all items?"
-        description="This empties your cart. You can add products again at any time."
-        confirmLabel="Remove all"
-        tone="destructive"
-        pending={clear.isPending}
-        onConfirm={() =>
-          clear.mutate(undefined, {
-            onSuccess: () => setConfirmClear(false),
-            onError: (error) => toast.error(describeError(error)),
-          })
-        }
+    <>
+      <PageBand
+        title="Your cart"
+        description="Items from every store, checked out together. Prices and stock are confirmed at checkout."
       />
-    </Section>
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-6">{body}</Container>
+        <ConfirmDialog
+          open={confirmClear}
+          onOpenChange={setConfirmClear}
+          title="Remove all items?"
+          description="This empties your cart. You can add products again at any time."
+          confirmLabel="Remove all"
+          tone="destructive"
+          pending={clear.isPending}
+          onConfirm={() =>
+            clear.mutate(undefined, {
+              onSuccess: () => setConfirmClear(false),
+              onError: (error) => toast.error(describeError(error)),
+            })
+          }
+        />
+      </Section>
+    </>
   );
 }

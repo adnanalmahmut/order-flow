@@ -8,21 +8,26 @@ import type { ReactNode } from 'react';
 import { Brand } from '@/components/brand';
 import { AccountMenu } from '@/features/auth';
 import { CartButton } from '@/features/cart';
+import { merchantOrigin as readMerchantOrigin } from '@/lib/merchant-origin';
 
 const NAV = [
+  { href: '/', label: 'Home' },
   { href: '/products', label: 'Products' },
   { href: '/stores', label: 'Stores' },
 ] as const;
 
+const footerLink =
+  'text-sm text-muted-foreground transition-colors hover:text-primary';
+
 export default function ShopLayout({ children }: { children: ReactNode }) {
-  const merchantOrigin = process.env.MERCHANT_APP_ORIGIN;
+  const merchantOrigin = readMerchantOrigin();
   const navigation = (
-    <ul className="flex flex-col gap-1 md:flex-row md:items-center">
+    <ul className="flex flex-col gap-1 md:flex-row md:items-center md:gap-3.5 lg:gap-6">
       {NAV.map((item) => (
         <li key={item.href}>
           <Link
             href={item.href}
-            className="block rounded-full px-3 py-2 text-sm font-medium hover:bg-accent"
+            className="block rounded-xs py-2 text-base transition-colors hover:text-primary md:py-0 md:text-sm dark:hover:text-brand-ice"
           >
             {item.label}
           </Link>
@@ -37,8 +42,8 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
         navigation={navigation}
         actions={
           <>
-            <CartButton />
             <ThemeToggle />
+            <CartButton />
             <AccountMenu>
               <DropdownMenuItem asChild>
                 <Link href="/account/orders">
@@ -57,21 +62,67 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
       <main id="main" className="flex-1">
         {children}
       </main>
-      <SiteFooter>
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <p>
-            OrderFlow — independent stores, one checkout. Prices in US dollars.
-          </p>
-          {merchantOrigin ? (
-            <a
-              href={merchantOrigin}
-              className="font-semibold text-link hover:underline"
-            >
-              Sell on OrderFlow
-            </a>
-          ) : null}
-        </div>
-      </SiteFooter>
+      <SiteFooter
+        brand={<Brand />}
+        description="Independent stores, one cart and one checkout."
+        columns={[
+          {
+            title: 'Shop',
+            links: (
+              <>
+                <Link href="/products" className={footerLink}>
+                  Products
+                </Link>
+                <Link href="/stores" className={footerLink}>
+                  Stores
+                </Link>
+                <Link href="/cart" className={footerLink}>
+                  Your cart
+                </Link>
+              </>
+            ),
+          },
+          {
+            title: 'Your account',
+            links: (
+              <>
+                <Link href="/account/orders" className={footerLink}>
+                  Orders
+                </Link>
+                <Link href="/account" className={footerLink}>
+                  Account settings
+                </Link>
+              </>
+            ),
+          },
+          ...(merchantOrigin
+            ? [
+                {
+                  title: 'Sell',
+                  links: (
+                    <>
+                      <a
+                        href={`${merchantOrigin}/apply`}
+                        className={footerLink}
+                      >
+                        Sell on OrderFlow
+                      </a>
+                      <a href={merchantOrigin} className={footerLink}>
+                        Merchant sign in
+                      </a>
+                    </>
+                  ),
+                },
+              ]
+            : []),
+        ]}
+        bottom={
+          <>
+            <small className="text-xs">© OrderFlow</small>
+            <small className="text-xs">Prices in US dollars.</small>
+          </>
+        }
+      />
     </div>
   );
 }

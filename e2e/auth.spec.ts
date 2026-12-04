@@ -6,6 +6,7 @@ import {
   signIn,
   signUpAndVerify,
 } from './support/auth';
+import { markAuthLimitReached, paceAuth } from './support/auth-pacing';
 import { edgeRequest } from './support/edge-request';
 import { waitForMailLink } from './support/mail';
 import { ADMIN, MERCHANT, SHOP, uniqueEmail } from './support/stack';
@@ -18,10 +19,7 @@ test('sign-up, email verification, sign-in and sign-out through the modal', asyn
   page.on(
     'console',
     (message) =>
-      message.type() === 'error' &&
-      // signIn() waits out Better Auth's rate limit when earlier suites used it.
-      !/^Failed to load resource: .* 429/.test(message.text()) &&
-      consoleErrors.push(message.text()),
+      message.type() === 'error' && consoleErrors.push(message.text()),
   );
 
   await signUpAndVerify(page, SHOP, 'Ada Shopper', email);
@@ -78,6 +76,7 @@ test('an unverified account is sent back to the inbox step', async ({
   await dialog.getByLabel('Full name').fill('Una Verified');
   await dialog.getByLabel('Email').fill(email);
   await dialog.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await paceAuth('sign-up');
   await dialog.getByRole('button', { name: 'Create account' }).click();
   await page
     .getByRole('dialog', { name: 'Check your inbox' })
@@ -90,6 +89,7 @@ async function signInExpectingInbox(page: Page, email: string) {
   const dialog = page.getByRole('dialog', { name: 'Sign in' });
   await dialog.getByLabel('Email').fill(email);
   await dialog.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await paceAuth('sign-in');
   await dialog.getByRole('button', { name: 'Sign in' }).click();
   await expect(
     page.getByRole('dialog', { name: 'Check your inbox' }),
@@ -231,5 +231,6 @@ test('a spoofed X-Forwarded-For does not escape per-client rate limits', async (
     });
     statuses.push(response.status);
   }
+  markAuthLimitReached('sign-in');
   expect(statuses).toContain(429);
 });

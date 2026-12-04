@@ -1,5 +1,6 @@
 import { Badge } from '@repo/ui/components/badge';
 import { Breadcrumb } from '@repo/ui/components/breadcrumb';
+import { LoopDecoration } from '@repo/ui/components/loop-decoration';
 import { MoneyText } from '@repo/ui/components/money-text';
 import { Container, Section } from '@repo/ui/layout/container';
 import Link from 'next/link';
@@ -27,8 +28,14 @@ export async function ProductView({ id }: { id: string }) {
   const category = categories.find((c) => c.id === product.categoryId);
 
   return (
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-6">
+    <Section
+      spacing="compact"
+      className="hero-band -mt-nav overflow-hidden pt-[calc(var(--nav-height)+2rem)]"
+    >
+      <div className="decor-bounds" aria-hidden="true">
+        <LoopDecoration className="-end-40 -top-40 size-130 rotate-12 text-loop-hero-soft opacity-70" />
+      </div>
+      <Container className="relative z-10 flex flex-col gap-6">
         <Breadcrumb
           items={[
             { label: 'Products', link: <Link href="/products">Products</Link> },
@@ -49,7 +56,7 @@ export async function ProductView({ id }: { id: string }) {
         />
         <div className="grid gap-8 md:grid-cols-2 lg:gap-12">
           <ProductGallery images={product.images} name={product.name} />
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-5 self-start rounded-lg bg-background p-6 shadow-glass md:p-8">
             <div className="flex flex-col gap-2">
               {store ? (
                 <Link
@@ -64,7 +71,7 @@ export async function ProductView({ id }: { id: string }) {
               </h1>
               <MoneyText
                 minor={product.priceMinor}
-                className="text-xl font-semibold"
+                className="text-2xl font-semibold text-primary dark:text-brand-ice"
               />
             </div>
             {category ? <Badge tone="primary">{category.name}</Badge> : null}

@@ -1,13 +1,33 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
+import { paceAuth } from './auth-pacing';
 import { waitForMailLink } from './mail';
 
 export const PASSWORD = 'Correct-Horse-9-Battery';
 /** Seeded by `pnpm dev:seed`. */
 export const SEEDED_PASSWORD = 'OrderFlow-Demo-2026';
 
+/**
+ * Audits the page once finite animations and transitions have settled, so
+ * contrast is measured on final colors rather than mid fade (dialogs, toasts).
+ * Endless animations, such as the storefront ticker, are not waited for.
+ */
 export async function expectNoAxeViolations(page: Page) {
+  await page
+    .waitForFunction(
+      () =>
+        document
+          .getAnimations()
+          .every(
+            (animation) =>
+              animation.playState !== 'running' ||
+              animation.effect?.getTiming().iterations === Infinity,
+          ),
+      undefined,
+      { timeout: 5_000 },
+    )
+    .catch(() => undefined);
   const { violations } = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();
@@ -31,6 +51,7 @@ export async function signUpAndVerify(
   await dialog.getByLabel('Full name').fill(name);
   await dialog.getByLabel('Email').fill(email);
   await dialog.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await paceAuth('sign-up');
   await dialog.getByRole('button', { name: 'Create account' }).click();
   await expect(
     page.getByRole('dialog', { name: 'Check your inbox' }),
@@ -42,12 +63,17 @@ export async function signUpAndVerify(
   );
 }
 
-/** Fills the open sign-in modal; waits out Better Auth's rate limit like a person would. */
+/**
+ * Fills the open sign-in modal. Requests are paced to stay within Better
+ * Auth's limits; a 429 from another source is still waited out like a person
+ * would, and surfaces as a console error in tests that assert none.
+ */
 export async function signIn(page: Page, email: string, password = PASSWORD) {
   const dialog = page.getByRole('dialog', { name: 'Sign in' });
   await dialog.getByLabel('Email').fill(email);
   await dialog.getByLabel('Password', { exact: true }).fill(password);
   for (let attempt = 0; attempt < 3; attempt++) {
+    await paceAuth('sign-in');
     await dialog.getByRole('button', { name: 'Sign in' }).click();
     const limited = dialog
       .getByRole('alert')
