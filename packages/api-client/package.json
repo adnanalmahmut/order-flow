@@ -5,17 +5,46 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    "./problem": "./src/problem.ts"
+    "./problem": "./src/problem.ts",
+    "./fetcher": "./src/fetcher.ts",
+    "./messages": "./src/messages.ts",
+    "./query": "./src/query.ts",
+    "./session": "./src/session.ts",
+    "./auth": "./src/auth.ts",
+    "./proxy": "./src/proxy.ts",
+    "./server": "./src/server.ts",
+    "./endpoints/*": "./src/generated/endpoints/*/*.ts",
+    "./model": "./src/generated/model/index.ts",
+    "./schemas/*": "./src/generated/zod/*/*.zod.ts",
+    "./auth-controller": "./src/auth-controller.tsx",
+    "./auth-events": "./src/auth-events.ts",
+    "./security-headers": "./src/security-headers.ts"
   },
   "scripts": {
+    "generate": "orval --config orval.config.ts",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint --type-aware src",
+    "lint": "oxlint --type-aware src --ignore-pattern 'src/generated/**'",
     "test": "vitest run"
   },
   "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/react": "19.3.0",
+    "next": "16.4.6",
+    "orval": "8.48.0",
     "oxlint": "^1.58.0",
     "oxlint-tsgolint": "^7.0.2001",
+    "react": "19.3.1",
     "typescript": "^6.0.2",
     "vitest": "^4.1.2"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "5.108.1",
+    "better-auth": "1.7.28",
+    "server-only": "0.0.1",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "next": "^16.0.0",
+    "react": "^19.0.0"
   }
 }
