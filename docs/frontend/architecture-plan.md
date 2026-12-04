@@ -12,7 +12,7 @@ configuration, `packages/authz-policy`) at `v0.9.4`, and the KAF Demo source
 | D1 | Auth topology | Each app proxies `/api/*` to the API on its own origin; one host-only session per app (section 5) |
 | D2 | Shared packages | `packages/ui` (tokens included), `packages/api-client` (business client plus `./auth` subpath); no separate `design-tokens` or `auth-client` packages |
 | D3 | Brand palette | Keep KAF's blue primary scale and navy dark surfaces; drop the KAF yellow accent; darken muted text to pass WCAG AA |
-| D4 | Typography | Drop Thmanyah (license undocumented); use Geist Sans and Geist Mono (SIL OFL 1.1) through `next/font` |
+| D4 | Typography | Drop Thmanyah (Arabic-first); use Geist Sans and Geist Mono (SIL OFL 1.1) through `next/font` |
 | D5 | Headless library | Radix only (`radix-ui`); replace KAF's single Base UI component (Tabs) |
 | D6 | Table library | TanStack Table v8 (`8.21.3`), which shadcn's data table targets; v9 changed its API |
 | D7 | Backend prerequisites | Approve stage F0 (named OpenAPI schemas, permission helper) and, before any deployment, client-IP propagation through the frontend proxies |
@@ -76,7 +76,7 @@ configuration, `packages/authz-policy`) at `v0.9.4`, and the KAF Demo source
 KAF is a single Next.js 16.4.6 / React 19.3.1 / Tailwind 4.3.5 marketing app
 (shadcn `new-york`, CSS-variable theme in `@theme inline`, next-themes). It has
 about 14 restyled primitives and no form, table, menu, toast or sidebar
-components. It ships no license files, no tests, no Storybook and no linting.
+components. It has no tests, no Storybook and no linting.
 
 | KAF source | Decision | Adaptation |
 |---|---|---|
@@ -87,7 +87,7 @@ components. It ships no license files, no tests, no Storybook and no linting.
 | Shadows (`glass`, `dropdown`, `floating`, `modal`) | Adapt | Keep; lighter variants for dense dashboards |
 | Spacing, containers (75rem, 45rem), fluid gutters, 4/8/12 grid | Reuse | Expressed as Tailwind theme values instead of global CSS classes |
 | Type scale (14/15 px base, fluid headings) | Adapt | Tuned for Arabic display type; use Tailwind's default scale for dashboards and keep the fluid headings for the storefront |
-| Thmanyah fonts, `fonts.css` | Drop | No license or source documented; Arabic-first |
+| Thmanyah fonts, `fonts.css` | Drop | Arabic-first; Geist covers Latin text |
 | Motion and z-index tokens, reduced-motion rule | Reuse | z-index moved to theme names |
 | Global `p` and `h1`-`h3` styles | Drop | They leak into every component |
 | `ThemeProvider` (next-themes, `class`, system default) | Reuse | Unchanged |
@@ -103,8 +103,9 @@ components. It ships no license files, no tests, no Storybook and no linting.
 | `Header` (glass sticky nav) | Adapt | Storefront only; the mobile menu becomes a `Sheet` with focus management and Escape handling |
 | `SiteProvider` (global modal state plus chrome) | Replace | Route-group layouts; notices through Sonner |
 | `Icon` (custom paths) | Drop | Lucide; the KAF arrow is drawn RTL-forward |
-| `Logo`, `LoopDecoration`, `StoreBadges`, `Eyebrow`, every marketing block, `data/`, `public/assets/` | Drop | KAF branding and content, unlicensed images, Apple and Google Play trademarks |
-| `AuthModalBlock` | Drop | Mock logic; reference only for step layout. OrderFlow auth uses pages, real Better Auth flows and shadcn forms |
+| `Logo`, `LoopDecoration`, `Eyebrow`, hero, ticker and storefront blocks | Adapt (revised in #69) | Same logo asset, decorations and block composition with OrderFlow content; see [design-system.md](design-system.md) |
+| `StoreBadges`, app-download and home-cleaning blocks, `data/`, photographic assets | Drop | No OrderFlow equivalent |
+| `AuthModalBlock` | Adapt (revised in #69) | KAF layout in all three applications; mock logic replaced by real Better Auth flows |
 
 **RTL to LTR conversion:** the components carried over have about ten physical
 utilities (`text-right`, `left-4`, `-right-1`, `pl-`/`pr-`) and Arabic
@@ -113,9 +114,8 @@ utilities (`text-right`, `left-4`, `-right-1`, `pl-`/`pr-`) and Arabic
 direction utilities in `packages/ui` and the apps, with a documented
 allowlist. `<html lang="en" dir="ltr">` everywhere.
 
-**Licensing:** nothing binary is transferred from KAF. Code patterns are the
-repository owner's own; npm dependencies are MIT, ISC or Apache-2.0. Geist is
-OFL 1.1 and Lucide is ISC; both notices are recorded in `packages/ui`.
+**Dependencies:** npm dependencies are MIT, ISC or Apache-2.0; Geist is OFL 1.1
+and Lucide is ISC.
 
 ## 3. Workspace architecture
 

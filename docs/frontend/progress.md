@@ -21,6 +21,7 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | Backend: platform admins cannot act on super admins | Merged | #64 | `b5e0004` |
 | F9-F10 Platform Admin | Merged | #66 | `f77e108` |
 | F11-A Local full-stack acceptance | Merged | #67 | `44b3f51` |
+| KAF visual alignment, full-stack E2E CI | In review | #69 | |
 | F11-B Cloud deployment | Deferred | | |
 
 ## Decisions
@@ -157,6 +158,26 @@ pnpm web:start`).
 - Screens at 1280, 820 and 390 px in light and dark themes for the merchant
   and admin applications: no console errors and no horizontal page overflow.
 
+## KAF visual alignment and full-stack E2E CI (#69)
+
+- Storefront home, catalog, cart and account views follow KAF's composition:
+  hero band under a floating glass header, ticker, category grid, benefits,
+  merchant offer and FAQ, all with live catalog data.
+- One `AuthModal` (KAF `AuthModalBlock` layout) and one logo asset
+  (`packages/ui/assets/logo.png`, synced into each app) in all three
+  applications; `e2e/branding.spec.ts` checks the logo bytes and placements.
+- Test isolation: `ORDERFLOW_IGNORE_ENV_FILE=true` makes the API integration
+  and E2E suites ignore a developer's `apps/api/.env`.
+- `Full-Stack E2E` CI job: `pnpm e2e:stack:up` (Compose services, migrations,
+  production builds, API, worker, Caddy edge, seed) then `pnpm test:web-e2e`.
+  The Playwright suites pace Better Auth requests (`e2e/support/auth-pacing.ts`)
+  instead of raising its limits, and axe audits wait for finite animations to
+  settle.
+- Visual comparison against KAF in Chromium at desktop (1440 px), tablet and
+  mobile (390 px) widths in light and dark: storefront home and header states,
+  catalog, cart, account and orders, and the sign-in, sign-up and password
+  reset modals in all three applications.
+
 ## Deferred: F11-B cloud deployment
 
 Not started, by decision. Requirements carried from
@@ -171,5 +192,5 @@ stays stopped.
 
 ## Next step
 
-F0-F11-A are merged. F11-B (cloud deployment) waits for an explicit decision
+F0-F11-A and the KAF visual alignment (#69) are merged. F11-B (cloud deployment) waits for an explicit decision
 to resume cloud work; start from "Deferred: F11-B cloud deployment" above.

@@ -8,7 +8,26 @@ export const PASSWORD = 'Correct-Horse-9-Battery';
 /** Seeded by `pnpm dev:seed`. */
 export const SEEDED_PASSWORD = 'OrderFlow-Demo-2026';
 
+/**
+ * Audits the page once finite animations and transitions have settled, so
+ * contrast is measured on final colors rather than mid fade (dialogs, toasts).
+ * Endless animations, such as the storefront ticker, are not waited for.
+ */
 export async function expectNoAxeViolations(page: Page) {
+  await page
+    .waitForFunction(
+      () =>
+        document
+          .getAnimations()
+          .every(
+            (animation) =>
+              animation.playState !== 'running' ||
+              animation.effect?.getTiming().iterations === Infinity,
+          ),
+      undefined,
+      { timeout: 5_000 },
+    )
+    .catch(() => undefined);
   const { violations } = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze();

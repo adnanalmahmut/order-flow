@@ -46,7 +46,7 @@ system (`adnanalmahmut/kaf-demo` at `c6dfeef`). Storybook:
 - **Status tokens:** success, warning, danger, info (text and surface),
   selected, disabled (opacity), each AA-checked.
 - **Typography:** Geist Sans and Geist Mono (SIL OFL 1.1) replace KAF's
-  Thmanyah families, whose license is undocumented. KAF's fluid heading scale
+  Arabic-first Thmanyah families. KAF's fluid heading scale
   is kept and re-tuned for Latin text (`text-h1`, `text-h2`, `text-h3`,
   `text-body`, `text-2xs`); Tailwind's default `xs`-`4xl` remain for
   interface text.
@@ -61,7 +61,7 @@ system (`adnanalmahmut/kaf-demo` at `c6dfeef`). Storybook:
 | KAF source | Decision | OrderFlow component | Reason |
 |---|---|---|---|
 | `styles/tokens.css` + `globals.css` `@theme inline` | Adapted | `styles/tokens.css`, `styles/globals.css` | Same two-layer pattern; standard shadcn names; AA corrections; status tokens added; clashing aliases (`--muted` as text, `--card` as surface) and global `p`/`h1`-`h3` styles dropped |
-| `fonts.css` (Thmanyah) | Replaced | Geist via Fontsource | License undocumented; Arabic-first |
+| `fonts.css` (Thmanyah) | Replaced | Geist via Fontsource | Thmanyah is Arabic-first |
 | `providers/ThemeProvider` | Reused | `theme/theme-provider` | Same next-themes setup; adds the Tooltip provider |
 | `ui/ModeToggle` | Adapted | `theme/theme-toggle` | English labels and a System option, in a menu |
 | `ui/Button` + `globals.css` `.btn` | Adapted | `components/button` | Kept the KAF pill shape, bold labels and variants; the concentric arrow call to action is `arrow` with `brand`, `yellow` or `outline`; restored the focus ring; added `pending`; links via `asChild` instead of importing `next/link` |

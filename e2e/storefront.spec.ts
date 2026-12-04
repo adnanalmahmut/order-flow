@@ -47,7 +47,7 @@ test('visitors browse, search and filter the public catalog', async ({
   await expect(
     page.getByRole('heading', {
       level: 1,
-      name: 'Independent stores, one checkout.',
+      name: 'Shop small stores in one place',
     }),
   ).toBeVisible();
   // The home page shows a selection of active products (any of them: other
@@ -116,7 +116,9 @@ test('adding to the cart asks visitors to sign in and returns them to the produc
   await expect(page).toHaveURL(productUrl);
   await emptyCart(page);
   await page.reload();
-  await expect(page.getByRole('link', { name: 'Cart' })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Cart', exact: true }),
+  ).toBeVisible();
 });
 
 test('a multi-store cart checks out once and confirms after the sandbox payment', async ({
@@ -163,7 +165,9 @@ test('a multi-store cart checks out once and confirms after the sandbox payment'
   await expect(page.getByText('Confirmed', { exact: true })).toBeVisible({
     timeout: 60_000,
   });
-  await expect(page.getByRole('link', { name: 'Cart' })).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'Cart', exact: true }),
+  ).toBeVisible();
 
   await page.goto(`${SHOP}/account/orders`);
   await expect(

@@ -77,7 +77,7 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
                   Stores
                 </Link>
                 <Link href="/cart" className={footerLink}>
-                  Cart
+                  Your cart
                 </Link>
               </>
             ),
