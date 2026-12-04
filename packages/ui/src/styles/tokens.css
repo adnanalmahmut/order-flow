@@ -1,0 +1,195 @@
+/*
+ * OrderFlow design tokens, adapted from the KAF design system
+ *.
+ *
+ * Layer 1 is the KAF palette. Values marked (AA) were corrected for WCAG 2.2
+ * AA; tokens.test.ts checks every text and control pair below.
+ * Layer 2 is the semantic layer every component uses. Components never use
+ * layer 1 directly.
+ */
+:root {
+  /* KAF brand blue and accent. */
+  --kaf-blue-700: #003a9c; /* KAF brand-primary-hover */
+  --kaf-blue-600: #0047ba; /* KAF brand-primary */
+  --kaf-blue-400: #448cff; /* KAF brand-sky */
+  --kaf-blue-300: #6aa3ff; /* (AA) primary on navy surfaces */
+  --kaf-blue-200: #9ccdff; /* KAF brand-ice */
+  --kaf-yellow: #fff35d; /* KAF brand-accent */
+
+  /* KAF ink. */
+  --kaf-ink-900: #101923; /* KAF ink-primary */
+  --kaf-ink-600: #566173; /* (AA) replaces ink-muted #7d8798 (3.6:1) */
+  --kaf-ink-500: #5f6b7d; /* (AA) replaces ink-subtle #8e99a9 (2.9:1) */
+  --kaf-ink-400: #7d8798; /* KAF ink-muted, kept for 3:1 control borders */
+
+  /* KAF light surfaces. */
+  --kaf-surface-page: #ffffff;
+  --kaf-surface-subtle: #f7f9fa;
+  --kaf-surface-pale: #f5f7fa;
+  --kaf-surface-card: #f0f4fa;
+  --kaf-surface-pill: #edf2fa;
+
+  /* KAF navy dark surfaces and slate ink. */
+  --kaf-navy-950: #0b1220;
+  --kaf-navy-900: #111a2e;
+  --kaf-navy-850: #15213a;
+  --kaf-navy-800: #16233d;
+  --kaf-navy-750: #1b2c4b;
+  --kaf-slate-100: #f1f5f9;
+  --kaf-slate-300: #cbd5e1;
+  --kaf-slate-400: #94a3b8;
+  --kaf-slate-500: #64748b;
+
+  /* Typography (KAF's Arabic families replaced by Geist, SIL OFL 1.1). */
+  --font-sans:
+    'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
+    sans-serif;
+  --font-mono:
+    'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas,
+    monospace;
+
+  /* KAF layout system. */
+  --layout-content-max-width: 75rem;
+  --layout-reading-max-width: 45rem;
+  --layout-page-gutter: clamp(1rem, calc(6.5vw - 0.85rem), 5rem);
+  --layout-section-gap: clamp(2.5rem, 4.5vw, 4rem);
+  --layout-section-space-y: clamp(3rem, 6vw, 6rem);
+  --layout-section-space-y-compact: clamp(2rem, 4vw, 3.5rem);
+  --layout-grid-gap: 1rem;
+  --nav-height: 60px;
+
+  /* KAF motion. */
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --duration-fast: 0.2s;
+  --duration-base: 0.28s;
+
+  /* KAF z-index. */
+  --z-header: 80;
+  --z-overlay: 100;
+
+  color-scheme: light;
+
+  /* Semantic layer: light. */
+  --background: var(--kaf-surface-page);
+  --foreground: var(--kaf-ink-900);
+  --canvas: var(--kaf-surface-subtle);
+  --card: var(--kaf-surface-page);
+  --card-foreground: var(--kaf-ink-900);
+  --card-tinted: var(--kaf-surface-card);
+  --popover: var(--kaf-surface-page);
+  --popover-foreground: var(--kaf-ink-900);
+  --primary: var(--kaf-blue-600);
+  --primary-hover: var(--kaf-blue-700);
+  --primary-foreground: #ffffff;
+  --secondary: var(--kaf-surface-pill);
+  --secondary-foreground: var(--kaf-blue-600);
+  --muted: var(--kaf-surface-pale);
+  --muted-foreground: var(--kaf-ink-600);
+  --subtle-foreground: var(--kaf-ink-500);
+  --accent: var(--kaf-surface-pill);
+  --accent-foreground: var(--kaf-ink-900);
+  --brand: var(--kaf-blue-600);
+  --brand-foreground: var(--kaf-yellow);
+  --highlight: var(--kaf-yellow);
+  --highlight-foreground: var(--kaf-ink-900);
+  --selected: #e8f0fc;
+  --selected-foreground: var(--kaf-blue-600);
+  --border: rgba(16, 25, 35, 0.1);
+  --input: var(--kaf-ink-400);
+  --ring: var(--kaf-blue-600);
+  --overlay: rgba(16, 25, 35, 0.45);
+  --link: var(--kaf-blue-600);
+
+  --destructive: #c4282e;
+  --destructive-hover: #a51f25;
+  --destructive-foreground: #ffffff;
+  --danger: #b4232a;
+  --danger-surface: #fdeceb;
+  --success: #0f7a43;
+  --success-surface: #e7f5ec;
+  --warning: #8a5a00;
+  --warning-surface: #fff6d1;
+  --info: #0057b8;
+  --info-surface: #e8f0fc;
+
+  --chart-1: var(--kaf-blue-600);
+  --chart-2: var(--kaf-blue-400);
+  --chart-3: #0f7a43;
+  --chart-4: #8a5a00;
+  --chart-5: var(--kaf-ink-500);
+
+  --sidebar: var(--kaf-surface-page);
+  --sidebar-foreground: var(--kaf-ink-900);
+  --sidebar-active: var(--kaf-surface-pill);
+  --sidebar-active-foreground: var(--kaf-blue-600);
+
+  /* KAF shadows. */
+  --shadow-glass:
+    0 10px 30px rgba(16, 25, 35, 0.08), 0 1px 0 rgba(255, 255, 255, 0.65) inset;
+  --shadow-dropdown:
+    0 12px 32px rgba(16, 25, 35, 0.1), 0 1px 0 rgba(255, 255, 255, 0.65) inset;
+  --shadow-floating: 0 4px 16px rgba(23, 38, 56, 0.13);
+  --shadow-modal: 0 20px 100px rgba(12, 20, 36, 0.29);
+  --shadow-card: 0 1px 2px rgba(16, 25, 35, 0.06);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: var(--kaf-navy-950);
+  --foreground: var(--kaf-slate-100);
+  --canvas: var(--kaf-navy-950);
+  --card: var(--kaf-navy-900);
+  --card-foreground: var(--kaf-slate-100);
+  --card-tinted: var(--kaf-navy-800);
+  --popover: var(--kaf-navy-850);
+  --popover-foreground: var(--kaf-slate-100);
+  --primary: var(--kaf-blue-300);
+  --primary-hover: var(--kaf-blue-200);
+  --primary-foreground: var(--kaf-navy-950);
+  --secondary: var(--kaf-navy-750);
+  --secondary-foreground: var(--kaf-blue-200);
+  --muted: var(--kaf-navy-850);
+  --muted-foreground: var(--kaf-slate-400);
+  --subtle-foreground: var(--kaf-slate-400);
+  --accent: var(--kaf-navy-750);
+  --accent-foreground: var(--kaf-slate-100);
+  --selected: var(--kaf-navy-750);
+  --selected-foreground: var(--kaf-blue-200);
+  --border: rgba(148, 163, 184, 0.18);
+  --input: var(--kaf-slate-500);
+  --ring: var(--kaf-blue-400);
+  --overlay: rgba(2, 6, 16, 0.7);
+  --link: var(--kaf-blue-200);
+
+  --destructive: #f87171;
+  --destructive-hover: #fca5a5;
+  --destructive-foreground: var(--kaf-navy-950);
+  --danger: #f87171;
+  --danger-surface: #3a1517;
+  --success: #4ade80;
+  --success-surface: #10301f;
+  --warning: #fbbf24;
+  --warning-surface: #33290a;
+  --info: #60a5fa;
+  --info-surface: #12264a;
+
+  --chart-1: var(--kaf-blue-300);
+  --chart-2: var(--kaf-blue-200);
+  --chart-3: #4ade80;
+  --chart-4: #fbbf24;
+  --chart-5: var(--kaf-slate-400);
+
+  --sidebar: var(--kaf-navy-900);
+  --sidebar-foreground: var(--kaf-slate-100);
+  --sidebar-active: var(--kaf-navy-750);
+  --sidebar-active-foreground: var(--kaf-blue-200);
+
+  --shadow-glass:
+    0 10px 30px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  --shadow-dropdown:
+    0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  --shadow-floating: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 20px 100px rgba(0, 0, 0, 0.65);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
