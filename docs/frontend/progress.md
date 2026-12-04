@@ -17,8 +17,9 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 | F2 Design system | Merged | #60 | `291057c` |
 | F3 API client, auth modals, shells | Merged | #62 | `22b9896` |
 | F4-F6 Storefront | Merged | #63 | `c7fd1db` |
-| F7-F8 Merchant Dashboard | In review | branch `feat/f7-merchant-dashboard` | |
-| F9-F10 Platform Admin | Pending | | |
+| F7-F8 Merchant Dashboard | Merged | #65 | `86e399f` |
+| Backend: platform admins cannot act on super admins | In review | #64 | |
+| F9-F10 Platform Admin | In progress | branch `feat/f9-platform-admin` | |
 | F11-A Local full-stack acceptance | Pending | | |
 | F11-B Cloud deployment | Deferred | | |
 
@@ -98,12 +99,28 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
   Members are added through Better Auth invitations accepted over the API,
   since invitation emails are not delivered.
 
+- Backend finding (#64): Better Auth's admin plugin checks only the caller's
+  permissions, so a platform `admin` could ban, edit or sign out a
+  `super_admin`. Confirmed against the running API: an admin's `ban-user` on
+  the seeded super admin returned 200 and banned it. A `hooks.before` guard
+  now refuses targeted admin endpoints on a super admin unless the caller is
+  one, and refuses changing one's own role.
+- F9-F10: one admin PR (applications, stores, categories, orders, payments
+  and reconciliation, users, sessions). Business data uses the generated
+  client; users and sessions use the typed Better Auth admin client. The
+  console context exposes the administrator's role for `useCan`; the UI
+  mirrors the API's super admin rule (no actions on a super admin unless the
+  administrator is one, none on oneself).
+- End-to-end tests on development servers wait for the page to settle before
+  opening dialogs: the first visit to a route compiles it and Fast Refresh
+  remounts the page, dropping state set by an early click.
+
 ## Capability gaps
 
 Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
 ## Next step
 
-Merge the Merchant Dashboard PR, then the backend fix #64 (platform admins
-cannot act on super admins), then F9-F10 (Platform Admin, branch
-`feat/f9-platform-admin`).
+Merge #64 once its refreshed CI passes, rebase `feat/f9-platform-admin` on
+main, rebuild and restart the local API, run `e2e/admin.spec.ts`, then open
+the F9-F10 PR. Then F11-A.

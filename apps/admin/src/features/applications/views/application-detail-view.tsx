@@ -58,10 +58,14 @@ export function ApplicationDetailView({
     ['Country', data.countryCode],
     ['Submitted', <DateTime key="submitted" value={data.createdAt} />],
     [
-      'Applicant user ID',
-      <span key="applicant" className="font-mono text-xs break-all">
+      'Applicant',
+      <Link
+        key="applicant"
+        href={`/users/${data.applicantUserId}` as Route}
+        className="font-mono text-xs break-all text-link hover:underline"
+      >
         {data.applicantUserId}
-      </span>,
+      </Link>,
     ],
   ];
   if (data.reviewedAt)

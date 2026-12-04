@@ -68,10 +68,14 @@ export function StoreDetailView({ storeId }: { storeId: string }) {
       </span>,
     ],
     [
-      'Owner user ID',
-      <span key="owner" className="font-mono text-xs break-all">
+      'Owner',
+      <Link
+        key="owner"
+        href={`/users/${data.ownerUserId}` as Route}
+        className="font-mono text-xs break-all text-link hover:underline"
+      >
         {data.ownerUserId}
-      </span>,
+      </Link>,
     ],
   ];
 
