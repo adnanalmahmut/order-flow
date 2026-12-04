@@ -82,7 +82,8 @@
     "frontend:build": "pnpm --filter @repo/authz-policy build && pnpm --filter \"./apps/{admin,merchant,storefront}\" build",
     "frontend:check": "pnpm frontend:format:check && pnpm frontend:direction && pnpm frontend:typecheck && pnpm frontend:lint && pnpm frontend:test && pnpm frontend:build",
     "test:scripts": "node --test scripts/*.test.mjs",
-    "architecture:web": "for app in admin merchant storefront; do depcruise --config .dependency-cruiser.cjs --ts-config apps/$app/tsconfig.json apps/$app/src || exit 1; done"
+    "architecture:web": "for app in admin merchant storefront; do depcruise --config .dependency-cruiser.cjs --ts-config apps/$app/tsconfig.json apps/$app/src || exit 1; done",
+    "frontend:test:browser": "pnpm --filter @repo/ui test:browser"
   },
   "devDependencies": {
     "dependency-cruiser": "^18.9.0",

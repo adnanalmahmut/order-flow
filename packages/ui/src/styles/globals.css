@@ -1,4 +1,234 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+@import './tokens.css';
 
 /* Scan this package's components for utilities wherever the CSS is imported. */
 @source '../';
+
+/* next-themes toggles .dark on <html> (KAF pattern). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-canvas: var(--canvas);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-card-tinted: var(--card-tinted);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-selected: var(--selected);
+  --color-selected-foreground: var(--selected-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-link: var(--link);
+  --color-destructive: var(--destructive);
+  --color-destructive-hover: var(--destructive-hover);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-danger: var(--danger);
+  --color-danger-surface: var(--danger-surface);
+  --color-success: var(--success);
+  --color-success-surface: var(--success-surface);
+  --color-warning: var(--warning);
+  --color-warning-surface: var(--warning-surface);
+  --color-info: var(--info);
+  --color-info-surface: var(--info-surface);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-active: var(--sidebar-active);
+  --color-sidebar-active-foreground: var(--sidebar-active-foreground);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  /* KAF type scale, re-tuned for Latin text; Tailwind's xs-4xl remain. */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-body: 0.9375rem;
+  --text-body--line-height: 1.6;
+  --text-h3: 1.125rem;
+  --text-h3--line-height: 1.4;
+  --text-h2: clamp(1.625rem, 2.4vw, 2.25rem);
+  --text-h2--line-height: 1.2;
+  --text-h1: clamp(2rem, 3.6vw, 3.25rem);
+  --text-h1--line-height: 1.12;
+  --font-weight-semibold-plus: 650;
+  --leading-tight: 1.15;
+  --leading-snug: 1.26;
+  --leading-relaxed: 1.75;
+
+  /* KAF radii; --radius-sm is the default for controls. */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-2xl: 28px;
+
+  --shadow-glass: var(--shadow-glass);
+  --shadow-dropdown: var(--shadow-dropdown);
+  --shadow-floating: var(--shadow-floating);
+  --shadow-modal: var(--shadow-modal);
+  --shadow-card: var(--shadow-card);
+
+  /* KAF layout system. */
+  --container-content: var(--layout-content-max-width);
+  --container-reading: var(--layout-reading-max-width);
+  --spacing-gutter: var(--layout-page-gutter);
+  --spacing-section: var(--layout-section-space-y);
+  --spacing-section-compact: var(--layout-section-space-y-compact);
+  --spacing-section-gap: var(--layout-section-gap);
+  --spacing-nav: var(--nav-height);
+
+  --ease-smooth: var(--ease-smooth);
+  --animate-fade-in: fade-in var(--duration-fast) var(--ease-smooth);
+  --animate-fade-out: fade-out var(--duration-fast) var(--ease-smooth);
+  --animate-pop-in: pop-in var(--duration-fast) var(--ease-smooth);
+  --animate-pop-out: pop-out var(--duration-fast) var(--ease-smooth);
+  --animate-rise-in: rise-in var(--duration-base) var(--ease-smooth);
+  --animate-rise-out: rise-out var(--duration-fast) var(--ease-smooth);
+  --animate-slide-in-end: slide-in-end var(--duration-base) var(--ease-smooth);
+  --animate-slide-out-end: slide-out-end var(--duration-fast) var(--ease-smooth);
+  --animate-slide-in-start: slide-in-start var(--duration-base)
+    var(--ease-smooth);
+  --animate-slide-out-start: slide-out-start var(--duration-fast)
+    var(--ease-smooth);
+  --animate-accordion-down: accordion-down var(--duration-base)
+    var(--ease-smooth);
+  --animate-accordion-up: accordion-up var(--duration-base) var(--ease-smooth);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* One visible focus indicator for everything (fixes KAF's removed ring). */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--selected);
+    color: var(--selected-foreground);
+  }
+
+  /* KAF's reduced-motion kill switch. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes pop-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes rise-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes rise-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+/* Sheets enter from the inline end or start edge of this LTR product. */
+@keyframes slide-in-end {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes slide-out-end {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes slide-in-start {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes slide-out-start {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes accordion-down {
+  from {
+    height: 0;
+  }
+  to {
+    height: var(--radix-accordion-content-height);
+  }
+}
+@keyframes accordion-up {
+  from {
+    height: var(--radix-accordion-content-height);
+  }
+  to {
+    height: 0;
+  }
+}

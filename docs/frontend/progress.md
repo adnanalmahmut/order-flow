@@ -13,8 +13,8 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
 |---|---|---|---|
 | Docs: plan and staging status | Merged | #57 | `bd1655a` |
 | F0 Backend contract preparation | In review | #58 | |
-| F1 Workspace, tooling and CI | In progress | | |
-| F2 Design system | Pending | | |
+| F1 Workspace, tooling and CI | In review | #59 | |
+| F2 Design system | In progress | | |
 | F3 API client, auth modals, shells | Pending | | |
 | F4-F6 Storefront | Pending | | |
 | F7-F8 Merchant Dashboard | Pending | | |
@@ -38,6 +38,14 @@ F11 is split into local acceptance (F11-A) and deferred cloud deployment
   because its non-deprecated release needs Vitest 5.
 - Local HTTPS edge: Caddy on `:8443` with `shop`, `merchant` and `admin`
   `.orderflow.localhost` hosts.
+- F2: KAF-derived tokens with AA corrections (138 contrast pairs tested in both
+  themes), Geist (OFL) fonts, Radix-only primitives, ModalBlock and Dialog
+  adaptations, dashboard and storefront shells. Accessibility defects found and
+  fixed: Radix dialogs dropped focus to `<body>` when opened from a non-Trigger
+  button (now restored to the opener); modal dropdowns hid the page from
+  assistive technology (menus are non-modal); popovers needed accessible
+  names; card titles broke heading order. Matrix:
+  [design-system.md](design-system.md).
 
 ## Capability gaps
 
@@ -45,4 +53,4 @@ Maintained in [capability-gaps.md](capability-gaps.md) once F0 lands.
 
 ## Next step
 
-Merge F0 (#58) and F1, then build the design system (F2).
+Merge F0 (#58), F1 (#59) and F2, then build the API client, auth modals and shells (F3).
