@@ -29,16 +29,32 @@ export function CategoriesView() {
   const [creating, setCreating] = useState(false);
   const columns = useMemo(
     () => [
-      column.accessor('name', { header: 'Name', cell: (info) => <span className="font-semibold">{info.getValue()}</span> }),
+      column.accessor('name', {
+        header: 'Name',
+        cell: (info) => (
+          <span className="font-semibold">{info.getValue()}</span>
+        ),
+      }),
       column.accessor('status', {
         header: 'Status',
         cell: (info) => (
-          <Badge tone={info.getValue() === 'active' ? 'success' : 'neutral'} size="sm">
+          <Badge
+            tone={info.getValue() === 'active' ? 'success' : 'neutral'}
+            size="sm"
+          >
             {info.getValue() === 'active' ? 'Active' : 'Archived'}
           </Badge>
         ),
       }),
-      ...(canManage ? [column.display({ id: 'actions', header: () => <span className="sr-only">Actions</span>, cell: (info) => <CategoryActions category={info.row.original} /> })] : []),
+      ...(canManage
+        ? [
+            column.display({
+              id: 'actions',
+              header: () => <span className="sr-only">Actions</span>,
+              cell: (info) => <CategoryActions category={info.row.original} />,
+            }),
+          ]
+        : []),
     ],
     [canManage],
   );
@@ -57,7 +73,11 @@ export function CategoriesView() {
       />
       <Card padding="none" className="gap-0">
         {categories.isError ? (
-          <ErrorState description={describeError(categories.error)} requestId={requestIdOf(categories.error)} onRetry={() => void categories.refetch()} />
+          <ErrorState
+            description={describeError(categories.error)}
+            requestId={requestIdOf(categories.error)}
+            onRetry={() => void categories.refetch()}
+          />
         ) : (
           <div className="px-2">
             <DataTable
@@ -66,7 +86,13 @@ export function CategoriesView() {
               caption="Categories"
               getRowId={(row) => row.id}
               loading={categories.isPending}
-              empty={<EmptyState icon={Tags} title="No categories yet" description="Create the first category for merchants to use." />}
+              empty={
+                <EmptyState
+                  icon={Tags}
+                  title="No categories yet"
+                  description="Create the first category for merchants to use."
+                />
+              }
             />
           </div>
         )}

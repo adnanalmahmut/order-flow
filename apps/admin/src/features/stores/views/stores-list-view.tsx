@@ -23,14 +23,28 @@ const columns = [
   column.accessor('name', {
     header: 'Store',
     cell: (info) => (
-      <Link href={`/stores/${info.row.original.id}` as Route} className="font-semibold text-link hover:underline">
+      <Link
+        href={`/stores/${info.row.original.id}` as Route}
+        className="font-semibold text-link hover:underline"
+      >
         {info.getValue()}
       </Link>
     ),
   }),
-  column.accessor('slug', { header: 'Address', cell: (info) => <span className="font-mono text-xs">{info.getValue()}</span> }),
-  column.accessor('createdAt', { header: 'Created', cell: (info) => <DateTime value={info.getValue()} style="date" /> }),
-  column.accessor('status', { header: 'Status', cell: (info) => <StoreStatusBadge status={info.getValue()} /> }),
+  column.accessor('slug', {
+    header: 'Address',
+    cell: (info) => (
+      <span className="font-mono text-xs">{info.getValue()}</span>
+    ),
+  }),
+  column.accessor('createdAt', {
+    header: 'Created',
+    cell: (info) => <DateTime value={info.getValue()} style="date" />,
+  }),
+  column.accessor('status', {
+    header: 'Status',
+    cell: (info) => <StoreStatusBadge status={info.getValue()} />,
+  }),
 ];
 
 export function StoresListView() {
@@ -38,10 +52,17 @@ export function StoresListView() {
   const stores = useStores(pager.cursor);
   return (
     <>
-      <PageHeader title="Stores" description="Every store on the platform. Suspending a store hides it and its products from shoppers." />
+      <PageHeader
+        title="Stores"
+        description="Every store on the platform. Suspending a store hides it and its products from shoppers."
+      />
       <Card padding="none" className="gap-0">
         {stores.isError ? (
-          <ErrorState description={describeError(stores.error)} requestId={requestIdOf(stores.error)} onRetry={() => void stores.refetch()} />
+          <ErrorState
+            description={describeError(stores.error)}
+            requestId={requestIdOf(stores.error)}
+            onRetry={() => void stores.refetch()}
+          />
         ) : (
           <div className="px-2">
             <DataTable
@@ -50,7 +71,13 @@ export function StoresListView() {
               caption="Stores"
               getRowId={(row) => row.id}
               loading={stores.isPending}
-              empty={<EmptyState icon={Store} title="No stores yet" description="Stores appear here when merchant applications are approved." />}
+              empty={
+                <EmptyState
+                  icon={Store}
+                  title="No stores yet"
+                  description="Stores appear here when merchant applications are approved."
+                />
+              }
             />
           </div>
         )}

@@ -7,7 +7,15 @@ import {
   applicationAdminControllerRejectV1BodyRejectionReasonMin as REASON_MIN,
 } from '@repo/api-client/schemas/merchant-application-administration';
 import { ConfirmDialog } from '@repo/ui/components/confirm-dialog';
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@repo/ui/components/form';
+import {
+  Form,
+  FormControl,
+  FormDescription,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@repo/ui/components/form';
 import { Textarea } from '@repo/ui/components/input';
 import { toast } from '@repo/ui/components/toaster';
 import { useForm } from 'react-hook-form';
@@ -16,13 +24,28 @@ import { z } from 'zod';
 import { useRejectApplication } from '../api/application-queries';
 
 const schema = z.object({
-  rejectionReason: z.string().trim().min(REASON_MIN, `Use at least ${REASON_MIN} characters.`).max(REASON_MAX, `Use at most ${REASON_MAX} characters.`),
+  rejectionReason: z
+    .string()
+    .trim()
+    .min(REASON_MIN, `Use at least ${REASON_MIN} characters.`)
+    .max(REASON_MAX, `Use at most ${REASON_MAX} characters.`),
 });
 type Values = z.infer<typeof schema>;
 
-export function RejectDialog({ applicationId, open, onOpenChange }: { applicationId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function RejectDialog({
+  applicationId,
+  open,
+  onOpenChange,
+}: {
+  applicationId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const reject = useRejectApplication(applicationId);
-  const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { rejectionReason: '' } });
+  const form = useForm<Values>({
+    resolver: zodResolver(schema),
+    defaultValues: { rejectionReason: '' },
+  });
   const submit = form.handleSubmit((values) =>
     reject.mutate(values.rejectionReason, {
       onSuccess: () => {
@@ -32,7 +55,9 @@ export function RejectDialog({ applicationId, open, onOpenChange }: { applicatio
       },
       onError: (error) => {
         const fields = fieldErrorsOf(error);
-        fields.forEach(({ message }) => form.setError('rejectionReason', { message }));
+        fields.forEach(({ message }) =>
+          form.setError('rejectionReason', { message }),
+        );
         if (fields.length === 0) toast.error(describeError(error));
       },
     }),

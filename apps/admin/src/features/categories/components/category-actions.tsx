@@ -17,13 +17,27 @@ export function CategoryActions({ category }: { category: CategoryDto }) {
   if (category.status === 'archived') return null;
   return (
     <div className="flex justify-end gap-2">
-      <Button size="sm" variant="outline" onClick={() => setRenaming(true)} aria-label={`Rename ${category.name}`}>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => setRenaming(true)}
+        aria-label={`Rename ${category.name}`}
+      >
         Rename
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => setArchiving(true)} aria-label={`Archive ${category.name}`}>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => setArchiving(true)}
+        aria-label={`Archive ${category.name}`}
+      >
         Archive
       </Button>
-      <CategoryDialog category={category} open={renaming} onOpenChange={setRenaming} />
+      <CategoryDialog
+        category={category}
+        open={renaming}
+        onOpenChange={setRenaming}
+      />
       <ConfirmDialog
         open={archiving}
         onOpenChange={setArchiving}

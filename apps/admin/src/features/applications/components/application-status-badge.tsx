@@ -7,7 +7,11 @@ const STATUS = {
   rejected: { tone: 'danger', label: 'Rejected' },
 } as const;
 
-export function ApplicationStatusBadge({ status }: { status: MerchantApplicationDto['status'] }) {
+export function ApplicationStatusBadge({
+  status,
+}: {
+  status: MerchantApplicationDto['status'];
+}) {
   return (
     <Badge tone={STATUS[status].tone} size="sm">
       {STATUS[status].label}

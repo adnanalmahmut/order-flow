@@ -1,9 +1,21 @@
 'use client';
 
 import { Badge } from '@repo/ui/components/badge';
-import { AppShell, SidebarLink, SidebarSection } from '@repo/ui/layout/app-shell';
+import {
+  AppShell,
+  SidebarLink,
+  SidebarSection,
+} from '@repo/ui/layout/app-shell';
 import { ThemeToggle } from '@repo/ui/theme/theme-toggle';
-import { ClipboardList, CreditCard, LayoutDashboard, Receipt, Store, Tags, Users } from 'lucide-react';
+import {
+  ClipboardList,
+  CreditCard,
+  LayoutDashboard,
+  Receipt,
+  Store,
+  Tags,
+  Users,
+} from 'lucide-react';
 import type { Route } from 'next';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -14,7 +26,10 @@ import { AccountMenu } from '@/features/auth';
 
 import { AdminProvider, type Administrator } from '../admin-context';
 
-const ROLE_LABEL: Record<string, string> = { super_admin: 'Super admin', admin: 'Admin' };
+const ROLE_LABEL: Record<string, string> = {
+  super_admin: 'Super admin',
+  admin: 'Admin',
+};
 
 const NAV = [
   { href: '/', label: 'Overview', icon: LayoutDashboard },
@@ -26,7 +41,13 @@ const NAV = [
   { href: '/users', label: 'Users', icon: Users },
 ] as const;
 
-export function ConsoleShell({ administrator, children }: { administrator: Administrator; children: ReactNode }) {
+export function ConsoleShell({
+  administrator,
+  children,
+}: {
+  administrator: Administrator;
+  children: ReactNode;
+}) {
   const pathname = usePathname();
   return (
     <AdminProvider administrator={administrator}>
@@ -50,7 +71,12 @@ export function ConsoleShell({ administrator, children }: { administrator: Admin
         navigation={
           <SidebarSection>
             {NAV.map(({ href, label, icon: Icon }) => (
-              <SidebarLink key={href} active={href === '/' ? pathname === '/' : pathname.startsWith(href)}>
+              <SidebarLink
+                key={href}
+                active={
+                  href === '/' ? pathname === '/' : pathname.startsWith(href)
+                }
+              >
                 <Link href={href as Route}>
                   <Icon aria-hidden="true" /> {label}
                 </Link>

@@ -17,17 +17,32 @@ const columns = [
   column.accessor('proposedStoreName', {
     header: 'Store',
     cell: (info) => (
-      <Link href={`/applications/${info.row.original.id}` as Route} className="font-semibold text-link hover:underline">
+      <Link
+        href={`/applications/${info.row.original.id}` as Route}
+        className="font-semibold text-link hover:underline"
+      >
         {info.getValue()}
       </Link>
     ),
   }),
   column.accessor('countryCode', { header: 'Country' }),
-  column.accessor('createdAt', { header: 'Submitted', cell: (info) => <DateTime value={info.getValue()} /> }),
-  column.accessor('status', { header: 'Status', cell: (info) => <ApplicationStatusBadge status={info.getValue()} /> }),
+  column.accessor('createdAt', {
+    header: 'Submitted',
+    cell: (info) => <DateTime value={info.getValue()} />,
+  }),
+  column.accessor('status', {
+    header: 'Status',
+    cell: (info) => <ApplicationStatusBadge status={info.getValue()} />,
+  }),
 ];
 
-export function ApplicationsTable({ applications, loading }: { applications: MerchantApplicationDto[]; loading: boolean }) {
+export function ApplicationsTable({
+  applications,
+  loading,
+}: {
+  applications: MerchantApplicationDto[];
+  loading: boolean;
+}) {
   return (
     <DataTable
       columns={columns}
@@ -35,7 +50,13 @@ export function ApplicationsTable({ applications, loading }: { applications: Mer
       caption="Merchant applications"
       getRowId={(row) => row.id}
       loading={loading}
-      empty={<EmptyState icon={ClipboardList} title="No applications here" description="Applications to open a store appear here." />}
+      empty={
+        <EmptyState
+          icon={ClipboardList}
+          title="No applications here"
+          description="Applications to open a store appear here."
+        />
+      }
     />
   );
 }

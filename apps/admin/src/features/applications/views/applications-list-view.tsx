@@ -9,7 +9,10 @@ import { ErrorState } from '@repo/ui/components/states';
 import { useCursorPagination } from '@repo/ui/hooks/cursor-pagination';
 import { useState } from 'react';
 
-import { useApplications, type ApplicationStatus } from '../api/application-queries';
+import {
+  useApplications,
+  type ApplicationStatus,
+} from '../api/application-queries';
 import { ApplicationsTable } from '../components/applications-table';
 
 const FILTERS: Array<{ value: ApplicationStatus | 'all'; label: string }> = [
@@ -23,9 +26,21 @@ export function ApplicationsListView() {
   const [status, setStatus] = useState<ApplicationStatus | 'all'>('pending');
   return (
     <>
-      <PageHeader title="Merchant applications" description="Review requests to open a store. Approval creates the merchant's organization and a draft store." />
-      <FilterPills label="Filter applications by status" options={FILTERS} value={status} onChange={setStatus} className="mb-4" />
-      <ApplicationsPage key={status} status={status === 'all' ? undefined : status} />
+      <PageHeader
+        title="Merchant applications"
+        description="Review requests to open a store. Approval creates the merchant's organization and a draft store."
+      />
+      <FilterPills
+        label="Filter applications by status"
+        options={FILTERS}
+        value={status}
+        onChange={setStatus}
+        className="mb-4"
+      />
+      <ApplicationsPage
+        key={status}
+        status={status === 'all' ? undefined : status}
+      />
     </>
   );
 }
@@ -36,10 +51,17 @@ function ApplicationsPage({ status }: { status?: ApplicationStatus }) {
   return (
     <Card padding="none" className="gap-0">
       {applications.isError ? (
-        <ErrorState description={describeError(applications.error)} requestId={requestIdOf(applications.error)} onRetry={() => void applications.refetch()} />
+        <ErrorState
+          description={describeError(applications.error)}
+          requestId={requestIdOf(applications.error)}
+          onRetry={() => void applications.refetch()}
+        />
       ) : (
         <div className="px-2">
-          <ApplicationsTable applications={applications.data?.items ?? []} loading={applications.isPending} />
+          <ApplicationsTable
+            applications={applications.data?.items ?? []}
+            loading={applications.isPending}
+          />
         </div>
       )}
       <CursorPager

@@ -7,7 +7,11 @@ const STATUS = {
   suspended: { tone: 'danger', label: 'Suspended' },
 } as const;
 
-export function StoreStatusBadge({ status }: { status: ManagedStoreDto['status'] }) {
+export function StoreStatusBadge({
+  status,
+}: {
+  status: ManagedStoreDto['status'];
+}) {
   return (
     <Badge tone={STATUS[status].tone} size="sm">
       {STATUS[status].label}

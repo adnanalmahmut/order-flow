@@ -3,7 +3,13 @@
 import { describeError, requestIdOf } from '@repo/api-client/messages';
 import { Breadcrumb } from '@repo/ui/components/breadcrumb';
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@repo/ui/components/card';
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@repo/ui/components/card';
 import { ConfirmDialog } from '@repo/ui/components/confirm-dialog';
 import { DateTime } from '@repo/ui/components/date-time';
 import { PageHeader } from '@repo/ui/components/page-header';
@@ -16,11 +22,18 @@ import { useState, type ReactNode } from 'react';
 
 import { useCan } from '@/features/console';
 
-import { useApplication, useApproveApplication } from '../api/application-queries';
+import {
+  useApplication,
+  useApproveApplication,
+} from '../api/application-queries';
 import { ApplicationStatusBadge } from '../components/application-status-badge';
 import { RejectDialog } from '../components/reject-dialog';
 
-export function ApplicationDetailView({ applicationId }: { applicationId: string }) {
+export function ApplicationDetailView({
+  applicationId,
+}: {
+  applicationId: string;
+}) {
   const application = useApplication(applicationId);
   const approve = useApproveApplication(applicationId);
   const canApprove = useCan('merchantApplication', 'approve');
@@ -29,7 +42,14 @@ export function ApplicationDetailView({ applicationId }: { applicationId: string
   const [rejecting, setRejecting] = useState(false);
 
   if (application.isPending) return <Skeleton className="h-96 w-full" />;
-  if (application.isError) return <ErrorState description={describeError(application.error)} requestId={requestIdOf(application.error)} onRetry={() => void application.refetch()} />;
+  if (application.isError)
+    return (
+      <ErrorState
+        description={describeError(application.error)}
+        requestId={requestIdOf(application.error)}
+        onRetry={() => void application.refetch()}
+      />
+    );
   const data = application.data;
   const pending = data.status === 'pending';
 
@@ -37,14 +57,33 @@ export function ApplicationDetailView({ applicationId }: { applicationId: string
     ['Contact phone', data.contactPhone],
     ['Country', data.countryCode],
     ['Submitted', <DateTime key="submitted" value={data.createdAt} />],
-    ['Applicant user ID', <span key="applicant" className="font-mono text-xs break-all">{data.applicantUserId}</span>],
+    [
+      'Applicant user ID',
+      <span key="applicant" className="font-mono text-xs break-all">
+        {data.applicantUserId}
+      </span>,
+    ],
   ];
-  if (data.reviewedAt) details.push(['Decided', <DateTime key="decided" value={data.reviewedAt} />]);
+  if (data.reviewedAt)
+    details.push([
+      'Decided',
+      <DateTime key="decided" value={data.reviewedAt} />,
+    ]);
 
   return (
     <>
       <PageHeader
-        breadcrumb={<Breadcrumb items={[{ label: 'Applications', link: <Link href={'/applications' as Route}>Applications</Link> }, { label: data.proposedStoreName }]} />}
+        breadcrumb={
+          <Breadcrumb
+            items={[
+              {
+                label: 'Applications',
+                link: <Link href={'/applications' as Route}>Applications</Link>,
+              },
+              { label: data.proposedStoreName },
+            ]}
+          />
+        }
         title={data.proposedStoreName}
         actions={<ApplicationStatusBadge status={data.status} />}
       />
@@ -54,7 +93,9 @@ export function ApplicationDetailView({ applicationId }: { applicationId: string
             <CardTitle>What they sell</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-5">
-            <p className="text-sm whitespace-pre-line">{data.businessDescription}</p>
+            <p className="text-sm whitespace-pre-line">
+              {data.businessDescription}
+            </p>
             <dl className="grid gap-3 text-sm sm:grid-cols-2">
               {details.map(([label, value]) => (
                 <div key={label} className="flex flex-col gap-0.5">
@@ -70,7 +111,12 @@ export function ApplicationDetailView({ applicationId }: { applicationId: string
             <CardTitle>Decision</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 text-sm">
-            {pending ? <p className="text-muted-foreground">Approval creates the merchant's organization and a draft store they publish when ready.</p> : null}
+            {pending ? (
+              <p className="text-muted-foreground">
+                Approval creates the merchant's organization and a draft store
+                they publish when ready.
+              </p>
+            ) : null}
             {data.status === 'rejected' ? (
               <p>
                 <span className="font-semibold">Reason: </span>
@@ -78,14 +124,19 @@ export function ApplicationDetailView({ applicationId }: { applicationId: string
               </p>
             ) : null}
             {data.status === 'approved' && data.approvedStoreId ? (
-              <Link href={`/stores/${data.approvedStoreId}` as Route} className="font-semibold text-link hover:underline">
+              <Link
+                href={`/stores/${data.approvedStoreId}` as Route}
+                className="font-semibold text-link hover:underline"
+              >
                 View the store
               </Link>
             ) : null}
           </CardContent>
           {pending && (canApprove || canReject) ? (
             <CardFooter className="flex-wrap gap-2">
-              {canApprove ? <Button onClick={() => setConfirmApprove(true)}>Approve</Button> : null}
+              {canApprove ? (
+                <Button onClick={() => setConfirmApprove(true)}>Approve</Button>
+              ) : null}
               {canReject ? (
                 <Button variant="outline" onClick={() => setRejecting(true)}>
                   Reject
@@ -115,7 +166,11 @@ export function ApplicationDetailView({ applicationId }: { applicationId: string
           })
         }
       />
-      <RejectDialog applicationId={applicationId} open={rejecting} onOpenChange={setRejecting} />
+      <RejectDialog
+        applicationId={applicationId}
+        open={rejecting}
+        onOpenChange={setRejecting}
+      />
     </>
   );
 }
