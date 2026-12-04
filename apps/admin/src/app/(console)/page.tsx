@@ -1,5 +1,5 @@
-import { PageHeader } from '@repo/ui/components/page-header';
+import { OverviewView } from '@/features/overview';
 
 export default function OverviewPage() {
-  return <PageHeader title="Overview" description="Platform operations." />;
+  return <OverviewView />;
 }

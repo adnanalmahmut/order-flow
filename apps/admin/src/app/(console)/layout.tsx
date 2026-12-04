@@ -3,7 +3,8 @@ import type { ReactNode } from 'react';
 
 import { Brand } from '@/components/brand';
 import { SignInActions, SignOutAction } from '@/features/auth';
-import { ConsoleShell, getConsoleAccess } from '@/features/console';
+import { ConsoleShell } from '@/features/console';
+import { getConsoleAccess } from '@/features/console/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,5 +34,14 @@ export default async function ConsoleLayout({
       />
     );
   }
-  return <ConsoleShell>{children}</ConsoleShell>;
+  return (
+    <ConsoleShell
+      administrator={{
+        userId: access.session.user.id,
+        role: access.session.user.role ?? '',
+      }}
+    >
+      {children}
+    </ConsoleShell>
+  );
 }
