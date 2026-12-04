@@ -14,6 +14,7 @@ import {
 } from 'react';
 
 import { authAction, authClient, fetchSession } from './auth';
+import { apiFetch } from './fetcher';
 import { onUnauthorized, safeReturnPath } from './auth-events';
 import { isProblem } from './messages';
 import { sessionQueryKey, type Session } from './session';
@@ -184,13 +185,17 @@ export function AuthProvider({
         }),
       async signIn({ email, password }) {
         try {
-          await authAction(
-            authClient.signIn.email({
+          // Called directly: Better Auth's client follows `callbackURL` with a
+          // full-page redirect after signing in. The URL is still needed for
+          // the verification email that an unverified sign-in triggers.
+          await apiFetch('/api/auth/sign-in/email', {
+            method: 'POST',
+            body: JSON.stringify({
               email,
               password,
               callbackURL: callbackUrl('verified'),
             }),
-          );
+          });
         } catch (error) {
           if (isProblem(error, 'EMAIL_NOT_VERIFIED')) {
             update({

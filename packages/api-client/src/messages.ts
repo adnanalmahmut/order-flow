@@ -60,3 +60,8 @@ export function describeError(error: unknown): string {
 export function isProblem(error: unknown, code: string): error is ApiProblem {
   return error instanceof ApiProblem && error.code === code;
 }
+
+/** The API request id behind a failure, for support references. */
+export function requestIdOf(error: unknown): string | undefined {
+  return error instanceof ApiProblem ? error.requestId : undefined;
+}
