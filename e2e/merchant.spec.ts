@@ -68,7 +68,9 @@ test('an owner manages a product from draft to stocked and published', async ({ 
   await page.getByRole('radio', { name: 'Remove stock' }).click();
   await page.getByLabel('Quantity').fill('50');
   await page.getByRole('button', { name: 'Apply adjustment' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'Not enough stock for this decrease.' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Stock cannot go below the units reserved for open orders' })).toBeVisible();
+  // The rejected decrease left stock and history unchanged.
+  await expect(page.getByRole('cell', { name: '-50' })).toHaveCount(0);
 });
 
 test('merchant orders show the store part of customer orders', async ({ page }) => {

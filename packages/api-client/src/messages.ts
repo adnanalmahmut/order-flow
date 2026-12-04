@@ -35,7 +35,10 @@ const MESSAGES: Record<string, string> = {
   PAYMENT_PROVIDER_UNAVAILABLE: 'Online payment is not available right now.',
   CART_ITEM_LIMIT: 'Your cart has reached its item limit.',
   CART_PRODUCT_UNAVAILABLE: 'This product is not available right now.',
-  INVENTORY_INSUFFICIENT_STOCK: 'Not enough stock for this decrease.',
+  // Raised for a decrease below the units reserved for open checkouts and for
+  // an increase past the supported maximum; the message covers both.
+  INVENTORY_ADJUSTMENT_CONFLICT:
+    'Stock cannot go below the units reserved for open orders or above the supported maximum. Check the quantity and try again.',
   STORE_STATE_CONFLICT: 'The store changed state. Refresh and try again.',
   MERCHANT_APPLICATION_ALREADY_PENDING:
     'You already have an application under review.',
