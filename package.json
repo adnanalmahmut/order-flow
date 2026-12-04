@@ -73,20 +73,27 @@
     "web:dev": "pnpm --parallel --filter @app/storefront --filter @app/merchant --filter @app/admin dev",
     "web:edge": "docker compose -f infra/compose/compose.web.yaml up -d --wait",
     "web:edge:down": "docker compose -f infra/compose/compose.web.yaml down",
-    "frontend:format": "prettier --write \"apps/{admin,merchant,storefront}/**/*.{ts,tsx,css,json,md}\" \"packages/{ui,api-client}/**/*.{ts,tsx,css,json,md}\" \"scripts/**/*.mjs\" --ignore-path .gitignore --ignore-path .prettierignore",
-    "frontend:format:check": "prettier --check \"apps/{admin,merchant,storefront}/**/*.{ts,tsx,css,json,md}\" \"packages/{ui,api-client}/**/*.{ts,tsx,css,json,md}\" \"scripts/**/*.mjs\" --ignore-path .gitignore --ignore-path .prettierignore",
+    "frontend:format": "prettier --write \"apps/{admin,merchant,storefront}/**/*.{ts,tsx,css,json,md}\" \"packages/{ui,api-client}/**/*.{ts,tsx,css,json,md}\" \"scripts/**/*.mjs\" \"e2e/**/*.ts\" playwright.config.ts --ignore-path .gitignore --ignore-path .prettierignore",
+    "frontend:format:check": "prettier --check \"apps/{admin,merchant,storefront}/**/*.{ts,tsx,css,json,md}\" \"packages/{ui,api-client}/**/*.{ts,tsx,css,json,md}\" \"scripts/**/*.mjs\" \"e2e/**/*.ts\" playwright.config.ts --ignore-path .gitignore --ignore-path .prettierignore",
     "frontend:direction": "node scripts/check-direction.mjs apps/admin/src apps/merchant/src apps/storefront/src packages/ui/src",
-    "frontend:typecheck": "pnpm --filter @repo/authz-policy build && pnpm --filter \"./packages/{ui,api-client}\" --filter \"./apps/{admin,merchant,storefront}\" typecheck",
+    "frontend:typecheck": "pnpm --filter @repo/authz-policy build && pnpm --filter \"./packages/{ui,api-client}\" --filter \"./apps/{admin,merchant,storefront}\" typecheck && tsc -p e2e/tsconfig.json",
     "frontend:lint": "pnpm --filter \"./packages/{ui,api-client}\" --filter \"./apps/{admin,merchant,storefront}\" lint",
     "frontend:test": "pnpm --filter \"./packages/{ui,api-client}\" --filter \"./apps/{admin,merchant,storefront}\" test",
     "frontend:build": "pnpm --filter @repo/authz-policy build && pnpm --filter \"./apps/{admin,merchant,storefront}\" build",
     "frontend:check": "pnpm frontend:format:check && pnpm frontend:direction && pnpm frontend:typecheck && pnpm frontend:lint && pnpm frontend:test && pnpm frontend:build",
     "test:scripts": "node --test scripts/*.test.mjs",
     "architecture:web": "for app in admin merchant storefront; do depcruise --config .dependency-cruiser.cjs --ts-config apps/$app/tsconfig.json apps/$app/src || exit 1; done",
-    "frontend:test:browser": "pnpm --filter @repo/ui test:browser"
+    "frontend:test:browser": "pnpm --filter @repo/ui test:browser",
+    "api-client:generate": "pnpm --filter @repo/api-client generate",
+    "api-client:check": "pnpm api-client:generate && git diff --exit-code -- packages/api-client/src/generated && test -z \"$(git status --porcelain -- packages/api-client/src/generated)\"",
+    "test:web-e2e": "playwright test"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.1",
+    "@types/node": "^24.19.4",
     "dependency-cruiser": "^18.9.0",
-    "prettier": "^3.4.2"
+    "prettier": "^3.4.2",
+    "typescript": "^6.0.3"
   }
 }

@@ -43,6 +43,8 @@ function runDepcruise(
       {
         cwd,
         encoding: 'utf-8',
+        // The JSON report for the whole repository exceeds the 1 MB default.
+        maxBuffer: 64 * 1024 * 1024,
       },
     );
   } catch (error) {

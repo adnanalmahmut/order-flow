@@ -118,7 +118,9 @@ export function ModalBlockHeader({
         className,
       )}
     >
-      <div className="flex size-8 shrink-0 items-center">{leadingAction}</div>
+      {leadingAction ? (
+        <div className="flex size-8 shrink-0 items-center">{leadingAction}</div>
+      ) : null}
       <div
         className={cn(
           'flex min-w-0 flex-1 flex-col gap-1 pt-0.5',

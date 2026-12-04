@@ -67,7 +67,6 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # Next.js
 next-env.d.ts
-.next/
 
 # Frontend test and Storybook output
 playwright-report/
