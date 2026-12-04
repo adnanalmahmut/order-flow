@@ -18,7 +18,10 @@ test('sign-up, email verification, sign-in and sign-out through the modal', asyn
   page.on(
     'console',
     (message) =>
-      message.type() === 'error' && consoleErrors.push(message.text()),
+      message.type() === 'error' &&
+      // signIn() waits out Better Auth's rate limit when earlier suites used it.
+      !/^Failed to load resource: .* 429/.test(message.text()) &&
+      consoleErrors.push(message.text()),
   );
 
   await signUpAndVerify(page, SHOP, 'Ada Shopper', email);

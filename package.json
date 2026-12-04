@@ -71,6 +71,7 @@
     "chaos:endurance": "node infra/performance/scripts/run-endurance-chaos.mjs",
     "chaos:backup-drill": "node infra/performance/scripts/pg-backup-restore-drill.mjs",
     "web:dev": "pnpm --parallel --filter @app/storefront --filter @app/merchant --filter @app/admin dev",
+    "web:start": "pnpm --parallel --filter @app/storefront --filter @app/merchant --filter @app/admin start",
     "web:edge": "docker compose -f infra/compose/compose.web.yaml up -d --wait",
     "web:edge:down": "docker compose -f infra/compose/compose.web.yaml down",
     "frontend:format": "prettier --write \"apps/{admin,merchant,storefront}/**/*.{ts,tsx,css,json,md}\" \"packages/{ui,api-client}/**/*.{ts,tsx,css,json,md}\" \"scripts/**/*.mjs\" \"e2e/**/*.ts\" playwright.config.ts --ignore-path .gitignore --ignore-path .prettierignore",
