@@ -1,7 +1,7 @@
 'use client';
 
 import { cva, type VariantProps } from 'class-variance-authority';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { cn } from '../lib/utils';
 import {
@@ -26,9 +26,11 @@ const modalVariants = cva('flex flex-col', {
       xl: 'sm:max-w-2xl',
       '2xl': 'sm:max-w-4xl',
     },
+    // KAF heights: the sheet leaves room below the navbar on phones; the
+    // centered dialog keeps 5.5rem above and below on larger screens.
     height: {
-      auto: 'h-auto max-h-[calc(100dvh-4rem)] sm:max-h-[calc(100dvh-8rem)]',
-      viewport: 'h-[calc(100dvh-4rem)] sm:h-[calc(100dvh-8rem)]',
+      auto: 'h-auto max-h-[calc(100dvh-5.5rem)] sm:max-h-[calc(100dvh-11rem)]',
+      viewport: 'h-[calc(100dvh-5.5rem)] sm:h-[calc(100dvh-11rem)]',
     },
     behavior: {
       sheetOnMobile: 'rounded-t-md rounded-b-none sm:rounded-md',
@@ -88,9 +90,13 @@ export function ModalBlock({
 }
 
 export interface ModalBlockHeaderProps {
-  title: ReactNode;
-  /** Required: it becomes the dialog's accessible description. */
-  description: ReactNode;
+  /**
+   * The dialog's accessible name. Leave title and description out when the
+   * body renders them with ModalBlockTitle and ModalBlockDescription (the
+   * KAF authentication layout); the header is then an action row.
+   */
+  title?: ReactNode;
+  description?: ReactNode;
   /** For example a Back button in a multi-step flow. */
   leadingAction?: ReactNode;
   showCloseButton?: boolean;
@@ -109,6 +115,22 @@ export function ModalBlockHeader({
   className,
 }: ModalBlockHeaderProps) {
   const centered = align === 'center';
+  if (title === undefined && description === undefined) {
+    // KAF ModalBlockHeader without content: back at the start, close at the end.
+    return (
+      <div
+        data-slot="modal-header"
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-4 px-6 py-4',
+          bordered && 'border-b',
+          className,
+        )}
+      >
+        {leadingAction ?? <span aria-hidden="true" />}
+        {showCloseButton ? <DialogCloseButton /> : null}
+      </div>
+    );
+  }
   return (
     <div
       data-slot="modal-header"
@@ -128,13 +150,34 @@ export function ModalBlockHeader({
         )}
       >
         <DialogTitle className="text-xl">{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
+        {description !== undefined ? (
+          <DialogDescription>{description}</DialogDescription>
+        ) : null}
       </div>
       <div className="flex size-8 shrink-0 items-center justify-end">
         {showCloseButton ? <DialogCloseButton /> : null}
       </div>
     </div>
   );
+}
+
+/** The dialog's visible, accessible title when it sits in the body (KAF auth layout). */
+export function ModalBlockTitle({
+  className,
+  ...props
+}: ComponentProps<typeof DialogTitle>) {
+  return (
+    <DialogTitle
+      className={cn('text-2xl font-semibold tracking-tight', className)}
+      {...props}
+    />
+  );
+}
+
+export function ModalBlockDescription(
+  props: ComponentProps<typeof DialogDescription>,
+) {
+  return <DialogDescription {...props} />;
 }
 
 const bodyWidth = cva('mx-auto w-full', {
@@ -163,7 +206,7 @@ export function ModalBlockBody({
     <div
       data-slot="modal-body"
       className={cn(
-        'min-h-0 flex-1 px-6 py-3',
+        'min-h-0 flex-1 touch-pan-y px-6 py-4',
         scrollable ? 'overflow-y-auto overscroll-contain' : 'overflow-visible',
         className,
       )}

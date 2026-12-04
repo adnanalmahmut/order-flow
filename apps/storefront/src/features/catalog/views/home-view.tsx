@@ -1,59 +1,48 @@
 import { Button } from '@repo/ui/components/button';
 import { Container, ResponsiveGrid, Section } from '@repo/ui/layout/container';
-import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 
+import { merchantOrigin } from '@/lib/merchant-origin';
+
 import {
+  getCategories,
   getProductPage,
   getStoreDirectory,
   getStores,
 } from '../api/catalog-server';
+import { Benefits } from '../components/home/benefits';
+import { CategoryGrid } from '../components/home/category-grid';
+import { HomeFaq } from '../components/home/home-faq';
+import { HomeHero } from '../components/home/home-hero';
+import { MerchantOffer } from '../components/home/merchant-offer';
+import { SectionHeading } from '../components/home/section-heading';
 import { ProductCard } from '../components/product-card';
 import { StoreCard } from '../components/store-card';
 
+/** The KAF landing composition with live catalog content. */
 export async function HomeView() {
-  const [products, stores, directory] = await Promise.all([
+  const [products, stores, directory, categories] = await Promise.all([
     getProductPage({}, 8),
     getStores(6),
     getStoreDirectory(),
+    getCategories(),
   ]);
   return (
-    <>
-      <Section surface="tinted" spacing="compact">
-        <Container className="flex flex-col items-start gap-5 py-6 md:py-10">
-          <h1 className="max-w-3xl text-h1 font-semibold tracking-tight text-balance">
-            Independent stores, one checkout.
-          </h1>
-          <p className="max-w-reading text-body text-muted-foreground">
-            Discover products from independent shops, keep them in one cart and
-            pay once. Each store ships its own part of your order.
-          </p>
-          <div className="flex flex-wrap gap-3">
-            <Button asChild variant="brand" size="lg">
-              <Link href="/products">
-                Browse products <ArrowRight aria-hidden="true" />
-              </Link>
-            </Button>
-            <Button asChild variant="outline" size="lg">
-              <Link href="/stores">Explore stores</Link>
-            </Button>
-          </div>
-        </Container>
-      </Section>
+    <div className="flex flex-col gap-section-gap">
+      <HomeHero
+        products={products.items}
+        storeCount={Object.keys(directory).length}
+      />
 
-      <Section spacing="compact">
-        <Container className="flex flex-col gap-6">
-          <div className="flex items-end justify-between gap-4">
-            <h2 className="text-h3 font-semibold">Products</h2>
-            <Link
-              href="/products"
-              className="text-sm font-semibold text-link hover:underline"
-            >
-              See all products
-            </Link>
-          </div>
+      <Section spacing="none" aria-labelledby="products-title">
+        <Container>
+          <SectionHeading
+            id="products-title"
+            eyebrow="New in the catalog"
+            title="Products from independent stores"
+          />
           {products.items.length > 0 ? (
-            <ul className="grid grid-cols-2 gap-x-4 gap-y-8 sm:grid-cols-3 lg:grid-cols-4">
+            <ul className="grid grid-cols-2 gap-x-3 gap-y-8 sm:grid-cols-3 md:gap-x-5 lg:grid-cols-4">
               {products.items.map((product) => (
                 <li key={product.id}>
                   <ProductCard
@@ -64,33 +53,46 @@ export async function HomeView() {
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-center text-sm text-muted-foreground">
               No products are available yet.
             </p>
           )}
+          <div className="mt-8 flex justify-center">
+            <Button asChild variant="outline" arrow>
+              <Link href="/products">See all products</Link>
+            </Button>
+          </div>
         </Container>
       </Section>
 
+      <CategoryGrid categories={categories} />
+      <Benefits />
+
       {stores.items.length > 0 ? (
-        <Section spacing="compact" surface="subtle">
-          <Container className="flex flex-col gap-6">
-            <div className="flex items-end justify-between gap-4">
-              <h2 className="text-h3 font-semibold">Stores</h2>
-              <Link
-                href="/stores"
-                className="text-sm font-semibold text-link hover:underline"
-              >
-                See all stores
-              </Link>
-            </div>
+        <Section spacing="none" aria-labelledby="stores-title">
+          <Container>
+            <SectionHeading
+              id="stores-title"
+              eyebrow="Stores"
+              title="Meet the shops"
+              description="Each store sets its own products and prices."
+            />
             <ResponsiveGrid columns={3}>
               {stores.items.map((store) => (
                 <StoreCard key={store.id} store={store} />
               ))}
             </ResponsiveGrid>
+            <div className="mt-8 flex justify-center">
+              <Button asChild variant="outline" arrow>
+                <Link href="/stores">See all stores</Link>
+              </Button>
+            </div>
           </Container>
         </Section>
       ) : null}
-    </>
+
+      <MerchantOffer merchantOrigin={merchantOrigin()} />
+      <HomeFaq />
+    </div>
   );
 }

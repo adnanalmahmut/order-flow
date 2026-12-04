@@ -21,7 +21,7 @@ export function SelectTrigger({
       data-slot="select-trigger"
       className={cn(
         fieldClasses,
-        'flex h-10 items-center justify-between gap-2 py-2 text-start data-[placeholder]:text-subtle-foreground [&>span]:truncate',
+        'flex h-11 items-center justify-between gap-2 py-2 text-start data-[placeholder]:text-subtle-foreground [&>span]:truncate',
         className,
       )}
       {...props}

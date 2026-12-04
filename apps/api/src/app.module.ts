@@ -36,6 +36,7 @@ import { OnboardingModule } from './modules/onboarding/onboarding.module.js';
 import { OrdersModule } from './modules/orders/orders.module.js';
 import { PaymentsModule } from './modules/payments/payments.module.js';
 import { ProblemsModule } from './modules/problems/problems.module.js';
+import { envFileOptions } from './config/env-files.js';
 
 @Module({
   imports: [
@@ -43,7 +44,7 @@ import { ProblemsModule } from './modules/problems/problems.module.js';
       isGlobal: true,
       cache: true,
       load: configurations,
-      envFilePath: ['.env', 'apps/api/.env'],
+      ...envFileOptions(),
     }),
     LoggingModule,
     TelemetryModule,

@@ -19,6 +19,7 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { EmptyState, ErrorState } from '@repo/ui/components/states';
 import { toast } from '@repo/ui/components/toaster';
 import { Container, Section } from '@repo/ui/layout/container';
+import { PageBand } from '@repo/ui/layout/page-band';
 import { CircleCheck, Lock } from 'lucide-react';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
@@ -92,18 +93,15 @@ export function OrderView({
 
   const data = order.data;
   return (
-    <Frame>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-2">
-          <h1 className="text-h2 font-semibold tracking-tight">
-            Order {data.id.slice(0, 8).toUpperCase()}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Placed <DateTime value={data.createdAt} />
-          </p>
-        </div>
-        <OrderStatusBadge status={data.status} />
-      </div>
+    <Frame
+      title={`Order ${data.id.slice(0, 8).toUpperCase()}`}
+      description={
+        <>
+          Placed <DateTime value={data.createdAt} />
+        </>
+      }
+      actions={<OrderStatusBadge status={data.status} />}
+    >
       {placed && data.status === 'pending_payment' ? (
         <p
           role="status"
@@ -210,21 +208,38 @@ export function OrderView({
   );
 }
 
-function Frame({ children }: { children: ReactNode }) {
+function Frame({
+  title = 'Order',
+  description,
+  actions,
+  children,
+}: {
+  title?: string;
+  description?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-6">
-        <Breadcrumb
-          items={[
-            {
-              label: 'Your orders',
-              link: <Link href="/account/orders">Your orders</Link>,
-            },
-            { label: 'Order' },
-          ]}
-        />
-        {children}
-      </Container>
-    </Section>
+    <>
+      <PageBand
+        breadcrumb={
+          <Breadcrumb
+            items={[
+              {
+                label: 'Your orders',
+                link: <Link href="/account/orders">Your orders</Link>,
+              },
+              { label: title },
+            ]}
+          />
+        }
+        title={title}
+        description={description}
+        actions={actions}
+      />
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-6">{children}</Container>
+      </Section>
+    </>
   );
 }

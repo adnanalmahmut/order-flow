@@ -1,5 +1,7 @@
 import { Avatar } from '@repo/ui/components/avatar';
+import { Eyebrow } from '@repo/ui/components/eyebrow';
 import { Container, Section } from '@repo/ui/layout/container';
+import { PageBand } from '@repo/ui/layout/page-band';
 import { notFound } from 'next/navigation';
 
 import {
@@ -35,27 +37,25 @@ export async function StoreView({
   ]);
   return (
     <>
-      <Section surface="tinted" spacing="compact">
-        <Container className="flex flex-col gap-4 sm:flex-row sm:items-center">
-          <Avatar name={store.name} className="size-16 text-lg" />
-          <div className="flex flex-col gap-1.5">
-            <h1 className="text-h2 font-semibold tracking-tight">
-              {store.name}
-            </h1>
-            <p className="max-w-reading text-sm text-muted-foreground">
-              {store.description}
-            </p>
-          </div>
-        </Container>
-      </Section>
+      <PageBand
+        eyebrow={
+          <span className="flex items-center gap-3">
+            <Avatar name={store.name} className="size-12 text-base" />
+            <Eyebrow>Independent store</Eyebrow>
+          </span>
+        }
+        title={store.name}
+        description={store.description}
+      >
+        <CatalogFilters
+          categories={categories}
+          search={filters.search}
+          categoryId={filters.categoryId}
+        />
+      </PageBand>
       <Section spacing="compact">
         <Container className="flex flex-col gap-8">
           <h2 className="sr-only">Products from {store.name}</h2>
-          <CatalogFilters
-            categories={categories}
-            search={filters.search}
-            categoryId={filters.categoryId}
-          />
           <ProductGrid
             key={JSON.stringify(filters)}
             filters={filters}

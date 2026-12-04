@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --port 3101 --hostname 0.0.0.0",
-    "build": "next build",
+    "dev": "node ../../scripts/sync-brand-assets.mjs && next dev --port 3101 --hostname 0.0.0.0",
+    "build": "node ../../scripts/sync-brand-assets.mjs && next build",
     "start": "next start --port 3101",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "oxlint --type-aware src",

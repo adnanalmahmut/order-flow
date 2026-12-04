@@ -1,4 +1,6 @@
+import { Eyebrow } from '@repo/ui/components/eyebrow';
 import { Container, Section } from '@repo/ui/layout/container';
+import { PageBand } from '@repo/ui/layout/page-band';
 
 import {
   getCategories,
@@ -27,31 +29,33 @@ export async function ProductsView({
   ]);
   const active = categories.find((c) => c.id === filters.categoryId);
   return (
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-8">
-        <header className="flex flex-col gap-2">
-          <h1 className="text-h2 font-semibold tracking-tight">
-            {active ? active.name : 'All products'}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {filters.search
-              ? `Results for "${filters.search}"`
-              : 'Products from every store on OrderFlow.'}
-          </p>
-        </header>
+    <>
+      <PageBand
+        eyebrow={<Eyebrow>Catalog</Eyebrow>}
+        title={active ? active.name : 'All products'}
+        description={
+          filters.search
+            ? `Results for "${filters.search}"`
+            : 'Products from every store on OrderFlow.'
+        }
+      >
         <CatalogFilters
           categories={categories}
           search={filters.search}
           categoryId={filters.categoryId}
         />
-        {/* Keyed by filters: a new search starts a new result list. */}
-        <ProductGrid
-          key={JSON.stringify(filters)}
-          filters={filters}
-          firstPage={firstPage}
-          stores={directory}
-        />
-      </Container>
-    </Section>
+      </PageBand>
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-8">
+          {/* Keyed by filters: a new search starts a new result list. */}
+          <ProductGrid
+            key={JSON.stringify(filters)}
+            filters={filters}
+            firstPage={firstPage}
+            stores={directory}
+          />
+        </Container>
+      </Section>
+    </>
   );
 }

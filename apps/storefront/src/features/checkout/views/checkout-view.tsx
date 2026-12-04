@@ -20,6 +20,7 @@ import { MoneyText } from '@repo/ui/components/money-text';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { EmptyState, ErrorState } from '@repo/ui/components/states';
 import { Container, Section } from '@repo/ui/layout/container';
+import { PageBand } from '@repo/ui/layout/page-band';
 import { Lock } from 'lucide-react';
 import type { Route } from 'next';
 import Link from 'next/link';
@@ -217,11 +218,14 @@ export function CheckoutView() {
 
 function Shell({ children }: { children: ReactNode }) {
   return (
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-6">
-        <h1 className="text-h2 font-semibold tracking-tight">Checkout</h1>
-        {children}
-      </Container>
-    </Section>
+    <>
+      <PageBand
+        title="Checkout"
+        description="Review your order, then place it once for every store."
+      />
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-6">{children}</Container>
+      </Section>
+    </>
   );
 }

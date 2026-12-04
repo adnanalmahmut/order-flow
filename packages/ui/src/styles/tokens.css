@@ -81,6 +81,11 @@
   --primary: var(--kaf-blue-600);
   --primary-hover: var(--kaf-blue-700);
   --primary-foreground: #ffffff;
+  /* Filled primary buttons keep KAF's brand blue in both themes (white
+     label 8.6:1); --primary stays the AA-corrected color for text on navy. */
+  --primary-fill: var(--kaf-blue-600);
+  --primary-fill-hover: var(--kaf-blue-700);
+  --primary-fill-foreground: #ffffff;
   --secondary: var(--kaf-surface-pill);
   --secondary-foreground: var(--kaf-blue-600);
   --muted: var(--kaf-surface-pale);
@@ -122,6 +127,21 @@
   --sidebar-foreground: var(--kaf-ink-900);
   --sidebar-active: var(--kaf-surface-pill);
   --sidebar-active-foreground: var(--kaf-blue-600);
+
+  /* KAF storefront surfaces: glass header, hero band and loop decorations. */
+  --surface-glass: rgba(255, 255, 255, 0.94);
+  --hero-top: #f7f9fd;
+  --hero-bottom: #f5f8fd;
+  --hero-glow: #eaf1ff;
+  --loop-light: #e3edff;
+  --loop-hero: #c5ddfc;
+  --loop-hero-soft: #dce8fa;
+  --loop-blue: #1761cb;
+  --loop-panel: #0c56c3;
+  --brand-ice: var(--kaf-blue-200);
+  /* Text on the brand blue (KAF ink-on-dark-soft); dim KAF tints fail AA for small text. */
+  --on-brand: #ffffff;
+  --on-brand-muted: #d1e1fa;
 
   /* KAF shadows. */
   --shadow-glass:
@@ -184,6 +204,14 @@
   --sidebar-foreground: var(--kaf-slate-100);
   --sidebar-active: var(--kaf-navy-750);
   --sidebar-active-foreground: var(--kaf-blue-200);
+
+  --surface-glass: rgba(15, 23, 42, 0.88);
+  --hero-top: #0e172a;
+  --hero-bottom: var(--kaf-navy-950);
+  --hero-glow: rgba(68, 140, 255, 0.14);
+  --loop-light: #162647;
+  --loop-hero: #172a4f;
+  --loop-hero-soft: #132240;
 
   --shadow-glass:
     0 10px 30px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.06) inset;

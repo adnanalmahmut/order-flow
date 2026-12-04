@@ -12,6 +12,7 @@ import { LoggingModule } from './infrastructure/logging/logging.module.js';
 import { TelemetryModule } from './infrastructure/observability/telemetry.module.js';
 import { MessagingFacade } from './modules/messaging/messaging.facade.js';
 import { MessagingModule } from './modules/messaging/messaging.module.js';
+import { envFileOptions } from './config/env-files.js';
 
 @Module({
   imports: [
@@ -19,7 +20,7 @@ import { MessagingModule } from './modules/messaging/messaging.module.js';
       isGlobal: true,
       cache: true,
       load: configurations,
-      envFilePath: ['.env', 'apps/api/.env'],
+      ...envFileOptions(),
     }),
     LoggingModule,
     TelemetryModule,

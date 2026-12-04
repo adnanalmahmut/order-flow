@@ -110,6 +110,8 @@ pnpm dev:seed
 
 Emails (verification, password reset) are written to `apps/api/var/mail/*.eml`. Payments stay pending until the provider confirms them; capture a sandbox payment with `curl -X POST http://localhost:4195/control/intents/capture-by-correlation -H 'content-type: application/json' -d '{"checkoutId":"<order id>"}'`.
 
+**One command.** `pnpm e2e:stack:up` performs steps 1-4 from a clean checkout (production builds, logs in `.e2e-stack/`), `pnpm test:web-e2e` runs every browser suite against it, and `pnpm e2e:stack:down` stops it.
+
 **Walkthrough.** Create an account on the merchant site and apply to sell; approve the application in the admin console; open the new workspace, publish the store, create and publish a product and add stock; as a new shopper, find the product, add it with an item from another store, check out and pay; capture the payment; see the confirmed order, the payment and the consumed stock in the merchant and admin views. `pnpm test:web-e2e` runs this flow (`e2e/acceptance.spec.ts`) and the other end-to-end suites against the running stack.
 
 ## Local Endpoints
@@ -133,6 +135,7 @@ Emails (verification, password reset) are written to `apps/api/var/mail/*.eml`. 
 - `pnpm web:dev` / `pnpm web:start` — Run the three applications in development mode, or from production builds (`pnpm frontend:build`)
 - `pnpm web:edge` / `pnpm web:edge:down` — Start or stop the local HTTPS edge for the applications
 - `pnpm dev:seed` — Create demo accounts, stores, products and stock through the API
+- `pnpm e2e:stack:up` / `pnpm e2e:stack:down` — Start or stop the full stack used by the browser suites
 
 ### Worker Operations & Dead-Letter Tooling
 

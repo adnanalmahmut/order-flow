@@ -1,6 +1,7 @@
 import type { Browser } from '@playwright/test';
 
 import { SEEDED_PASSWORD } from './auth';
+import { paceAuth } from './auth-pacing';
 
 export interface ApiResult<T = unknown> {
   status: number;
@@ -59,6 +60,7 @@ export async function apiSession(
   };
   // Better Auth rate-limits sign-in per address; wait it out like a person would.
   for (let attempt = 0; ; attempt++) {
+    await paceAuth('sign-in');
     const signIn = await call('POST', '/api/auth/sign-in/email', {
       email,
       password,
