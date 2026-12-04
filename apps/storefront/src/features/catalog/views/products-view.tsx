@@ -30,32 +30,32 @@ export async function ProductsView({
   const active = categories.find((c) => c.id === filters.categoryId);
   return (
     <>
-    <PageBand
-      eyebrow={<Eyebrow>Catalog</Eyebrow>}
-      title={active ? active.name : 'All products'}
-      description={
-        filters.search
-          ? `Results for "${filters.search}"`
-          : 'Products from every store on OrderFlow.'
-      }
-    >
-      <CatalogFilters
-        categories={categories}
-        search={filters.search}
-        categoryId={filters.categoryId}
-      />
-    </PageBand>
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-8">
-        {/* Keyed by filters: a new search starts a new result list. */}
-        <ProductGrid
-          key={JSON.stringify(filters)}
-          filters={filters}
-          firstPage={firstPage}
-          stores={directory}
+      <PageBand
+        eyebrow={<Eyebrow>Catalog</Eyebrow>}
+        title={active ? active.name : 'All products'}
+        description={
+          filters.search
+            ? `Results for "${filters.search}"`
+            : 'Products from every store on OrderFlow.'
+        }
+      >
+        <CatalogFilters
+          categories={categories}
+          search={filters.search}
+          categoryId={filters.categoryId}
         />
-      </Container>
-    </Section>
+      </PageBand>
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-8">
+          {/* Keyed by filters: a new search starts a new result list. */}
+          <ProductGrid
+            key={JSON.stringify(filters)}
+            filters={filters}
+            firstPage={firstPage}
+            stores={directory}
+          />
+        </Container>
+      </Section>
     </>
   );
 }

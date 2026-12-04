@@ -159,30 +159,28 @@ export function CartView() {
 
   return (
     <>
-    <PageBand
-      title="Your cart"
-      description="Items from every store, checked out together. Prices and stock are confirmed at checkout."
-    />
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-6">
-        {body}
-      </Container>
-      <ConfirmDialog
-        open={confirmClear}
-        onOpenChange={setConfirmClear}
-        title="Remove all items?"
-        description="This empties your cart. You can add products again at any time."
-        confirmLabel="Remove all"
-        tone="destructive"
-        pending={clear.isPending}
-        onConfirm={() =>
-          clear.mutate(undefined, {
-            onSuccess: () => setConfirmClear(false),
-            onError: (error) => toast.error(describeError(error)),
-          })
-        }
+      <PageBand
+        title="Your cart"
+        description="Items from every store, checked out together. Prices and stock are confirmed at checkout."
       />
-    </Section>
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-6">{body}</Container>
+        <ConfirmDialog
+          open={confirmClear}
+          onOpenChange={setConfirmClear}
+          title="Remove all items?"
+          description="This empties your cart. You can add products again at any time."
+          confirmLabel="Remove all"
+          tone="destructive"
+          pending={clear.isPending}
+          onConfirm={() =>
+            clear.mutate(undefined, {
+              onSuccess: () => setConfirmClear(false),
+              onError: (error) => toast.error(describeError(error)),
+            })
+          }
+        />
+      </Section>
     </>
   );
 }

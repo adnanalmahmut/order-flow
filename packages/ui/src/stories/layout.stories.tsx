@@ -8,6 +8,7 @@ import {
   CardHeader,
   CardTitle,
 } from '../components/card';
+import { Logo } from '../components/logo';
 import { PageHeader } from '../components/page-header';
 import { AppShell, SidebarLink, SidebarSection } from '../layout/app-shell';
 import { Container, ResponsiveGrid, Section } from '../layout/container';
@@ -21,14 +22,8 @@ const meta: Meta = {
 export default meta;
 
 const brand = (
-  <a href="#home" className="flex items-center gap-2 text-base font-semibold">
-    <span
-      aria-hidden="true"
-      className="flex size-7 items-center justify-center rounded-full bg-brand text-xs font-bold text-brand-foreground"
-    >
-      OF
-    </span>
-    OrderFlow
+  <a href="#home" className="inline-block rounded-xs">
+    <Logo alt="OrderFlow home" />
   </a>
 );
 
@@ -130,13 +125,21 @@ function Storefront() {
             <p className="max-w-reading text-body text-muted-foreground">
               Browse products from many stores and pay once.
             </p>
-            <Button variant="brand" size="lg">
+            <Button variant="brand" arrow>
               Browse products
             </Button>
           </Container>
         </Section>
       </main>
-      <SiteFooter>© OrderFlow</SiteFooter>
+      <SiteFooter
+        brand={brand}
+        description="Independent stores, one cart and one checkout."
+        columns={[
+          { title: 'Shop', links: <a href="#products">Products</a> },
+          { title: 'Your account', links: <a href="#orders">Orders</a> },
+        ]}
+        bottom={<small>© OrderFlow</small>}
+      />
     </div>
   );
 }

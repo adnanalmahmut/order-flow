@@ -245,18 +245,13 @@
   }
 }
 
-
 /* KAF storefront surfaces and motion (KAF globals.css). */
 @layer components {
   /* Hero band: soft blue glow over a vertical wash; it reaches under the
      transparent header (`-mt-nav pt-nav` on the band). */
   .hero-band {
     background:
-      radial-gradient(
-        circle at 12% 88%,
-        var(--hero-glow) 0%,
-        transparent 48%
-      ),
+      radial-gradient(circle at 12% 88%, var(--hero-glow) 0%, transparent 48%),
       linear-gradient(180deg, var(--hero-top) 0%, var(--hero-bottom) 100%);
   }
 

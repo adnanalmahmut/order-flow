@@ -101,7 +101,10 @@ export default function ShopLayout({ children }: { children: ReactNode }) {
                   title: 'Sell',
                   links: (
                     <>
-                      <a href={`${merchantOrigin}/apply`} className={footerLink}>
+                      <a
+                        href={`${merchantOrigin}/apply`}
+                        className={footerLink}
+                      >
                         Sell on OrderFlow
                       </a>
                       <a href={merchantOrigin} className={footerLink}>

@@ -12,6 +12,8 @@ export default defineConfig({
     globalSetup: ['./test/support/test-environment.ts'],
     fileParallelism: false,
     env: {
+      // Never read the developer's apps/api/.env (see src/config/env-files.ts).
+      ORDERFLOW_IGNORE_ENV_FILE: 'true',
       MAIL_TRANSPORT: 'local',
       MAIL_FROM: 'no-reply@example.test',
       LOG_LEVEL: 'silent',

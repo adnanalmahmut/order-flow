@@ -22,6 +22,7 @@ import { PaymentsCoreModule } from './modules/payments/payments.module.js';
 import { WorkerConsumersService } from './worker-consumers.service.js';
 import { WorkerRuntimeService } from './worker-runtime.service.js';
 import { WorkerTelemetryService } from './worker-telemetry.service.js';
+import { envFileOptions } from './config/env-files.js';
 
 @Module({
   imports: [
@@ -29,7 +30,7 @@ import { WorkerTelemetryService } from './worker-telemetry.service.js';
       isGlobal: true,
       cache: true,
       load: configurations,
-      envFilePath: ['.env', 'apps/api/.env'],
+      ...envFileOptions(),
     }),
     LoggingModule,
     TelemetryModule,

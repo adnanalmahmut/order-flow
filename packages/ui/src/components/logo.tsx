@@ -36,7 +36,12 @@ export interface LogoProps extends VariantProps<typeof logoVariants> {
  * The OrderFlow logo image. It renders no link: applications wrap it in their
  * router's link so the UI package stays framework-independent.
  */
-export function Logo({ variant, size, className, alt = 'OrderFlow' }: LogoProps) {
+export function Logo({
+  variant,
+  size,
+  className,
+  alt = 'OrderFlow',
+}: LogoProps) {
   return (
     <img
       src={LOGO_SRC}

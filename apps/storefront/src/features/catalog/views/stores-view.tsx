@@ -12,28 +12,28 @@ export async function StoresView() {
   const stores = await getStores(100);
   return (
     <>
-    <PageBand
-      eyebrow={<Eyebrow>Stores</Eyebrow>}
-      title="Independent stores"
-      description="Shops selling on OrderFlow. Each sets its own products and prices."
-    />
-    <Section spacing="compact">
-      <Container className="flex flex-col gap-8">
-        {stores.items.length > 0 ? (
-          <ResponsiveGrid columns={3}>
-            {stores.items.map((store) => (
-              <StoreCard key={store.id} store={store} />
-            ))}
-          </ResponsiveGrid>
-        ) : (
-          <EmptyState
-            icon={Store}
-            title="No stores yet"
-            description="Stores appear here once they open."
-          />
-        )}
-      </Container>
-    </Section>
+      <PageBand
+        eyebrow={<Eyebrow>Stores</Eyebrow>}
+        title="Independent stores"
+        description="Shops selling on OrderFlow. Each sets its own products and prices."
+      />
+      <Section spacing="compact">
+        <Container className="flex flex-col gap-8">
+          {stores.items.length > 0 ? (
+            <ResponsiveGrid columns={3}>
+              {stores.items.map((store) => (
+                <StoreCard key={store.id} store={store} />
+              ))}
+            </ResponsiveGrid>
+          ) : (
+            <EmptyState
+              icon={Store}
+              title="No stores yet"
+              description="Stores appear here once they open."
+            />
+          )}
+        </Container>
+      </Section>
     </>
   );
 }

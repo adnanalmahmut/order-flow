@@ -104,8 +104,7 @@ export function Benefits() {
             decoration="-start-31 -bottom-45 size-82"
             className="sm:col-span-full md:col-span-1"
           >
-            See each store's part of your order and its status in your
-            account.
+            See each store's part of your order and its status in your account.
           </Benefit>
         </ul>
       </Container>

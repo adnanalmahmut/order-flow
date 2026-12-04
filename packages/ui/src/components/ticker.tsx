@@ -23,7 +23,10 @@ export function Ticker({
 }) {
   return (
     <div
-      className={cn('ticker-shell relative overflow-hidden bg-highlight py-1.5', className)}
+      className={cn(
+        'ticker-shell relative overflow-hidden bg-highlight py-1.5',
+        className,
+      )}
     >
       <div className="ticker overflow-hidden bg-brand text-on-brand">
         <ul aria-label={label} className="ticker-track flex w-max items-center">

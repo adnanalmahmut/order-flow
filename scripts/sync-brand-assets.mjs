@@ -12,11 +12,15 @@ export function syncBrandAssets(root = repo) {
   for (const app of APPS) {
     const target = join(root, 'apps', app, 'public/brand');
     mkdirSync(target, { recursive: true });
-    for (const file of files) copyFileSync(join(root, 'packages/ui/assets', file), join(target, file));
+    for (const file of files)
+      copyFileSync(join(root, 'packages/ui/assets', file), join(target, file));
   }
   return files;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === resolve(import.meta.filename)
+) {
   syncBrandAssets();
 }

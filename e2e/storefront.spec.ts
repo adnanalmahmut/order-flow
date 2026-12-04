@@ -6,6 +6,7 @@ import {
   signIn,
   signUpAndVerify,
 } from './support/auth';
+import { paceAuth } from './support/auth-pacing';
 import { captureSimulatedPayment } from './support/payments';
 import { SHOP, uniqueEmail } from './support/stack';
 
@@ -299,6 +300,7 @@ test("customers cannot open another customer's order, and an ended session asks 
   await second.goto(`${SHOP}/account`);
   await second.getByLabel('Current password').fill('Correct-Horse-9-Battery');
   await second.getByLabel('New password').fill('Fresh-Horse-8-Battery');
+  await paceAuth('change-password');
   await second.getByRole('button', { name: 'Change password' }).click();
   await expect(
     second.getByText('Password changed. Other devices were signed out.'),

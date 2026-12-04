@@ -20,9 +20,15 @@ import { ProductImage } from '../product-image';
 
 const TICKER = [
   { icon: <Store aria-hidden="true" />, label: 'Independent stores' },
-  { icon: <ShoppingBag aria-hidden="true" />, label: 'One cart for every store' },
+  {
+    icon: <ShoppingBag aria-hidden="true" />,
+    label: 'One cart for every store',
+  },
   { icon: <CreditCard aria-hidden="true" />, label: 'Pay once at checkout' },
-  { icon: <PackageCheck aria-hidden="true" />, label: 'Stock confirmed at checkout' },
+  {
+    icon: <PackageCheck aria-hidden="true" />,
+    label: 'Stock confirmed at checkout',
+  },
   { icon: <Truck aria-hidden="true" />, label: 'Each store ships its part' },
   { icon: <BadgeCheck aria-hidden="true" />, label: 'Prices in US dollars' },
 ];

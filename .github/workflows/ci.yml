@@ -203,6 +203,91 @@ jobs:
           path: packages/ui/.vitest-attachments
           if-no-files-found: ignore
 
+  web-e2e:
+    name: Full-Stack E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Always reports, so it can be a required check; the suite runs when the
+      # applications, shared packages, API, test stack or this workflow change.
+      - name: Detect full-stack changes
+        id: scope
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          if grep -qE '^(apps/|packages/|e2e/|infra/compose/|scripts/|playwright\.config\.ts$|pnpm-lock\.yaml$|package\.json$|\.github/workflows/ci\.yml$)' <<< "$changed"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No application, package, API or test stack changes."
+          fi
+
+      - name: Install pnpm
+        if: steps.scope.outputs.run == 'true'
+        # Version comes from packageManager in package.json.
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        if: steps.scope.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache Next.js builds
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: apps/*/.next/cache
+          key: next-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: next-e2e-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      - name: Cache Playwright browsers
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install Chromium
+        if: steps.scope.outputs.run == 'true'
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Start the full stack (database, Redis, simulator, API, worker, apps, edge, seed)
+        if: steps.scope.outputs.run == 'true'
+        run: pnpm e2e:stack:up
+
+      - name: Run Playwright suites
+        if: steps.scope.outputs.run == 'true'
+        run: pnpm test:web-e2e
+
+      - name: Upload Playwright report and stack logs
+        if: failure() && steps.scope.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-e2e-results
+          path: |
+            playwright-report
+            test-results
+            .e2e-stack
+          if-no-files-found: ignore
+
+      - name: Stop the stack
+        if: always() && steps.scope.outputs.run == 'true'
+        run: pnpm e2e:stack:down
+
   perf-smoke:
     name: Performance Smoke (k6)
     runs-on: ubuntu-latest

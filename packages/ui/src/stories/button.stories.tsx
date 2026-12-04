@@ -36,6 +36,25 @@ function Gallery() {
           <Plus aria-hidden="true" />
         </Button>
       </div>
+      <div className="flex flex-wrap items-center gap-3 rounded-md bg-brand p-4">
+        <Button variant="yellow" arrow>
+          Apply to sell
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="brand" arrow size="sm">
+          Small call to action
+        </Button>
+        <Button variant="brand" arrow>
+          Browse products
+        </Button>
+        <Button variant="outline" arrow>
+          See all stores
+        </Button>
+        <Button asChild variant="brand" arrow size="lg">
+          <a href="#products">Call to action link</a>
+        </Button>
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button pending>Saving</Button>
         <Button disabled>Disabled</Button>
