@@ -3,23 +3,66 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { CategoryDto } from '@repo/api-client/model';
 import { Button } from '@repo/ui/components/button';
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@repo/ui/components/form';
+import {
+  Form,
+  FormControl,
+  FormDescription,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@repo/ui/components/form';
 import { Input, Textarea } from '@repo/ui/components/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@repo/ui/components/select';
 import { Plus, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { useFieldArray, useForm, type Path, type UseFormReturn } from 'react-hook-form';
+import {
+  useFieldArray,
+  useForm,
+  type Path,
+  type UseFormReturn,
+} from 'react-hook-form';
 
-import { IMAGES_MAX, productSchema, type ProductFormInput, type ProductFormValues } from '../schemas/product-schema';
+import {
+  IMAGES_MAX,
+  productSchema,
+  type ProductFormInput,
+  type ProductFormValues,
+} from '../schemas/product-schema';
 
-export type ProductForm = UseFormReturn<ProductFormInput, unknown, ProductFormValues>;
+export type ProductForm = UseFormReturn<
+  ProductFormInput,
+  unknown,
+  ProductFormValues
+>;
 export type ProductFieldPath = Path<ProductFormInput>;
 
-export function useProductForm(defaults: ProductFormInput, readOnly: boolean): ProductForm {
-  return useForm<ProductFormInput, unknown, ProductFormValues>({ resolver: zodResolver(productSchema), values: defaults, disabled: readOnly });
+export function useProductForm(
+  defaults: ProductFormInput,
+  readOnly: boolean,
+): ProductForm {
+  return useForm<ProductFormInput, unknown, ProductFormValues>({
+    resolver: zodResolver(productSchema),
+    values: defaults,
+    disabled: readOnly,
+  });
 }
 
-export function ProductFormFields({ form, categories, actions }: { form: ProductForm; categories: CategoryDto[]; actions?: ReactNode }) {
+export function ProductFormFields({
+  form,
+  categories,
+  actions,
+}: {
+  form: ProductForm;
+  categories: CategoryDto[];
+  actions?: ReactNode;
+}) {
   const images = useFieldArray({ control: form.control, name: 'images' });
   const disabled = form.formState.disabled;
   return (
@@ -71,7 +114,11 @@ export function ProductFormFields({ form, categories, actions }: { form: Product
             render={({ field }) => (
               <FormItem>
                 <FormLabel>Category</FormLabel>
-                <Select value={field.value} onValueChange={field.onChange} disabled={disabled}>
+                <Select
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  disabled={disabled}
+                >
                   <FormControl>
                     <SelectTrigger>
                       <SelectValue placeholder="Choose a category" />
@@ -105,9 +152,14 @@ export function ProductFormFields({ form, categories, actions }: { form: Product
         />
         <fieldset className="grid gap-3">
           <legend className="text-sm font-medium">Images</legend>
-          <p className="text-xs text-muted-foreground">Links to images hosted on https. Uploading files is not available.</p>
+          <p className="text-xs text-muted-foreground">
+            Links to images hosted on https. Uploading files is not available.
+          </p>
           {images.fields.map((image, index) => (
-            <div key={image.id} className="grid items-start gap-3 rounded-sm border p-3 sm:grid-cols-[1fr_14rem_auto]">
+            <div
+              key={image.id}
+              className="grid items-start gap-3 rounded-sm border p-3 sm:grid-cols-[1fr_14rem_auto]"
+            >
               <FormField
                 control={form.control}
                 name={`images.${index}.url`}
@@ -130,24 +182,39 @@ export function ProductFormFields({ form, categories, actions }: { form: Product
                     <FormControl>
                       <Input {...field} />
                     </FormControl>
-                    <FormDescription className="sr-only">Optional</FormDescription>
+                    <FormDescription className="sr-only">
+                      Optional
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
-              <Button variant="ghost" size="icon" className="sm:mt-6" aria-label={`Remove image ${index + 1}`} disabled={disabled} onClick={() => images.remove(index)}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="sm:mt-6"
+                aria-label={`Remove image ${index + 1}`}
+                disabled={disabled}
+                onClick={() => images.remove(index)}
+              >
                 <Trash2 aria-hidden="true" />
               </Button>
             </div>
           ))}
           {!disabled && images.fields.length < IMAGES_MAX ? (
             <div>
-              <Button variant="outline" size="sm" onClick={() => images.append({ url: '', alt: '' })}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => images.append({ url: '', alt: '' })}
+              >
                 <Plus aria-hidden="true" /> Add image
               </Button>
             </div>
           ) : null}
-          {images.fields.length === 0 ? <p className="text-xs text-muted-foreground">No images yet.</p> : null}
+          {images.fields.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No images yet.</p>
+          ) : null}
         </fieldset>
         {actions}
       </div>

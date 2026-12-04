@@ -23,7 +23,9 @@ describe('OperationAttempt', () => {
     expect(attempt.idFor({ quantity: 5 })).toBe('op-1');
     attempt.settle(null);
     expect(attempt.idFor({ quantity: 5 })).toBe('op-2');
-    attempt.settle(new ApiProblem(409, 'INVENTORY_ADJUSTMENT_CONFLICT', 'x', 'api'));
+    attempt.settle(
+      new ApiProblem(409, 'INVENTORY_ADJUSTMENT_CONFLICT', 'x', 'api'),
+    );
     expect(attempt.idFor({ quantity: 5 })).toBe('op-3');
     attempt.settle(networkProblem());
     expect(attempt.idFor({ quantity: 6 })).toBe('op-4');

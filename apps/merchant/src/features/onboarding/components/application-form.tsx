@@ -3,14 +3,31 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { describeError, fieldErrorsOf } from '@repo/api-client/messages';
 import { Button } from '@repo/ui/components/button';
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from '@repo/ui/components/form';
+import {
+  Form,
+  FormControl,
+  FormDescription,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@repo/ui/components/form';
 import { Input, Textarea } from '@repo/ui/components/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@repo/ui/components/select';
 import { useState } from 'react';
 import { useForm, type Path } from 'react-hook-form';
 
 import { useSubmitApplication } from '../api/application-queries';
-import { applicationSchema, type ApplicationValues } from '../schemas/application-schema';
+import {
+  applicationSchema,
+  type ApplicationValues,
+} from '../schemas/application-schema';
 import { COUNTRIES } from './countries';
 
 export function ApplicationForm({ onSubmitted }: { onSubmitted?: () => void }) {
@@ -18,7 +35,12 @@ export function ApplicationForm({ onSubmitted }: { onSubmitted?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const form = useForm<ApplicationValues>({
     resolver: zodResolver(applicationSchema),
-    defaultValues: { proposedStoreName: '', businessDescription: '', contactPhone: '', countryCode: '' },
+    defaultValues: {
+      proposedStoreName: '',
+      businessDescription: '',
+      contactPhone: '',
+      countryCode: '',
+    },
   });
 
   const onSubmit = (values: ApplicationValues) => {
@@ -27,7 +49,9 @@ export function ApplicationForm({ onSubmitted }: { onSubmitted?: () => void }) {
       onSuccess: () => onSubmitted?.(),
       onError: (failure) => {
         const fields = fieldErrorsOf(failure);
-        fields.forEach(({ path, message }) => form.setError(path as Path<ApplicationValues>, { message }));
+        fields.forEach(({ path, message }) =>
+          form.setError(path as Path<ApplicationValues>, { message }),
+        );
         if (fields.length === 0) setError(describeError(failure));
       },
     });
@@ -35,9 +59,16 @@ export function ApplicationForm({ onSubmitted }: { onSubmitted?: () => void }) {
 
   return (
     <Form {...form}>
-      <form noValidate className="grid gap-5" onSubmit={(event) => void form.handleSubmit(onSubmit)(event)}>
+      <form
+        noValidate
+        className="grid gap-5"
+        onSubmit={(event) => void form.handleSubmit(onSubmit)(event)}
+      >
         {error ? (
-          <p role="alert" className="rounded-sm bg-danger-surface px-3 py-2 text-sm text-danger">
+          <p
+            role="alert"
+            className="rounded-sm bg-danger-surface px-3 py-2 text-sm text-danger"
+          >
             {error}
           </p>
         ) : null}
@@ -50,7 +81,9 @@ export function ApplicationForm({ onSubmitted }: { onSubmitted?: () => void }) {
               <FormControl>
                 <Input autoComplete="organization" {...field} />
               </FormControl>
-              <FormDescription>Shown to shoppers. You can change it later.</FormDescription>
+              <FormDescription>
+                Shown to shoppers. You can change it later.
+              </FormDescription>
               <FormMessage />
             </FormItem>
           )}
@@ -76,7 +109,12 @@ export function ApplicationForm({ onSubmitted }: { onSubmitted?: () => void }) {
               <FormItem>
                 <FormLabel>Contact phone</FormLabel>
                 <FormControl>
-                  <Input type="tel" autoComplete="tel" placeholder="+14155550101" {...field} />
+                  <Input
+                    type="tel"
+                    autoComplete="tel"
+                    placeholder="+14155550101"
+                    {...field}
+                  />
                 </FormControl>
                 <FormMessage />
               </FormItem>

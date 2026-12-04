@@ -8,12 +8,20 @@ import { getWorkspaceAccess } from '@/features/workspace/server';
 
 export const dynamic = 'force-dynamic';
 
-export default async function WorkspaceLayout({ children, params }: LayoutProps<'/o/[organizationId]'>) {
+export default async function WorkspaceLayout({
+  children,
+  params,
+}: LayoutProps<'/o/[organizationId]'>) {
   const { organizationId } = await params;
   const access = await getWorkspaceAccess(organizationId);
   if (access.kind === 'anonymous') {
     return (
-      <AccessShell brand={<Brand />} title="Sign in to continue" description="Sign in with the account that manages this store." actions={<SignInActions returnTo={`/o/${organizationId}`} />} />
+      <AccessShell
+        brand={<Brand />}
+        title="Sign in to continue"
+        description="Sign in with the account that manages this store."
+        actions={<SignInActions returnTo={`/o/${organizationId}`} />}
+      />
     );
   }
   if (access.kind === 'forbidden') {
@@ -27,7 +35,13 @@ export default async function WorkspaceLayout({ children, params }: LayoutProps<
     );
   }
   return (
-    <WorkspaceShell workspace={{ organizationId, organizationName: access.store.name, role: access.role }}>
+    <WorkspaceShell
+      workspace={{
+        organizationId,
+        organizationName: access.store.name,
+        role: access.role,
+      }}
+    >
       {children as ReactNode}
     </WorkspaceShell>
   );

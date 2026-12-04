@@ -3,7 +3,13 @@
 import { describeError, requestIdOf } from '@repo/api-client/messages';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@repo/ui/components/card';
 import { DateTime } from '@repo/ui/components/date-time';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { ErrorState } from '@repo/ui/components/states';
@@ -13,7 +19,10 @@ import { useState } from 'react';
 import { Brand } from '@/components/brand';
 import { AccountMenu } from '@/features/auth';
 
-import { useApplicationHistory, useLatestApplication } from '../api/application-queries';
+import {
+  useApplicationHistory,
+  useLatestApplication,
+} from '../api/application-queries';
 import { ApplicationForm } from '../components/application-form';
 
 const STATUS = {
@@ -31,13 +40,25 @@ export function ApplyView() {
   if (latest.isPending) {
     content = <Skeleton className="h-80 w-full" />;
   } else if (latest.isError) {
-    content = <ErrorState description={describeError(latest.error)} requestId={requestIdOf(latest.error)} onRetry={() => void latest.refetch()} />;
-  } else if (!latest.data || (latest.data.status === 'rejected' && reapplying)) {
+    content = (
+      <ErrorState
+        description={describeError(latest.error)}
+        requestId={requestIdOf(latest.error)}
+        onRetry={() => void latest.refetch()}
+      />
+    );
+  } else if (
+    !latest.data ||
+    (latest.data.status === 'rejected' && reapplying)
+  ) {
     content = (
       <Card padding="lg">
         <CardHeader>
           <CardTitle>Apply to open a store</CardTitle>
-          <CardDescription>The OrderFlow team reviews each application. Approved stores start as drafts you publish when ready.</CardDescription>
+          <CardDescription>
+            The OrderFlow team reviews each application. Approved stores start
+            as drafts you publish when ready.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <ApplicationForm onSubmitted={() => setReapplying(false)} />
@@ -57,7 +78,11 @@ export function ApplyView() {
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <Badge tone={status.tone}>{status.label}</Badge>
-          {application.status === 'pending' ? <p className="text-sm text-muted-foreground">We will review your application. Check back here for the decision.</p> : null}
+          {application.status === 'pending' ? (
+            <p className="text-sm text-muted-foreground">
+              We will review your application. Check back here for the decision.
+            </p>
+          ) : null}
           {application.status === 'rejected' ? (
             <>
               <p className="text-sm">
@@ -73,7 +98,10 @@ export function ApplyView() {
           ) : null}
           {application.status === 'approved' ? (
             <>
-              <p className="text-sm text-muted-foreground">Your store was created as a draft. Add products, then publish it.</p>
+              <p className="text-sm text-muted-foreground">
+                Your store was created as a draft. Add products, then publish
+                it.
+              </p>
               <div>
                 {/* The entry route finds the new organization and opens it. */}
                 <Button asChild>
@@ -87,7 +115,8 @@ export function ApplyView() {
     );
   }
 
-  const earlier = history.data?.items.filter((item) => item.id !== latest.data?.id) ?? [];
+  const earlier =
+    history.data?.items.filter((item) => item.id !== latest.data?.id) ?? [];
   return (
     <div className="min-h-dvh bg-canvas">
       <header className="flex h-nav items-center justify-between border-b bg-background px-4 sm:px-8">
@@ -97,15 +126,23 @@ export function ApplyView() {
           <AccountMenu />
         </div>
       </header>
-      <main id="main" className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10">
-        <h1 className="text-2xl font-semibold tracking-tight">Your store application</h1>
+      <main
+        id="main"
+        className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 py-10"
+      >
+        <h1 className="text-2xl font-semibold tracking-tight">
+          Your store application
+        </h1>
         {content}
         {earlier.length > 0 ? (
           <section className="flex flex-col gap-3">
             <h2 className="text-base font-semibold">Earlier applications</h2>
             <ul className="divide-y rounded-md border bg-card">
               {earlier.map((item) => (
-                <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                <li
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
+                >
                   <span className="font-medium">{item.proposedStoreName}</span>
                   <span className="flex items-center gap-3 text-muted-foreground">
                     <DateTime value={item.createdAt} style="date" />

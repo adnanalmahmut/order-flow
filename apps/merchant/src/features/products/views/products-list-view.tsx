@@ -10,7 +10,13 @@ import { DateTime } from '@repo/ui/components/date-time';
 import { MoneyText } from '@repo/ui/components/money-text';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { SearchInput } from '@repo/ui/components/search-input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@repo/ui/components/select';
 import { EmptyState, ErrorState } from '@repo/ui/components/states';
 import { useCursorPagination } from '@repo/ui/hooks/cursor-pagination';
 import { createColumnHelper } from '@tanstack/react-table';
@@ -21,7 +27,11 @@ import { useMemo, useState } from 'react';
 
 import { useCan, useWorkspace, workspacePath } from '@/features/workspace';
 
-import { useCategories, useProducts, type ProductListFilters } from '../api/product-queries';
+import {
+  useCategories,
+  useProducts,
+  type ProductListFilters,
+} from '../api/product-queries';
 import { ProductStatusBadge } from '../components/product-status-badge';
 
 const column = createColumnHelper<ManagedProductDto>();
@@ -39,7 +49,9 @@ export function ProductsListView() {
         actions={
           canManage ? (
             <Button asChild>
-              <Link href={workspacePath(organizationId, '/products/new') as Route}>
+              <Link
+                href={workspacePath(organizationId, '/products/new') as Route}
+              >
                 <Plus aria-hidden="true" /> New product
               </Link>
             </Button>
@@ -47,17 +59,31 @@ export function ProductsListView() {
         }
       />
       {/* Keyed by filters: changing them starts again from the first page. */}
-      <ProductsTable key={JSON.stringify(filters)} filters={filters} onFiltersChange={setFilters} />
+      <ProductsTable
+        key={JSON.stringify(filters)}
+        filters={filters}
+        onFiltersChange={setFilters}
+      />
     </>
   );
 }
 
-function ProductsTable({ filters, onFiltersChange }: { filters: ProductListFilters; onFiltersChange: (filters: ProductListFilters) => void }) {
+function ProductsTable({
+  filters,
+  onFiltersChange,
+}: {
+  filters: ProductListFilters;
+  onFiltersChange: (filters: ProductListFilters) => void;
+}) {
   const { organizationId } = useWorkspace();
   const pager = useCursorPagination();
   const products = useProducts(organizationId, filters, pager.cursor);
   const categories = useCategories();
-  const categoryName = useMemo(() => Object.fromEntries((categories.data ?? []).map((c) => [c.id, c.name])), [categories.data]);
+  const categoryName = useMemo(
+    () =>
+      Object.fromEntries((categories.data ?? []).map((c) => [c.id, c.name])),
+    [categories.data],
+  );
 
   const columns = useMemo(
     () => [
@@ -65,17 +91,39 @@ function ProductsTable({ filters, onFiltersChange }: { filters: ProductListFilte
         header: 'Product',
         cell: (info) => (
           <div className="flex flex-col">
-            <Link href={workspacePath(organizationId, `/products/${info.row.original.id}`) as Route} className="font-semibold text-link hover:underline">
+            <Link
+              href={
+                workspacePath(
+                  organizationId,
+                  `/products/${info.row.original.id}`,
+                ) as Route
+              }
+              className="font-semibold text-link hover:underline"
+            >
               {info.getValue()}
             </Link>
-            <span className="font-mono text-xs text-muted-foreground">{info.row.original.sku}</span>
+            <span className="font-mono text-xs text-muted-foreground">
+              {info.row.original.sku}
+            </span>
           </div>
         ),
       }),
-      column.accessor('categoryId', { header: 'Category', cell: (info) => categoryName[info.getValue()] ?? '—' }),
-      column.accessor('priceMinor', { header: 'Price', cell: (info) => <MoneyText minor={info.getValue()} /> }),
-      column.accessor('status', { header: 'Status', cell: (info) => <ProductStatusBadge status={info.getValue()} /> }),
-      column.accessor('updatedAt', { header: 'Updated', cell: (info) => <DateTime value={info.getValue()} style="date" /> }),
+      column.accessor('categoryId', {
+        header: 'Category',
+        cell: (info) => categoryName[info.getValue()] ?? '—',
+      }),
+      column.accessor('priceMinor', {
+        header: 'Price',
+        cell: (info) => <MoneyText minor={info.getValue()} />,
+      }),
+      column.accessor('status', {
+        header: 'Status',
+        cell: (info) => <ProductStatusBadge status={info.getValue()} />,
+      }),
+      column.accessor('updatedAt', {
+        header: 'Updated',
+        cell: (info) => <DateTime value={info.getValue()} style="date" />,
+      }),
     ],
     [organizationId, categoryName],
   );
@@ -83,8 +131,24 @@ function ProductsTable({ filters, onFiltersChange }: { filters: ProductListFilte
   return (
     <Card padding="none" className="gap-0">
       <div className="flex flex-wrap items-center gap-3 border-b p-4">
-        <SearchInput label="Search products" placeholder="Search by name or description" value={filters.search ?? ''} maxLength={120} onValueChange={(search) => onFiltersChange({ ...filters, search: search.trim() || undefined })} />
-        <Select value={filters.categoryId ?? ALL} onValueChange={(value) => onFiltersChange({ ...filters, categoryId: value === ALL ? undefined : value })}>
+        <SearchInput
+          label="Search products"
+          placeholder="Search by name or description"
+          value={filters.search ?? ''}
+          maxLength={120}
+          onValueChange={(search) =>
+            onFiltersChange({ ...filters, search: search.trim() || undefined })
+          }
+        />
+        <Select
+          value={filters.categoryId ?? ALL}
+          onValueChange={(value) =>
+            onFiltersChange({
+              ...filters,
+              categoryId: value === ALL ? undefined : value,
+            })
+          }
+        >
           <SelectTrigger className="w-52" aria-label="Category">
             <SelectValue />
           </SelectTrigger>
@@ -99,7 +163,11 @@ function ProductsTable({ filters, onFiltersChange }: { filters: ProductListFilte
         </Select>
       </div>
       {products.isError ? (
-        <ErrorState description={describeError(products.error)} requestId={requestIdOf(products.error)} onRetry={() => void products.refetch()} />
+        <ErrorState
+          description={describeError(products.error)}
+          requestId={requestIdOf(products.error)}
+          onRetry={() => void products.refetch()}
+        />
       ) : (
         <div className="px-2">
           <DataTable
@@ -108,7 +176,17 @@ function ProductsTable({ filters, onFiltersChange }: { filters: ProductListFilte
             caption="Products"
             getRowId={(row) => row.id}
             loading={products.isPending}
-            empty={<EmptyState icon={Package} title={filters.search || filters.categoryId ? 'No matching products' : 'No products yet'} description="Products you create appear here." />}
+            empty={
+              <EmptyState
+                icon={Package}
+                title={
+                  filters.search || filters.categoryId
+                    ? 'No matching products'
+                    : 'No products yet'
+                }
+                description="Products you create appear here."
+              />
+            }
           />
         </div>
       )}

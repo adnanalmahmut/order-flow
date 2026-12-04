@@ -19,20 +19,34 @@ interface Member {
   user: { name: string; email: string };
 }
 
-const ROLE = { owner: 'Owner', admin: 'Admin', member: 'Member' } as Record<string, string>;
+const ROLE = { owner: 'Owner', admin: 'Admin', member: 'Member' } as Record<
+  string,
+  string
+>;
 
 export function TeamView() {
   const { organizationId } = useWorkspace();
   const members = useQuery({
     queryKey: ['merchant', organizationId, 'members'],
     queryFn: ({ signal }) =>
-      apiFetch<{ members: Member[] }>(`/api/auth/organization/list-members?organizationId=${encodeURIComponent(organizationId)}`, { signal }).then((r) => r.members),
+      apiFetch<{ members: Member[] }>(
+        `/api/auth/organization/list-members?organizationId=${encodeURIComponent(organizationId)}`,
+        { signal },
+      ).then((r) => r.members),
   });
   return (
     <>
-      <PageHeader title="Team" description="People who can work on this store. Inviting new members is not available yet." />
+      <PageHeader
+        title="Team"
+        description="People who can work on this store. Inviting new members is not available yet."
+      />
       {members.isPending ? <Skeleton className="h-40 w-full" /> : null}
-      {members.isError ? <ErrorState description={describeError(members.error)} onRetry={() => void members.refetch()} /> : null}
+      {members.isError ? (
+        <ErrorState
+          description={describeError(members.error)}
+          onRetry={() => void members.refetch()}
+        />
+      ) : null}
       {members.data ? (
         <Card padding="none" className="gap-0">
           <ul className="divide-y">
@@ -40,10 +54,17 @@ export function TeamView() {
               <li key={member.id} className="flex items-center gap-3 px-5 py-4">
                 <Avatar name={member.user.name} />
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-sm font-semibold">{member.user.name}</span>
-                  <span className="truncate text-xs text-muted-foreground">{member.user.email}</span>
+                  <span className="truncate text-sm font-semibold">
+                    {member.user.name}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {member.user.email}
+                  </span>
                 </div>
-                <Badge tone={member.role === 'owner' ? 'primary' : 'neutral'} size="sm">
+                <Badge
+                  tone={member.role === 'owner' ? 'primary' : 'neutral'}
+                  size="sm"
+                >
                   {ROLE[member.role] ?? member.role}
                 </Badge>
               </li>

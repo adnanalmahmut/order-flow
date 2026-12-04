@@ -8,11 +8,14 @@ import { ApiProblem } from '@repo/api-client/problem';
 export class OperationAttempt<TBody> {
   private pending: { operationId: string; fingerprint: string } | null = null;
 
-  constructor(private readonly newId: () => string = () => crypto.randomUUID()) {}
+  constructor(
+    private readonly newId: () => string = () => crypto.randomUUID(),
+  ) {}
 
   idFor(body: TBody): string {
     const fingerprint = JSON.stringify(body);
-    if (this.pending?.fingerprint !== fingerprint) this.pending = { operationId: this.newId(), fingerprint };
+    if (this.pending?.fingerprint !== fingerprint)
+      this.pending = { operationId: this.newId(), fingerprint };
     return this.pending.operationId;
   }
 

@@ -7,7 +7,11 @@ const STATUS = {
   archived: { tone: 'neutral', label: 'Archived' },
 } as const;
 
-export function ProductStatusBadge({ status }: { status: ManagedProductDto['status'] }) {
+export function ProductStatusBadge({
+  status,
+}: {
+  status: ManagedProductDto['status'];
+}) {
   const { tone, label } = STATUS[status];
   return (
     <Badge tone={tone} size="sm">

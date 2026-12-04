@@ -12,7 +12,14 @@ export const dynamic = 'force-dynamic';
 export default async function ApplyPage() {
   const session = await getServerSession();
   if (!session) {
-    return <AccessShell brand={<Brand />} title="Apply to sell" description="Sign in or create an account to apply." actions={<SignInActions returnTo="/apply" />} />;
+    return (
+      <AccessShell
+        brand={<Brand />}
+        title="Apply to sell"
+        description="Sign in or create an account to apply."
+        actions={<SignInActions returnTo="/apply" />}
+      />
+    );
   }
   return <ApplyView />;
 }

@@ -73,6 +73,10 @@ export function requestIdOf(error: unknown): string | undefined {
  * Field-level validation errors from a VALIDATION_ERROR problem, for showing
  * next to form fields (`path` is dot-joined, as in the API).
  */
-export function fieldErrorsOf(error: unknown): Array<{ path: string; message: string }> {
-  return error instanceof ApiProblem && error.code === 'VALIDATION_ERROR' ? error.errors.map(({ path, message }) => ({ path, message })) : [];
+export function fieldErrorsOf(
+  error: unknown,
+): Array<{ path: string; message: string }> {
+  return error instanceof ApiProblem && error.code === 'VALIDATION_ERROR'
+    ? error.errors.map(({ path, message }) => ({ path, message }))
+    : [];
 }

@@ -1,11 +1,29 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
-import { describeError, fieldErrorsOf, requestIdOf } from '@repo/api-client/messages';
+import {
+  describeError,
+  fieldErrorsOf,
+  requestIdOf,
+} from '@repo/api-client/messages';
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@repo/ui/components/card';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@repo/ui/components/card';
 import { ConfirmDialog } from '@repo/ui/components/confirm-dialog';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@repo/ui/components/form';
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@repo/ui/components/form';
 import { Input, Textarea } from '@repo/ui/components/input';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -23,12 +41,20 @@ import {
 
 import { useCan, useWorkspace } from '@/features/workspace';
 
-import { usePublishStore, useStore, useUpdateStore } from '../api/store-queries';
+import {
+  usePublishStore,
+  useStore,
+  useUpdateStore,
+} from '../api/store-queries';
 import { StoreStatus } from '../components/store-status';
 
 // Limits from the generated API contract; the API enforces them.
 const profileSchema = z.object({
-  name: z.string().trim().min(NAME_MIN, `Use at least ${NAME_MIN} characters.`).max(NAME_MAX, `Use at most ${NAME_MAX} characters.`),
+  name: z
+    .string()
+    .trim()
+    .min(NAME_MIN, `Use at least ${NAME_MIN} characters.`)
+    .max(NAME_MAX, `Use at most ${NAME_MAX} characters.`),
   description: z
     .string()
     .trim()
@@ -49,11 +75,20 @@ export function StoreView() {
   const form = useForm<ProfileValues>({
     resolver: zodResolver(profileSchema),
     defaultValues: { name: '', description: '' },
-    values: store.data ? { name: store.data.name, description: store.data.description } : undefined,
+    values: store.data
+      ? { name: store.data.name, description: store.data.description }
+      : undefined,
   });
 
   if (store.isPending) return <Skeleton className="h-96 w-full" />;
-  if (store.isError) return <ErrorState description={describeError(store.error)} requestId={requestIdOf(store.error)} onRetry={() => void store.refetch()} />;
+  if (store.isError)
+    return (
+      <ErrorState
+        description={describeError(store.error)}
+        requestId={requestIdOf(store.error)}
+        onRetry={() => void store.refetch()}
+      />
+    );
   const data = store.data;
 
   const save = (values: ProfileValues) =>
@@ -61,22 +96,35 @@ export function StoreView() {
       onSuccess: () => toast.success('Store profile saved'),
       onError: (error) => {
         const fields = fieldErrorsOf(error);
-        fields.forEach(({ path, message }) => form.setError(path as Path<ProfileValues>, { message }));
+        fields.forEach(({ path, message }) =>
+          form.setError(path as Path<ProfileValues>, { message }),
+        );
         if (fields.length === 0) toast.error(describeError(error));
       },
     });
 
   return (
     <>
-      <PageHeader title="Store" description="How your store appears to shoppers." />
+      <PageHeader
+        title="Store"
+        description="How your store appears to shoppers."
+      />
       <div className="grid gap-6 lg:grid-cols-[1fr_20rem]">
         <Card>
           <CardHeader>
             <CardTitle>Profile</CardTitle>
-            <CardDescription>{canEdit ? 'Name and description shown on your store page.' : 'Only owners and admins can edit the profile.'}</CardDescription>
+            <CardDescription>
+              {canEdit
+                ? 'Name and description shown on your store page.'
+                : 'Only owners and admins can edit the profile.'}
+            </CardDescription>
           </CardHeader>
           <Form {...form}>
-            <form noValidate className="contents" onSubmit={(event) => void form.handleSubmit(save)(event)}>
+            <form
+              noValidate
+              className="contents"
+              onSubmit={(event) => void form.handleSubmit(save)(event)}
+            >
               <CardContent className="grid gap-5">
                 <FormField
                   control={form.control}
@@ -131,7 +179,9 @@ export function StoreView() {
           ) : null}
           {data.status === 'draft' && !canPublish ? (
             <CardFooter>
-              <p className="text-xs text-muted-foreground">Only the owner can publish the store.</p>
+              <p className="text-xs text-muted-foreground">
+                Only the owner can publish the store.
+              </p>
             </CardFooter>
           ) : null}
         </Card>

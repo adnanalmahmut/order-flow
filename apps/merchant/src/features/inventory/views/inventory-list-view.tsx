@@ -36,36 +36,67 @@ export function InventoryListView() {
           const product = names.data?.[info.getValue()];
           return (
             <div className="flex flex-col">
-              <Link href={workspacePath(organizationId, `/inventory/${info.getValue()}`) as Route} className="font-semibold text-link hover:underline">
+              <Link
+                href={
+                  workspacePath(
+                    organizationId,
+                    `/inventory/${info.getValue()}`,
+                  ) as Route
+                }
+                className="font-semibold text-link hover:underline"
+              >
                 {product?.name ?? 'Product'}
               </Link>
-              {product ? <span className="font-mono text-xs text-muted-foreground">{product.sku}</span> : null}
+              {product ? (
+                <span className="font-mono text-xs text-muted-foreground">
+                  {product.sku}
+                </span>
+              ) : null}
             </div>
           );
         },
       }),
-      column.accessor('onHand', { header: 'On hand', cell: (info) => <span className="tabular-nums">{info.getValue()}</span> }),
-      column.accessor('reserved', { header: 'Reserved', cell: (info) => <span className="tabular-nums">{info.getValue()}</span> }),
+      column.accessor('onHand', {
+        header: 'On hand',
+        cell: (info) => <span className="tabular-nums">{info.getValue()}</span>,
+      }),
+      column.accessor('reserved', {
+        header: 'Reserved',
+        cell: (info) => <span className="tabular-nums">{info.getValue()}</span>,
+      }),
       column.accessor('available', {
         header: 'Available',
         cell: (info) =>
           info.getValue() === 0 ? (
-            <Badge tone="danger" size="sm">Out of stock</Badge>
+            <Badge tone="danger" size="sm">
+              Out of stock
+            </Badge>
           ) : (
             <span className="tabular-nums">{info.getValue()}</span>
           ),
       }),
-      column.accessor('updatedAt', { header: 'Last change', cell: (info) => (info.getValue() ? <DateTime value={info.getValue()!} /> : 'Never') }),
+      column.accessor('updatedAt', {
+        header: 'Last change',
+        cell: (info) =>
+          info.getValue() ? <DateTime value={info.getValue()!} /> : 'Never',
+      }),
     ],
     [organizationId, names.data],
   );
 
   return (
     <>
-      <PageHeader title="Inventory" description="Reserved units are held by orders awaiting payment." />
+      <PageHeader
+        title="Inventory"
+        description="Reserved units are held by orders awaiting payment."
+      />
       <Card padding="none" className="gap-0">
         {stock.isError ? (
-          <ErrorState description={describeError(stock.error)} requestId={requestIdOf(stock.error)} onRetry={() => void stock.refetch()} />
+          <ErrorState
+            description={describeError(stock.error)}
+            requestId={requestIdOf(stock.error)}
+            onRetry={() => void stock.refetch()}
+          />
         ) : (
           <div className="px-2">
             <DataTable
@@ -74,7 +105,13 @@ export function InventoryListView() {
               caption="Stock levels"
               getRowId={(row) => row.productId}
               loading={stock.isPending}
-              empty={<EmptyState icon={Boxes} title="No stock records yet" description="Products appear here once they exist." />}
+              empty={
+                <EmptyState
+                  icon={Boxes}
+                  title="No stock records yet"
+                  description="Products appear here once they exist."
+                />
+              }
             />
           </div>
         )}

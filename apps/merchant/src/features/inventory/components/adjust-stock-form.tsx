@@ -2,9 +2,19 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { describeError, fieldErrorsOf } from '@repo/api-client/messages';
-import { inventoryControllerAdjustV1BodyQuantityMax as QUANTITY_MAX, inventoryControllerAdjustV1BodyReasonMax as REASON_MAX } from '@repo/api-client/schemas/inventory';
+import {
+  inventoryControllerAdjustV1BodyQuantityMax as QUANTITY_MAX,
+  inventoryControllerAdjustV1BodyReasonMax as REASON_MAX,
+} from '@repo/api-client/schemas/inventory';
 import { Button } from '@repo/ui/components/button';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@repo/ui/components/form';
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@repo/ui/components/form';
 import { Input } from '@repo/ui/components/input';
 import { Label } from '@repo/ui/components/label';
 import { RadioGroup, RadioGroupItem } from '@repo/ui/components/radio-group';
@@ -18,21 +28,43 @@ import { OperationAttempt } from '../utils/operation-attempt';
 
 const schema = z.object({
   type: z.enum(['increase', 'decrease']),
-  quantity: z.coerce.number<string>().int('Use a whole number.').min(1, 'Use at least 1.').max(QUANTITY_MAX, 'That quantity is too large.'),
-  reason: z.string().trim().max(REASON_MAX, `Use at most ${REASON_MAX} characters.`),
+  quantity: z.coerce
+    .number<string>()
+    .int('Use a whole number.')
+    .min(1, 'Use at least 1.')
+    .max(QUANTITY_MAX, 'That quantity is too large.'),
+  reason: z
+    .string()
+    .trim()
+    .max(REASON_MAX, `Use at most ${REASON_MAX} characters.`),
 });
 type Input = z.input<typeof schema>;
 type Values = z.output<typeof schema>;
 
-export function AdjustStockForm({ organizationId, productId }: { organizationId: string; productId: string }) {
+export function AdjustStockForm({
+  organizationId,
+  productId,
+}: {
+  organizationId: string;
+  productId: string;
+}) {
   const adjust = useAdjustStock(organizationId, productId);
-  const attempt = useRef(new OperationAttempt<Omit<Values, 'reason'> & { reason?: string }>());
+  const attempt = useRef(
+    new OperationAttempt<Omit<Values, 'reason'> & { reason?: string }>(),
+  );
   const [error, setError] = useState<string | null>(null);
-  const form = useForm<Input, unknown, Values>({ resolver: zodResolver(schema), defaultValues: { type: 'increase', quantity: '1', reason: '' } });
+  const form = useForm<Input, unknown, Values>({
+    resolver: zodResolver(schema),
+    defaultValues: { type: 'increase', quantity: '1', reason: '' },
+  });
 
   const submit = (values: Values) => {
     setError(null);
-    const body = { type: values.type, quantity: values.quantity, reason: values.reason || undefined };
+    const body = {
+      type: values.type,
+      quantity: values.quantity,
+      reason: values.reason || undefined,
+    };
     adjust.mutate(
       { operationId: attempt.current.idFor(body), ...body },
       {
@@ -44,7 +76,11 @@ export function AdjustStockForm({ organizationId, productId }: { organizationId:
         onError: (failure) => {
           attempt.current.settle(failure);
           const fields = fieldErrorsOf(failure);
-          fields.forEach(({ path, message }) => (path === 'quantity' || path === 'reason') && form.setError(path, { message }));
+          fields.forEach(
+            ({ path, message }) =>
+              (path === 'quantity' || path === 'reason') &&
+              form.setError(path, { message }),
+          );
           if (fields.length === 0) setError(describeError(failure));
         },
       },
@@ -53,9 +89,16 @@ export function AdjustStockForm({ organizationId, productId }: { organizationId:
 
   return (
     <Form {...form}>
-      <form noValidate className="grid gap-4" onSubmit={(event) => void form.handleSubmit(submit)(event)}>
+      <form
+        noValidate
+        className="grid gap-4"
+        onSubmit={(event) => void form.handleSubmit(submit)(event)}
+      >
         {error ? (
-          <p role="alert" className="rounded-sm bg-danger-surface px-3 py-2 text-sm text-danger">
+          <p
+            role="alert"
+            className="rounded-sm bg-danger-surface px-3 py-2 text-sm text-danger"
+          >
             {error}
           </p>
         ) : null}
@@ -66,7 +109,11 @@ export function AdjustStockForm({ organizationId, productId }: { organizationId:
             <FormItem>
               <FormLabel>Change</FormLabel>
               <FormControl>
-                <RadioGroup value={field.value} onValueChange={field.onChange} className="flex gap-6">
+                <RadioGroup
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  className="flex gap-6"
+                >
                   <div className="flex items-center gap-2">
                     <RadioGroupItem value="increase" id="adjust-increase" />
                     <Label htmlFor="adjust-increase">Add stock</Label>
@@ -87,7 +134,13 @@ export function AdjustStockForm({ organizationId, productId }: { organizationId:
             <FormItem className="max-w-40">
               <FormLabel>Quantity</FormLabel>
               <FormControl>
-                <Input type="number" inputMode="numeric" min={1} step={1} {...field} />
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  step={1}
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
@@ -100,7 +153,10 @@ export function AdjustStockForm({ organizationId, productId }: { organizationId:
             <FormItem>
               <FormLabel>Reason (optional)</FormLabel>
               <FormControl>
-                <Input placeholder="For example: delivery received" {...field} />
+                <Input
+                  placeholder="For example: delivery received"
+                  {...field}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>

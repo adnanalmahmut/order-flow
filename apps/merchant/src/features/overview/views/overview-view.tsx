@@ -1,7 +1,13 @@
 'use client';
 
 import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@repo/ui/components/card';
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { Boxes, Package, Store } from 'lucide-react';
@@ -19,13 +25,22 @@ export function OverviewView() {
   const link = (path: string) => workspacePath(organizationId, path) as Route;
   return (
     <>
-      <PageHeader title={store.data?.name ?? 'Overview'} description="Your store at a glance." />
+      <PageHeader
+        title={store.data?.name ?? 'Overview'}
+        description="Your store at a glance."
+      />
       <div className="grid gap-6 lg:grid-cols-3">
         <Card>
           <CardHeader>
             <CardTitle>Store status</CardTitle>
           </CardHeader>
-          <CardContent>{store.data ? <StoreStatus store={store.data} /> : <Skeleton className="h-16 w-full" />}</CardContent>
+          <CardContent>
+            {store.data ? (
+              <StoreStatus store={store.data} />
+            ) : (
+              <Skeleton className="h-16 w-full" />
+            )}
+          </CardContent>
           <CardFooter>
             <Button asChild variant="outline" size="sm">
               <Link href={link('/store')}>
@@ -57,7 +72,11 @@ export function OverviewView() {
           <CardTitle>Recent orders</CardTitle>
         </CardHeader>
         <div className="px-2">
-          <OrdersTable organizationId={organizationId} orders={orders.data?.items ?? []} loading={orders.isPending} />
+          <OrdersTable
+            organizationId={organizationId}
+            orders={orders.data?.items ?? []}
+            loading={orders.isPending}
+          />
         </div>
         <CardFooter className="border-t p-4">
           <Button asChild variant="link">

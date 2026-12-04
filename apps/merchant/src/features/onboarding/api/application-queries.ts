@@ -30,14 +30,16 @@ export function useLatestApplication() {
 export function useApplicationHistory() {
   return useQuery({
     queryKey: historyKey,
-    queryFn: ({ signal }) => applicantControllerHistoryV1({ limit: 20 }, { signal }),
+    queryFn: ({ signal }) =>
+      applicantControllerHistoryV1({ limit: 20 }, { signal }),
   });
 }
 
 export function useSubmitApplication() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: MerchantApplicationRequestDto) => applicantControllerSubmitV1(body),
+    mutationFn: (body: MerchantApplicationRequestDto) =>
+      applicantControllerSubmitV1(body),
     onSuccess: (application) => {
       queryClient.setQueryData(latestKey, application);
       void queryClient.invalidateQueries({ queryKey: historyKey });

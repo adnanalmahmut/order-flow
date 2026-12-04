@@ -17,21 +17,50 @@ import { OrderStatusBadge } from './order-status-badge';
 
 const column = createColumnHelper<MerchantStoreOrderDto>();
 
-export function OrdersTable({ organizationId, orders, loading }: { organizationId: string; orders: MerchantStoreOrderDto[]; loading: boolean }) {
+export function OrdersTable({
+  organizationId,
+  orders,
+  loading,
+}: {
+  organizationId: string;
+  orders: MerchantStoreOrderDto[];
+  loading: boolean;
+}) {
   const columns = useMemo(
     () => [
       column.accessor('id', {
         header: 'Order',
         cell: (info) => (
-          <Link href={workspacePath(organizationId, `/orders/${info.getValue()}`) as Route} className="font-mono font-semibold text-link hover:underline">
+          <Link
+            href={
+              workspacePath(
+                organizationId,
+                `/orders/${info.getValue()}`,
+              ) as Route
+            }
+            className="font-mono font-semibold text-link hover:underline"
+          >
             {info.getValue().slice(0, 8).toUpperCase()}
           </Link>
         ),
       }),
-      column.accessor('createdAt', { header: 'Placed', cell: (info) => <DateTime value={info.getValue()} /> }),
-      column.accessor('items', { header: 'Items', cell: (info) => info.getValue().reduce((sum, item) => sum + item.quantity, 0) }),
-      column.accessor('subtotalMinor', { header: 'Subtotal', cell: (info) => <MoneyText minor={info.getValue()} /> }),
-      column.accessor('status', { header: 'Status', cell: (info) => <OrderStatusBadge status={info.getValue()} /> }),
+      column.accessor('createdAt', {
+        header: 'Placed',
+        cell: (info) => <DateTime value={info.getValue()} />,
+      }),
+      column.accessor('items', {
+        header: 'Items',
+        cell: (info) =>
+          info.getValue().reduce((sum, item) => sum + item.quantity, 0),
+      }),
+      column.accessor('subtotalMinor', {
+        header: 'Subtotal',
+        cell: (info) => <MoneyText minor={info.getValue()} />,
+      }),
+      column.accessor('status', {
+        header: 'Status',
+        cell: (info) => <OrderStatusBadge status={info.getValue()} />,
+      }),
     ],
     [organizationId],
   );
@@ -42,7 +71,13 @@ export function OrdersTable({ organizationId, orders, loading }: { organizationI
       caption="Orders"
       getRowId={(row) => row.id}
       loading={loading}
-      empty={<EmptyState icon={Receipt} title="No orders here" description="Orders for your store appear here." />}
+      empty={
+        <EmptyState
+          icon={Receipt}
+          title="No orders here"
+          description="Orders for your store appear here."
+        />
+      }
     />
   );
 }

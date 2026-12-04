@@ -25,6 +25,7 @@ export default async function MerchantEntryPage() {
   }
   const organizations = await listOrganizations();
   if (organizations.length === 0) redirect('/apply');
-  if (organizations.length === 1) redirect(`/o/${organizations[0]!.id}` as Route);
+  if (organizations.length === 1)
+    redirect(`/o/${organizations[0]!.id}` as Route);
   return <OrganizationPicker organizations={organizations} />;
 }

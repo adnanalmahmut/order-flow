@@ -26,8 +26,17 @@ export function OrdersListView() {
   const [status, setStatus] = useState<OrderStatus | 'all'>('all');
   return (
     <>
-      <PageHeader title="Orders" description="Your store's part of each customer order. Newest first." />
-      <FilterPills label="Filter orders by status" options={FILTERS} value={status} onChange={setStatus} className="mb-4" />
+      <PageHeader
+        title="Orders"
+        description="Your store's part of each customer order. Newest first."
+      />
+      <FilterPills
+        label="Filter orders by status"
+        options={FILTERS}
+        value={status}
+        onChange={setStatus}
+        className="mb-4"
+      />
       <OrdersPage key={status} status={status === 'all' ? undefined : status} />
     </>
   );
@@ -40,10 +49,18 @@ function OrdersPage({ status }: { status?: OrderStatus }) {
   return (
     <Card padding="none" className="gap-0">
       {orders.isError ? (
-        <ErrorState description={describeError(orders.error)} requestId={requestIdOf(orders.error)} onRetry={() => void orders.refetch()} />
+        <ErrorState
+          description={describeError(orders.error)}
+          requestId={requestIdOf(orders.error)}
+          onRetry={() => void orders.refetch()}
+        />
       ) : (
         <div className="px-2">
-          <OrdersTable organizationId={organizationId} orders={orders.data?.items ?? []} loading={orders.isPending} />
+          <OrdersTable
+            organizationId={organizationId}
+            orders={orders.data?.items ?? []}
+            loading={orders.isPending}
+          />
         </div>
       )}
       <CursorPager

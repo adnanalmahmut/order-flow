@@ -15,9 +15,11 @@ export function useCursorPagination<TCursor = string>() {
     page: stack.length,
     hasPrevious: stack.length > 1,
     next: (nextCursor: TCursor | null | undefined) => {
-      if (nextCursor !== null && nextCursor !== undefined) setStack((pages) => [...pages, nextCursor]);
+      if (nextCursor !== null && nextCursor !== undefined)
+        setStack((pages) => [...pages, nextCursor]);
     },
-    previous: () => setStack((pages) => (pages.length > 1 ? pages.slice(0, -1) : pages)),
+    previous: () =>
+      setStack((pages) => (pages.length > 1 ? pages.slice(0, -1) : pages)),
     reset: () => setStack([undefined]),
   };
 }

@@ -4,7 +4,12 @@ import { describeError, requestIdOf } from '@repo/api-client/messages';
 import type { InventoryMovementDto } from '@repo/api-client/model';
 import { Badge } from '@repo/ui/components/badge';
 import { Breadcrumb } from '@repo/ui/components/breadcrumb';
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@repo/ui/components/card';
 import { CursorPager } from '@repo/ui/components/cursor-pager';
 import { DataTable } from '@repo/ui/components/data-table';
 import { DateTime } from '@repo/ui/components/date-time';
@@ -18,12 +23,19 @@ import Link from 'next/link';
 
 import { useCan, useWorkspace, workspacePath } from '@/features/workspace';
 
-import { useMovements, useProductNames, useStock } from '../api/inventory-queries';
+import {
+  useMovements,
+  useProductNames,
+  useStock,
+} from '../api/inventory-queries';
 import { AdjustStockForm } from '../components/adjust-stock-form';
 
 const column = createColumnHelper<InventoryMovementDto>();
 const columns = [
-  column.accessor('createdAt', { header: 'When', cell: (info) => <DateTime value={info.getValue()} /> }),
+  column.accessor('createdAt', {
+    header: 'When',
+    cell: (info) => <DateTime value={info.getValue()} />,
+  }),
   column.accessor('quantityChange', {
     header: 'Change',
     cell: (info) => (
@@ -32,8 +44,14 @@ const columns = [
       </Badge>
     ),
   }),
-  column.accessor('afterQuantity', { header: 'On hand after', cell: (info) => <span className="tabular-nums">{info.getValue()}</span> }),
-  column.accessor('reason', { header: 'Reason', cell: (info) => info.getValue() ?? '—' }),
+  column.accessor('afterQuantity', {
+    header: 'On hand after',
+    cell: (info) => <span className="tabular-nums">{info.getValue()}</span>,
+  }),
+  column.accessor('reason', {
+    header: 'Reason',
+    cell: (info) => info.getValue() ?? '—',
+  }),
 ];
 
 export function StockView({ productId }: { productId: string }) {
@@ -46,13 +64,33 @@ export function StockView({ productId }: { productId: string }) {
   const product = names.data?.[productId];
 
   if (stock.isPending) return <Skeleton className="h-96 w-full" />;
-  if (stock.isError) return <ErrorState description={describeError(stock.error)} requestId={requestIdOf(stock.error)} onRetry={() => void stock.refetch()} />;
+  if (stock.isError)
+    return (
+      <ErrorState
+        description={describeError(stock.error)}
+        requestId={requestIdOf(stock.error)}
+        onRetry={() => void stock.refetch()}
+      />
+    );
   const level = stock.data;
   const listPath = workspacePath(organizationId, '/inventory') as Route;
 
   return (
     <>
-      <PageHeader breadcrumb={<Breadcrumb items={[{ label: 'Inventory', link: <Link href={listPath}>Inventory</Link> }, { label: product?.name ?? 'Product' }]} />} title={product?.name ?? 'Stock'} />
+      <PageHeader
+        breadcrumb={
+          <Breadcrumb
+            items={[
+              {
+                label: 'Inventory',
+                link: <Link href={listPath}>Inventory</Link>,
+              },
+              { label: product?.name ?? 'Product' },
+            ]}
+          />
+        }
+        title={product?.name ?? 'Stock'}
+      />
       <div className="grid gap-6 lg:grid-cols-[1fr_22rem] lg:items-start">
         <div className="flex flex-col gap-6">
           <dl className="grid grid-cols-3 gap-4">
@@ -62,7 +100,9 @@ export function StockView({ productId }: { productId: string }) {
               ['Available', level.available],
             ].map(([label, value]) => (
               <Card key={label} className="gap-1">
-                <dt className="text-xs font-medium text-muted-foreground">{label}</dt>
+                <dt className="text-xs font-medium text-muted-foreground">
+                  {label}
+                </dt>
                 <dd className="text-2xl font-semibold tabular-nums">{value}</dd>
               </Card>
             ))}
@@ -96,7 +136,16 @@ export function StockView({ productId }: { productId: string }) {
             <CardTitle>Adjust stock</CardTitle>
           </CardHeader>
           <CardContent>
-            {canAdjust ? <AdjustStockForm organizationId={organizationId} productId={productId} /> : <p className="text-sm text-muted-foreground">Your role can view stock but not change it.</p>}
+            {canAdjust ? (
+              <AdjustStockForm
+                organizationId={organizationId}
+                productId={productId}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Your role can view stock but not change it.
+              </p>
+            )}
           </CardContent>
         </Card>
       </div>
