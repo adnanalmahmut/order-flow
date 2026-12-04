@@ -45,7 +45,12 @@ export function StoreView() {
   const update = useUpdateStore(organizationId);
   const publish = usePublishStore(organizationId);
   const [confirmPublish, setConfirmPublish] = useState(false);
-  const form = useForm<ProfileValues>({ resolver: zodResolver(profileSchema), values: store.data ? { name: store.data.name, description: store.data.description } : undefined });
+  // defaultValues keep the inputs controlled until `values` arrives from the API.
+  const form = useForm<ProfileValues>({
+    resolver: zodResolver(profileSchema),
+    defaultValues: { name: '', description: '' },
+    values: store.data ? { name: store.data.name, description: store.data.description } : undefined,
+  });
 
   if (store.isPending) return <Skeleton className="h-96 w-full" />;
   if (store.isError) return <ErrorState description={describeError(store.error)} requestId={requestIdOf(store.error)} onRetry={() => void store.refetch()} />;
