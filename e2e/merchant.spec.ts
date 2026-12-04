@@ -482,6 +482,8 @@ test('workspace pages render without console errors in either theme', async ({
     'console',
     (message) =>
       message.type() === 'error' &&
+      // signIn() waits out Better Auth's rate limit when earlier suites used it.
+      !/^Failed to load resource: .* 429/.test(message.text()) &&
       errors.push(`${new URL(page.url()).pathname}: ${message.text()}`),
   );
   await signInMerchant(page, 'north@orderflow.test');

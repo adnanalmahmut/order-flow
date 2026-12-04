@@ -321,6 +321,8 @@ test('an administrator bans and unbans a user', async ({ browser, page }) => {
   await expect(page.getByText('User banned')).toBeVisible();
   await expect(page.getByText('Banned', { exact: true })).toBeVisible();
   await expect(page.getByText('Repeated payment abuse')).toBeVisible();
+  // Audit once the dialog's exit animation has finished.
+  await expect(page.getByRole('alertdialog')).toBeHidden();
   await expectNoAxeViolations(page);
   await expect(apiSession(browser, SHOP, email, PASSWORD)).rejects.toThrow(
     /403/,

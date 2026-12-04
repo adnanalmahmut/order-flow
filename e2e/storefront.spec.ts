@@ -49,8 +49,10 @@ test('visitors browse, search and filter the public catalog', async ({
       name: 'Independent stores, one checkout.',
     }),
   ).toBeVisible();
+  // The home page shows a selection of active products (any of them: other
+  // suites add products, and the API's order is arbitrary).
   await expect(
-    page.getByRole('link', { name: 'Harbor Ceramic Mug' }),
+    page.locator('main a[href^="/products/"]').first(),
   ).toBeVisible();
   await expectNoAxeViolations(page);
 
