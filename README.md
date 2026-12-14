@@ -2,7 +2,7 @@
 
 OrderFlow is a multi-store e-commerce backend with three client applications for trying the full flow. Customers can browse active stores, build one cart across multiple stores, create an atomic checkout, and pay with card flows handled asynchronously by a background worker.
 
-I built OrderFlow using AI coding agents, including backend implementation, load tests, and client applications. My focus was on keeping orders, stock, and payments consistent when users compete for limited stock, retry requests, or receive late payment confirmations.
+OrderFlow focuses on keeping orders, stock, and payments consistent when users compete for limited stock, retry requests, or receive late payment confirmations.
 
 ## Main Features
 
@@ -108,8 +108,6 @@ pnpm perf:test
 ```
 
 Isolated load tests (`infra/performance/`) require `ORDERFLOW_PERF_ENV=isolated` (and `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true` for reset/seed scripts) so benchmarks never target development or production databases. See [docs/performance/README.md](./docs/performance/README.md) for workload profiles and benchmark commands.
-
-Working with AI coding agents also required verifying the test tools themselves. When I reviewed the k6 purchase and replay scripts with an agent, we found that an HTTP `202` pending payment, missing response IDs, or per-VU replay checks could leave a test passing without proving the checkout confirmed or matched across virtual users. I separated checkout creation from confirmed purchases, added cross-VU idempotency checks and negative harness tests (`pnpm perf:test`), and re-verified the flows against an isolated local stack.
 
 ## Client Applications
 

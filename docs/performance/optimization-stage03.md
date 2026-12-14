@@ -21,7 +21,7 @@ Profiled with `ANALYZE` + `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` via [profile
 
 Because existing composite and partial indexes already covered all catalog, customer, payment, and sweep paths—and splitting `listMerchantOrders` eliminated the `Seq Scan(checkouts)` without new indexes—no additive database migration was needed.
 
-## 2. Caching Evaluation (Evidence-Based Rejection)
+## 2. Caching Evaluation
 
 Read probes on `large-catalog` (`10,000` products, `1` API replica @ `1.0` vCPU) measured BEFORE any code optimization:
 - `public-browse` @ `100 req/s`: HTTP `p50=5.15ms`, `p95=20.26ms`, `p99=37.51ms`, `perf-api` CPU `29.24%`, `perf-postgres` CPU `8.27%`.

@@ -39,7 +39,7 @@
   --palette-slate-400: #94a3b8;
   --palette-slate-500: #64748b;
 
-  /* Typography (Geist, SIL OFL 1.1). */
+  /* Typography (Geist). */
   --font-sans:
     'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI',
     sans-serif;

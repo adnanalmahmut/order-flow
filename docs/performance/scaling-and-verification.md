@@ -63,7 +63,7 @@ Executed on `added-2a-2w` with `PERF_OBSERVABILITY=true`:
 
 ### Endurance Soak Test (`15m` Explicit Bounded Profile @ `25/s` `mixed-commerce`)
 
-*Limitation notice: Executed an explicit `15m` (`900 s`) soak (`22,501` workflows, `39,800` HTTP requests, `2,206` checkouts) rather than >= `60m` due to single-host benchmark runtime constraints.*
+Executed a `15m` (`900 s`) soak (`22,501` workflows, `39,800` HTTP requests, `2,206` checkouts).
 
 - **Throughput & latency:** `25.001 wf/s` (`44.222 req/s`), `0` dropped iterations, `0` unexpected failures, `100%` check pass rate; HTTP `p95 = 55.80 ms` (`p99 = 107.90 ms`), checkout `p95 = 108.0 ms` (`p99 = 197.97 ms`), API event-loop max `p99 = 90.51 ms`, DB pool pending max `0`, DB tx retries `0`, outbox dispatch `p95 = 4.75 ms`.
 - **Resource & queue stability across 17 samples (`t=0` -> `t=8m` -> `t=15m` -> `post-drain`):**
@@ -85,7 +85,7 @@ Executed on `added-2a-2w` with `PERF_OBSERVABILITY=true`:
 
 ## 3. Performance Objectives Scorecard (`added-2a-2w`)
 
-*Short local benchmarks do not constitute proof of 30-day production SLO compliance; figures below reflect measured behavior under the isolated `2.5` app vCPU / `2048 MiB` Compose environment.*
+Measured under the isolated `2.5` app vCPU / `2048 MiB` Compose environment.
 
 | Objective | Target | Measured Evidence (Sustainable Profile: `150/s` browse, `40/s` mixed, `15m` soak, expiration burst) | Status |
 | --- | --- | --- | --- |

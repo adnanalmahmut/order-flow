@@ -96,7 +96,7 @@ All clean write runs recorded `dbRetriesIncrease = 0` and outbox dispatch `p95 =
 4. **Cold-start JIT / warmup variance:**
    - The first cold runs (`public-browse-25-r1`: 11 dropped, `apiEventLoopP99=100.3ms`; `public-browse-50-r1`: 21 dropped, `http p95=162.14ms`) incurred V8/PostgreSQL buffer warmup overhead; once warm, `public-browse-50-r2/r3` and `100-r1/r2/r3` achieved `0` dropped iterations and `p95` between `10.64ms` and `30.43ms`.
 
-## 6. Honest Measurement Limitations & SLO Misses
+## 6. Measurement Scope & SLO Misses
 
 - **Shared 4-vCPU host:** All infrastructure containers, k6 load generator (`perf-k6` up to `26.01%` CPU at 200 req/s), and the LGTM observability stack shared 4 host vCPUs. Generator CPU saturation was not hit (`perf-k6` stayed <= `26%` of its `1.0` vCPU limit), cleanly isolating API/DB limits as application bottlenecks.
 - **Measured SLO misses on `v0.6.0-observability` (`1 API + 1 Worker`):**
