@@ -8,7 +8,7 @@ Measured against compiled container build `orderflow-perf-runtime:v0.6.0-observa
 
 | Parameter | Value |
 | --- | --- |
-| Host Hardware / OS | Intel Core Ultra 7 155H, 4 vCPUs, 9.7 GiB RAM, WSL2 Linux `6.18.58.1` (`x64`) |
+| Host Allocation / OS | 4 vCPUs, Linux (`x64`), Docker Compose |
 | Runtimes & Versions | Node `v26.13.1`, PostgreSQL `17.11`, Redis `8.10.1`, k6 `v1.0.0` (`grafana/k6:1.0.0`), Nginx `1.27-alpine` |
 | Topology & Limits | 1 `perf-api` (`1.0` CPU, `512m`, `DB_POOL_MAX=10`), 1 `perf-worker` (`0.5` CPU, `512m`, `DB_POOL_MAX=5`, `QUEUE_CONCURRENCY=5`), 1 `perf-postgres` (`1.0` CPU, `1g`, `max_connections=100`), 1 `perf-redis` (`0.25` CPU, `256m`), 1 `perf-lb` (`0.25` CPU, `128m`), 1 `perf-payment-sim` (`0.25` CPU, `256m`), `perf-k6` (`1.0` CPU, `512m`) |
 | Worker & Pool Intervals | `DB_POOL_CONNECTION_TIMEOUT_MS=2000`, `OUTBOX_RELAY_INTERVAL_MS=500` (batch 50), `PAYMENTS_RECONCILIATION_INTERVAL_MS=2000` (batch 25), `CHECKOUT_SWEEP_INTERVAL_MS=5000`, `CHECKOUT_RESERVATION_TTL_MINUTES=15` |

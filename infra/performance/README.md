@@ -56,7 +56,7 @@ ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:verify
 
-# Run genuine persistent-state endurance campaign (default: --mode persistent, --duration-minutes 60)
+# Run persistent-state endurance campaign (default: --mode persistent, --duration-minutes 60)
 # Use --mode independent to re-seed cleanly between cycles
 ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \

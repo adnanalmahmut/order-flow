@@ -4,7 +4,7 @@
 
 ## Environment & Test Allocation
 
-- **Host:** Linux (`WSL2 6.18.58.1`), 4 vCPUs (Intel Core Ultra 7 155H), `9.7 GiB` RAM.
+- **Host:** Linux (`x64`), 4 vCPUs, Docker Compose.
 - **Runtime image:** `orderflow-perf-runtime:stage04` (compiled NestJS 12 ESM build on the isolated Docker Compose stack with the simulated payment provider).
 - **Infrastructure containers:** PostgreSQL 17 (`1.0` vCPU, `1g`, `max_connections=100`), Redis 8 (`0.25` vCPU, `256m`, `noeviction`, `appendonly=yes`), Nginx `1.27` LB (`0.25` vCPU, `128m`), Simulated Payment Provider (`0.25` vCPU, `256m`, `15 ms` base latency), k6 `grafana/k6:1.0.0` (`1.0` vCPU, `512m`), paired with `grafana/otel-lgtm:0.41.0`.
 - **Observability:** OpenTelemetry enabled (`OTEL_SDK_DISABLED=false`, `OTEL_TRACES_SAMPLER_ARG=0.1`) + k6 Prometheus Remote Write (`experimental-prometheus-rw` to `http://lgtm:9090/api/v1/write`) powering Grafana dashboard `07 — Performance & Load Testing`.

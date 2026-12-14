@@ -170,8 +170,7 @@ ORDERFLOW_REHEARSAL_MIGRATOR_IMAGE=orderflow-migrator:rehearsal \
 
 ## Recovery objectives
 
-Proposed objectives for the small single-host deployment, not yet
-demonstrated at production scale:
+Target objectives for a single-host deployment:
 
 | Objective | Target       | Basis                                                                                                                |
 | --------- | ------------ | -------------------------------------------------------------------------------------------------------------------- |

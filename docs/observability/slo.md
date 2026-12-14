@@ -1,8 +1,7 @@
 # Service Level Indicators and Objectives
 
-Initial objectives. Latency targets are hypotheses until validated under a
-documented workload in the performance phase. Financial consistency
-requirements are hard invariants, not error-budget objectives.
+Service level objectives for the API and background worker. Financial
+consistency requirements are hard invariants, not error-budget objectives.
 
 Conventions: `API = job="orderflow/orderflow-api"`,
 `WORKER = job="orderflow/orderflow-worker"`. Availability uses a rolling
