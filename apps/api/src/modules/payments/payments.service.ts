@@ -296,7 +296,9 @@ export class PaymentsService {
 
       const claimedOp = payment.reviewRequired
         ? null
-        : await this.operations.claimInTx(tx, op, `initiate:${randomUUID()}`);
+        : await this.operations.claimInTx(tx, op, `initiate:${randomUUID()}`, {
+            now: dbNow,
+          });
       if (!claimedOp) {
         return {
           mode: 'pending_reconciliation' as const,

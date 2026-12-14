@@ -184,9 +184,10 @@ export class PaymentOperationsService {
       invalidReason?: string;
       retrieveOnly?: boolean;
       preserveExistingReview?: boolean;
+      now?: Date;
     } = {},
   ): Promise<PaymentOperationRow | null> {
-    const now = await this.repository.readDatabaseTime(tx);
+    const now = options.now ?? (await this.repository.readDatabaseTime(tx));
     const due =
       op.status === 'in_progress'
         ? op.claimUntil !== null && op.claimUntil <= now
