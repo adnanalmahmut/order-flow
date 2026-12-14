@@ -1,6 +1,6 @@
 # OrderFlow Baseline Benchmark Report — `v0.6.0-observability`
 
-Measured against compiled container build `orderflow-perf-runtime:v0.6.0-observability` (Git tag `v0.6.0-observability`, commit `d7d522b5c18471b016415f8f2ce4e06e52533610`) using the Stage 02 k6 harness under isolated Docker Compose execution (`campaignId=baseline-v060`).
+Measured against compiled container build `orderflow-perf-runtime:v0.6.0-observability` (Git tag `v0.6.0-observability`, commit `d7d522b5c18471b016415f8f2ce4e06e52533610`) using the k6 harness under isolated Docker Compose execution (`campaignId=baseline-v060`).
 
 ## 1. Environment & Topology Under Test
 

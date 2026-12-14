@@ -153,7 +153,7 @@ See [docs/performance/README.md](./performance/README.md) for dataset seeding, b
 
 ## 8. Frontend Applications
 
-Three Next.js applications share the KAF-derived design system (`packages/ui`) and the generated API client (`packages/api-client`). Design system: [docs/frontend/design-system.md](./frontend/design-system.md).
+Three Next.js applications share the KAF-derived design system (`packages/ui`) and the generated API client (`packages/api-client`). Architecture overview: [ARCHITECTURE.md](../ARCHITECTURE.md); design system: [docs/frontend/design-system.md](./frontend/design-system.md); capability gaps: [docs/frontend/capability-gaps.md](./frontend/capability-gaps.md).
 
 | Application | Package | Local port | Local HTTPS origin |
 |---|---|---|---|

@@ -30,7 +30,7 @@ order-flow/
 │   ├── ui/                        # KAF-derived design system and Storybook (@repo/ui)
 │   └── api-client/                # Orval-generated client, same-origin proxy and transport, Better Auth client (@repo/api-client)
 ├── e2e/                           # Playwright suites against the real local stack
-├── docs/                          # Development guide, roadmap, and ADRs
+├── docs/                          # Development guide, performance, observability, production, and ADRs
 ├── .dependency-cruiser.cjs        # Automated module boundary enforcement
 └── .github/workflows/ci.yml       # Quality, security, contract, architecture, and test gates
 ```

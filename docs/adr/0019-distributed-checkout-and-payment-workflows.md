@@ -5,7 +5,7 @@
 
 ## Context
 
-Stages 01 and 02 introduced the independent NestJS worker runtime (`WorkerModule`), BullMQ queues (`commerce-events`, `checkout-processing`, `payment-processing`), transactional outbox publishing, relay/repair scheduling, and idempotent inbox consumption. Checkout expiration and payment reconciliation still executed only on API background intervals, and `SimulatedGatewayStore` existed solely in-process.
+Earlier foundation work introduced the independent NestJS worker runtime (`WorkerModule`), BullMQ queues (`commerce-events`, `checkout-processing`, `payment-processing`), transactional outbox publishing, relay/repair scheduling, and idempotent inbox consumption. Checkout expiration and payment reconciliation still executed only on API background intervals, and `SimulatedGatewayStore` existed solely in-process.
 
 ## Decision
 
@@ -26,5 +26,5 @@ Stages 01 and 02 introduced the independent NestJS worker runtime (`WorkerModule
 
 ## Consequences
 
-- Checkout expiration and payment lifecycle coordination run reliably in worker processes via durable outbox/inbox guarantees while preserving all PR #21, #25, and #26 financial safety invariants.
+- Checkout expiration and payment lifecycle coordination run reliably in worker processes via durable outbox/inbox guarantees while preserving all existing financial safety invariants.
 - Gateway transport outages shed load smoothly without burning finite operation retry budgets or weakening replay-window enforcement.

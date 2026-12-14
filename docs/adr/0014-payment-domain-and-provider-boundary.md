@@ -13,4 +13,4 @@ OrderFlow needs a persistent financial domain attached to multi-store `checkouts
 
 ## Consequences
 
-Financial state, durable operations, and provider deduplication invariants are enforced by PostgreSQL constraints regardless of application retries or out-of-order deliveries, while keeping orchestration (`Stage 02`) and Stripe Test Mode (`Stage 03`) decoupled behind `PaymentGateway`.
+Financial state, durable operations, and provider deduplication invariants are enforced by PostgreSQL constraints regardless of application retries or out-of-order deliveries, while keeping payment orchestration and Stripe Test Mode decoupled behind `PaymentGateway`.

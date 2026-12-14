@@ -5,7 +5,7 @@
 
 ## Context
 
-Stage 02 requires testing single and total API process losses behind Nginx, graceful and abrupt worker crashes, independent application vs queue Redis failure domains, PostgreSQL restart/pool exhaustion/SERIALIZABLE retries, and messaging poison-message and DLQ replay behavior. Two topology and proxy behaviors required explicit design choices:
+Infrastructure chaos verification requires testing single and total API process losses behind Nginx, graceful and abrupt worker crashes, independent application vs queue Redis failure domains, PostgreSQL restart/pool exhaustion/SERIALIZABLE retries, and messaging poison-message and DLQ replay behavior. Two topology and proxy behaviors required explicit design choices:
 
 1. The base performance Compose stack shares `perf-redis` for both application security/throttling (`REDIS_URL`) and BullMQ transport (`QUEUE_REDIS_URL`), preventing independent failure injection into one Redis domain without affecting the other.
 2. In front of multi-replica API processes, default Nginx retry behavior (`proxy_next_upstream`) could silently replay unsafe `POST` mutations during process crashes, while mismatched upstream keepalive timeouts (`keepalive` idle window >= backend `keepAliveTimeout`) or high `proxy_connect_timeout` can prolong connection hangs or expose half-closed socket races.

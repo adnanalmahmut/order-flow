@@ -14,4 +14,4 @@ External payment gateway calls cannot participate in PostgreSQL transactions or 
 
 ## Consequences
 
-Network crashes, lost provider responses, out-of-order events, concurrent cancellation/expiration races, and overlapping reconciliation workers preserve single-payment, single-confirmation, and single-refund invariants cleanly until external Stripe integration (`Stage 03`) and distributed workers (`Distributed Processing` phase).
+Network crashes, lost provider responses, out-of-order events, concurrent cancellation/expiration races, and overlapping reconciliation workers preserve single-payment, single-confirmation, and single-refund invariants cleanly behind the `PaymentGateway` and worker boundaries.

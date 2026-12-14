@@ -1,7 +1,6 @@
 # Design System
 
-`packages/ui` is the OrderFlow design system, adapted from the KAF Demo design
-system. Storybook:
+`packages/ui` is the OrderFlow design system, adapted from the KAF design system. Storybook:
 `pnpm --filter @repo/ui storybook` (port 6006).
 
 ## Foundations

@@ -1,6 +1,6 @@
 # Capability Gap Register
 
-User-facing capabilities a commerce product commonly has that the `v0.9.4`
+User-facing capabilities a commerce product commonly has that the current
 API does not support. The frontends do not fake these: no placeholder
 buttons, no simulated success. Each entry names the supported alternative, if
 any. Adding a capability is a backend product decision, not frontend work.

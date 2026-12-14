@@ -5,7 +5,7 @@ Instructions for AI coding assistants working in the `order-flow` repository.
 ## Project Context
 
 - **Product:** OrderFlow — multi-store e-commerce backend (`apps/api`, NestJS 12 API + independent background worker runtime, TypeScript ESM, PostgreSQL 17 + Drizzle ORM, Redis 8 + BullMQ, Better Auth, Zod, OpenAPI/Scalar).
-- **Stage:** Full-stack product. Backend: `apps/api`. Frontends (Next.js App Router, React 19, Tailwind CSS v4): `apps/storefront`, `apps/merchant`, `apps/admin`, each deployed independently. Shared packages: `packages/authz-policy`, `packages/ui` (KAF-derived design system), `packages/api-client` (Orval-generated client, transport, Better Auth client). Do not add further shared packages without a documented need. Plan and progress: `docs/frontend/`.
+- **Stage:** Full-stack product. Backend: `apps/api`. Frontends (Next.js App Router, React 19, Tailwind CSS v4): `apps/storefront`, `apps/merchant`, `apps/admin`, each deployed independently. Shared packages: `packages/authz-policy`, `packages/ui` (KAF-derived design system), `packages/api-client` (Orval-generated client, transport, Better Auth client). Do not add further shared packages without a documented need. Frontend notes: `docs/frontend/`.
 - **Architectural style:** Practical modular monolith. Keep simple modules simple (Controller -> Service -> Repository). Do not impose heavy DDD/CQRS boilerplate unless a module's complexity requires it.
 
 ## Non-Negotiable Architecture & Security Rules

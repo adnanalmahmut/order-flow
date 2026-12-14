@@ -5,7 +5,7 @@
 
 ## Context
 
-Stage 03 verifies that OrderFlow preserves financial invariants under provider outages, ambiguous `timeout_after`/`drop_after` mutations, capture-vs-expiration races, concurrent capture processing, circuit-breaker tripping, retry-budget protection during local circuit rejection, and simulator container restarts without modifying application business logic or adding production chaos hooks.
+Payment resilience verification checks that OrderFlow preserves financial invariants under provider outages, ambiguous `timeout_after`/`drop_after` mutations, capture-vs-expiration races, concurrent capture processing, circuit-breaker tripping, retry-budget protection during local circuit rejection, and simulator container restarts without modifying application business logic or adding production chaos hooks.
 
 ## Decision
 

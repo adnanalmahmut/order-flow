@@ -5,7 +5,7 @@
 
 ## Context
 
-Stages 01–03 established isolated chaos controls, infrastructure/Redis failure recovery, and payment simulator resilience. Stage 04 validates combined multi-domain failures under load, telemetry collector independence, PostgreSQL logical backup/restore parity, periodic-fault endurance, provisional recovery objectives, and CI workflow separation.
+Earlier chaos tooling established isolated controls, infrastructure/Redis failure recovery, and payment simulator resilience. Combined reliability verification validates multi-domain failures under load, telemetry collector independence, PostgreSQL logical backup/restore parity, periodic-fault endurance, provisional recovery objectives, and CI workflow separation.
 
 ## Decision
 

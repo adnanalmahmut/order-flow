@@ -38,19 +38,19 @@ ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:smoke
 
-# Run Stage 02 infrastructure & distributed recovery suite (2 API + 2 Worker + separated Redis domains)
+# Run infrastructure & distributed recovery suite (2 API + 2 Worker + separated Redis domains)
 ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:infra
 
-# Run Stage 03 payment provider fault & financial resilience suite
+# Run payment provider fault & financial resilience suite
 ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \
 pnpm chaos:payments
 
-# Run Stage 04 baseline + combined faults + LGTM collector outage + PG backup/restore drill
+# Run baseline + combined faults + LGTM collector outage + PG backup/restore drill
 ORDERFLOW_PERF_ENV=isolated \
 ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true \
 ORDERFLOW_CHAOS_ALLOW=true \

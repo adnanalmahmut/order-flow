@@ -34,7 +34,7 @@ ssh-keygen -lf "$ORDERFLOW_HOST_KEYS"
 ```
 
 After verifying the match, store that host's key in a dedicated known-hosts
-file. Use the same verification process for the Stage 04 deployment runner.
+file. Use the same verification process for the deployment runner.
 
 ```sh
 install -d -m 0700 "$HOME/.ssh"
@@ -63,7 +63,7 @@ sudo sshd -T | grep -E '^(permitrootlogin|pubkeyauthentication|passwordauthentic
 Once the syntax and effective settings are correct, run
 `sudo systemctl reload ssh.service` and verify a fresh operator login.
 
-Reserve an unprivileged `orderflow-deploy` account for Stage 04. Keep it out
+Reserve an unprivileged `orderflow-deploy` account for deployment automation. Keep it out
 of `sudo` and `docker`, and keep its SSH key uninstalled until a root-owned
 forced command is ready. Configure `AuthorizedKeysFile` for that user to point
 to a root-managed path outside its home. Install a separate CI public key there

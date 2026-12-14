@@ -1,6 +1,6 @@
-# OrderFlow Stage 03 Optimization & Concurrency Report
+# OrderFlow Query & Concurrency Optimization Report
 
-Evidence-based optimizations implemented on branch `perf/commerce-and-database` against compiled container build `orderflow-perf-runtime:perf-stage03`, compared directly against the `v0.6.0-observability` baseline (`docs/performance/baseline-v0.6.0.md`).
+Measurements recorded on the isolated Compose benchmark build (`orderflow-perf-runtime:perf-stage03`), compared against the `v0.6.0-observability` baseline ([baseline-v0.6.0.md](./baseline-v0.6.0.md)).
 
 ## 1. PostgreSQL Query Profiling (`large-catalog` Dataset)
 
