@@ -20,6 +20,11 @@ import type {
   ConfirmPaidCheckoutInput,
   ConfirmPaidCheckoutResult,
 } from './checkout.contract.js';
+import {
+  priceQuote,
+  priceLockedCart,
+  toStoreOrder,
+} from './checkout.pricing.js';
 import { CheckoutException } from './checkout.exception.js';
 import {
   computeQuoteToken,
@@ -38,17 +43,18 @@ import {
 import { afterCommit } from '../../infrastructure/database/transaction-retry.js';
 import { Metrics } from '../../infrastructure/observability/telemetry.metrics.js';
 
-type QuoteReason =
-  | 'empty_cart'
-  | 'product_unavailable'
-  | 'store_unavailable'
-  | 'insufficient_stock';
-
-type QuoteAvailability =
-  | 'available'
-  | 'insufficient_stock'
-  | 'store_unavailable'
-  | 'product_unavailable';
+function rethrowInventoryError(error: unknown): never {
+  if (
+    error instanceof ApiException &&
+    (error.getResponse() as { code?: string }).code ===
+      'INVENTORY_INSUFFICIENT_STOCK'
+  ) {
+    // Count this decline per attempt even though the transaction rolls back.
+    Metrics.inventoryOutcome('rejected');
+    throw new CheckoutException('CHECKOUT_INSUFFICIENT_STOCK');
+  }
+  throw error;
+}
 
 function assertCustomerEligible(account: CustomerEligibility | null): void {
   const isBanned =
@@ -136,107 +142,12 @@ export class CheckoutService {
       this.inventory.available(this.repository.executor, productIds),
     ]);
 
-    const productsById = new Map(saleProducts.map((p) => [p.id, p]));
-    const reasonSet = new Set<QuoteReason>();
-
-    const storeGroups = new Map<
-      string,
-      {
-        storeId: string;
-        organizationId: string;
-        storeName: string;
-        storeSlug: string;
-        subtotalMinorBigInt: bigint;
-        items: Array<{
-          productId: string;
-          sku: string;
-          name: string;
-          quantity: number;
-          unitPriceMinor: number;
-          lineTotalMinor: number;
-          availability: QuoteAvailability;
-        }>;
-      }
-    >();
-
-    let totalBigInt = 0n;
-
-    for (const line of snapshot.lines) {
-      const product = productsById.get(line.productId);
-      if (!product) {
-        throw new Error('Cart product reference is invalid');
-      }
-
-      const stock = availableStock.get(line.productId) ?? 0;
-      let lineAvailability: QuoteAvailability = product.saleStatus;
-      if (lineAvailability === 'available' && stock < line.quantity) {
-        lineAvailability = 'insufficient_stock';
-      }
-
-      if (lineAvailability !== 'available') {
-        reasonSet.add(lineAvailability);
-      }
-
-      const lineTotalBigInt =
-        lineAvailability === 'available'
-          ? BigInt(product.priceMinor) * BigInt(line.quantity)
-          : 0n;
-      const lineTotalMinor = Number(lineTotalBigInt);
-      if (!Number.isSafeInteger(lineTotalMinor)) {
-        throw new RangeError('Line total exceeds safe integer range');
-      }
-
-      let group = storeGroups.get(product.storeId);
-      if (!group) {
-        group = {
-          storeId: product.storeId,
-          organizationId: product.organizationId,
-          storeName: product.storeName,
-          storeSlug: product.storeSlug,
-          subtotalMinorBigInt: 0n,
-          items: [],
-        };
-        storeGroups.set(product.storeId, group);
-      }
-
-      group.items.push({
-        productId: product.id,
-        sku: product.sku,
-        name: product.name,
-        quantity: line.quantity,
-        unitPriceMinor: product.priceMinor,
-        lineTotalMinor,
-        availability: lineAvailability,
-      });
-      group.subtotalMinorBigInt += lineTotalBigInt;
-      totalBigInt += lineTotalBigInt;
-    }
-
-    const sortedStores = [...storeGroups.values()]
-      .sort((a, b) => a.storeId.localeCompare(b.storeId))
-      .map((group) => {
-        const subtotalMinor = Number(group.subtotalMinorBigInt);
-        if (!Number.isSafeInteger(subtotalMinor)) {
-          throw new RangeError('Store subtotal exceeds safe integer range');
-        }
-        return {
-          storeId: group.storeId,
-          organizationId: group.organizationId,
-          storeName: group.storeName,
-          storeSlug: group.storeSlug,
-          subtotalMinor,
-          items: group.items
-            .slice()
-            .sort((a, b) => a.productId.localeCompare(b.productId)),
-        };
-      });
-
-    const totalAmountMinor = Number(totalBigInt);
-    if (!Number.isSafeInteger(totalAmountMinor)) {
-      throw new RangeError('Checkout total exceeds safe integer range');
-    }
-
-    const eligible = reasonSet.size === 0;
+    const { stores, totalAmountMinor, reasons } = priceQuote(
+      snapshot.lines,
+      saleProducts,
+      availableStock,
+    );
+    const eligible = reasons.length === 0;
     const quoteToken = eligible
       ? computeQuoteToken({
           customerUserId,
@@ -244,17 +155,17 @@ export class CheckoutService {
           cartRevision: snapshot.revision,
           currency: 'USD',
           totalAmountMinor,
-          stores: sortedStores,
+          stores,
         })
       : null;
 
     return {
       eligible,
-      reasons: [...reasonSet],
+      reasons,
       currency: 'USD' as const,
       cartId: snapshot.id,
       cartRevision: snapshot.revision,
-      stores: sortedStores.map(({ organizationId: _org, ...rest }) => rest),
+      stores: stores.map(({ organizationId: _org, ...rest }) => rest),
       totalAmountMinor,
       quoteToken,
     };
@@ -272,10 +183,9 @@ export class CheckoutService {
 
     const { checkout, created } = await this.repository.transactionWithRetry(
       async (tx) => {
-        // 1. Lock the customer's cart row before checking idempotency or reading lines.
+        // The cart lock serializes concurrent replays before the idempotency lookup.
         const lockedCart = await this.cart.lockForCheckout(tx, customerUserId);
 
-        // 2-4. Idempotency check (after cart lock so concurrent identical requests serialize cleanly).
         const existing = await this.orders.findByIdempotencyKey(
           tx,
           customerUserId,
@@ -298,7 +208,6 @@ export class CheckoutService {
         );
         assertCustomerEligible(account);
 
-        // 5-6. Reject empty cart.
         if (lockedCart.lines.length === 0) {
           throw new CheckoutException('CHECKOUT_EMPTY_CART');
         }
@@ -309,7 +218,7 @@ export class CheckoutService {
           productIds,
         );
 
-        // 7-8. Lock participating stores and products in deterministic ID order (FOR SHARE).
+        // Lock stores before products, then inventory. Each batch locks in ID order.
         const lockedStores = await this.stores.lockByIdsForCheckout(
           tx,
           candidateStoreIds,
@@ -319,102 +228,11 @@ export class CheckoutService {
           productIds,
         );
 
-        const storesById = new Map(lockedStores.map((s) => [s.id, s]));
-        const productsById = new Map(lockedProducts.map((p) => [p.id, p]));
-
-        // 9-11. Revalidate eligibility, recalculate authoritative prices & fingerprint.
-        const groupedStores = new Map<
-          string,
-          {
-            organizationId: string;
-            storeId: string;
-            storeName: string;
-            storeSlug: string;
-            subtotalBigInt: bigint;
-            items: Array<{
-              productId: string;
-              sku: string;
-              name: string;
-              quantity: number;
-              unitPriceMinor: number;
-              lineTotalMinor: number;
-            }>;
-          }
-        >();
-
-        let totalBigInt = 0n;
-
-        for (const line of lockedCart.lines) {
-          const product = productsById.get(line.productId);
-          const store = product ? storesById.get(product.storeId) : undefined;
-
-          if (
-            !product ||
-            !store ||
-            store.status !== 'active' ||
-            store.currency !== 'USD' ||
-            product.status !== 'active' ||
-            product.currency !== 'USD'
-          ) {
-            throw new CheckoutException('CHECKOUT_PRODUCT_UNAVAILABLE');
-          }
-
-          const lineTotalBigInt =
-            BigInt(product.priceMinor) * BigInt(line.quantity);
-          const lineTotalMinor = Number(lineTotalBigInt);
-          if (!Number.isSafeInteger(lineTotalMinor)) {
-            throw new RangeError('Line total exceeds safe integer range');
-          }
-
-          let group = groupedStores.get(store.id);
-          if (!group) {
-            group = {
-              organizationId: store.organizationId,
-              storeId: store.id,
-              storeName: store.name,
-              storeSlug: store.slug,
-              subtotalBigInt: 0n,
-              items: [],
-            };
-            groupedStores.set(store.id, group);
-          }
-
-          group.items.push({
-            productId: product.id,
-            sku: product.sku,
-            name: product.name,
-            quantity: line.quantity,
-            unitPriceMinor: product.priceMinor,
-            lineTotalMinor,
-          });
-          group.subtotalBigInt += lineTotalBigInt;
-          totalBigInt += lineTotalBigInt;
-        }
-
-        const totalAmountMinor = Number(totalBigInt);
-        if (!Number.isSafeInteger(totalAmountMinor)) {
-          throw new RangeError('Checkout total exceeds safe integer range');
-        }
-
-        const canonicalStores = [...groupedStores.values()]
-          .sort((a, b) => a.storeId.localeCompare(b.storeId))
-          .map((group) => {
-            const subtotalMinor = Number(group.subtotalBigInt);
-            if (!Number.isSafeInteger(subtotalMinor)) {
-              throw new RangeError('Store subtotal exceeds safe integer range');
-            }
-            return {
-              storeId: group.storeId,
-              organizationId: group.organizationId,
-              storeName: group.storeName,
-              storeSlug: group.storeSlug,
-              subtotalMinor,
-              items: group.items
-                .slice()
-                .sort((a, b) => a.productId.localeCompare(b.productId)),
-            };
-          });
-
+        const { stores: canonicalStores, totalAmountMinor } = priceLockedCart(
+          lockedCart.lines,
+          lockedStores,
+          lockedProducts,
+        );
         const expectedQuoteToken = computeQuoteToken({
           customerUserId,
           cartId: lockedCart.id,
@@ -428,7 +246,6 @@ export class CheckoutService {
           throw new CheckoutException('CHECKOUT_QUOTE_CHANGED');
         }
 
-        // 12-13. Lock inventory rows in product_id ASC order and validate stock.
         const stockItems = canonicalStores.flatMap((store) =>
           store.items.map((item) => ({
             productId: item.productId,
@@ -441,19 +258,9 @@ export class CheckoutService {
         try {
           await this.inventory.lockAndCheckAvailability(tx, stockItems);
         } catch (error) {
-          if (
-            error instanceof ApiException &&
-            (error.getResponse() as { code?: string }).code ===
-              'INVENTORY_INSUFFICIENT_STOCK'
-          ) {
-            // Business decline (not a committed transition): counted per attempt.
-            Metrics.inventoryOutcome('rejected');
-            throw new CheckoutException('CHECKOUT_INSUFFICIENT_STOCK');
-          }
-          throw error;
+          rethrowInventoryError(error);
         }
 
-        // 14-16. Compute DB deadline and persist pending checkout aggregate.
         const dbNow = await this.orders.readDatabaseTime(tx);
         const reservationExpiresAt = new Date(
           dbNow.getTime() + this.config.reservationTtlMinutes * 60_000,
@@ -471,21 +278,7 @@ export class CheckoutService {
             currency: 'USD',
             reservationExpiresAt,
             createdAt: dbNow,
-            storeOrders: canonicalStores.map((store) => ({
-              organizationId: store.organizationId,
-              storeId: store.storeId,
-              storeNameSnapshot: store.storeName,
-              storeSlugSnapshot: store.storeSlug,
-              subtotalMinor: store.subtotalMinor,
-              items: store.items.map((item) => ({
-                productId: item.productId,
-                productNameSnapshot: item.name,
-                skuSnapshot: item.sku,
-                unitPriceMinor: item.unitPriceMinor,
-                quantity: item.quantity,
-                lineTotalMinor: item.lineTotalMinor,
-              })),
-            })),
+            storeOrders: canonicalStores.map(toStoreOrder),
           });
         } catch (error) {
           if (hasDatabaseCode(error, '23505')) {
@@ -499,7 +292,6 @@ export class CheckoutService {
           throw error;
         }
 
-        // 17. Reserve all required inventory inside the same transaction.
         const orderItems = createdCheckout.storeOrders.flatMap(
           (storeOrder) => storeOrder.items,
         );
@@ -516,19 +308,9 @@ export class CheckoutService {
             })),
           });
         } catch (error) {
-          if (
-            error instanceof ApiException &&
-            (error.getResponse() as { code?: string }).code ===
-              'INVENTORY_INSUFFICIENT_STOCK'
-          ) {
-            // Business decline (not a committed transition): counted per attempt.
-            Metrics.inventoryOutcome('rejected');
-            throw new CheckoutException('CHECKOUT_INSUFFICIENT_STOCK');
-          }
-          throw error;
+          rethrowInventoryError(error);
         }
 
-        // 18. Clear the cart, advance its revision, and enqueue delayed expiration in the same transaction.
         await this.cart.clearInTransaction(tx, lockedCart.id);
         await this.messaging.publishInTx(
           tx,

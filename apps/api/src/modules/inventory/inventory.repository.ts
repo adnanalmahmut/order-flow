@@ -189,21 +189,24 @@ export class InventoryRepository {
     return result;
   }
 
+  private async lockStockRows(tx: DatabaseTransaction, productIds: string[]) {
+    // Reservation, release and consumption must take these locks in the same order.
+    const rows = await tx
+      .select()
+      .from(items)
+      .where(inArray(items.productId, productIds))
+      .orderBy(asc(items.productId))
+      .for('update');
+    return new Map(rows.map((row) => [row.productId, row]));
+  }
+
   async lockAndCheckAvailability(
     tx: DatabaseTransaction,
     batch: readonly StockCheckItemInput[],
   ): Promise<Map<string, Stock>> {
     const sorted = validateStockBatch(batch);
     const productIds = sorted.map((item) => item.productId);
-    // Always acquire inventory_items row locks in ascending product_id order.
-    const lockedRows = await tx
-      .select()
-      .from(items)
-      .where(inArray(items.productId, productIds))
-      .orderBy(asc(items.productId))
-      .for('update');
-
-    const byProductId = new Map(lockedRows.map((row) => [row.productId, row]));
+    const byProductId = await this.lockStockRows(tx, productIds);
 
     for (const item of sorted) {
       const row = byProductId.get(item.productId);
@@ -395,16 +398,7 @@ export class InventoryRepository {
     }
 
     const productIds = lockedReservations.map((row) => row.productId);
-    const lockedStocks = await tx
-      .select()
-      .from(items)
-      .where(inArray(items.productId, productIds))
-      .orderBy(asc(items.productId))
-      .for('update');
-
-    const stockByProduct = new Map(
-      lockedStocks.map((row) => [row.productId, row]),
-    );
+    const stockByProduct = await this.lockStockRows(tx, productIds);
     const now = await this.readDatabaseTime(tx);
     const updatedReservations: ReservationRow[] = [];
 
