@@ -30,8 +30,10 @@ import {
 } from './payment-operations.service.js';
 import {
   assessPaymentReview,
+  classifyFinancialReviewOutcome,
   collectionUpdate,
   detectPaymentMismatch,
+  matchesVerifiedRefundObservation,
 } from './payment-observation.js';
 import { PaymentRefundsService } from './payment-refunds.service.js';
 import type {
@@ -578,21 +580,7 @@ export class PaymentsService {
           );
           if (readRes.kind === 'stale') return false;
           const obs = readRes.value;
-          if (
-            obs.provider === event.provider &&
-            obs.providerScope === event.providerScope &&
-            obs.liveMode === false &&
-            obs.providerRefundId === local.providerRefundId &&
-            obs.providerChargeId === event.chargeIdForRefundLookup &&
-            obs.providerPaymentId === event.providerObjectId &&
-            obs.status === 'succeeded' &&
-            obs.amountMinor === event.chargeRefundAmountMinor &&
-            obs.currency.toUpperCase() === event.chargeRefundCurrency &&
-            (!obs.correlationRefundId ||
-              obs.correlationRefundId === local.id) &&
-            (!obs.correlationPaymentId ||
-              obs.correlationPaymentId === local.paymentId)
-          ) {
+          if (matchesVerifiedRefundObservation(event, local, obs)) {
             verifiedRefundId = obs.providerRefundId;
           }
         } catch (error) {
@@ -647,24 +635,14 @@ export class PaymentsService {
       const refund = chargeRefund
         ? await this.repository.lockRefundByPaymentId(tx, payment.id)
         : null;
-      const matchesRefund =
-        refund &&
-        verifiedRefundId !== null &&
-        verifiedRefundId === refund.providerRefundId &&
-        event.chargeRefundAmountMinor === refund.amountMinor &&
-        event.chargeRefundCurrency === refund.currency;
-      const awaitingIdentity =
-        refund &&
-        !refund.providerRefundId &&
-        (event.chargeRefundId || event.chargeIdForRefundLookup) &&
-        refund.amountMinor === event.chargeRefundAmountMinor &&
-        refund.currency === event.chargeRefundCurrency &&
-        event.attemptCount < this.config.maxRetryAttempts;
-      const status = matchesRefund
-        ? 'ignored'
-        : awaitingIdentity
-          ? 'failed'
-          : 'review_required';
+      const status = classifyFinancialReviewOutcome(
+        event,
+        refund,
+        verifiedRefundId,
+        this.config.maxRetryAttempts,
+      );
+      const matchesRefund = status === 'ignored';
+      const awaitingIdentity = status === 'failed';
       const nextAttempts = attemptRecorded
         ? event.attemptCount
         : event.attemptCount + 1;

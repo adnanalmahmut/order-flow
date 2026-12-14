@@ -1,6 +1,14 @@
-import type { GatewayPaymentObservation } from './gateways/payment-gateway.contract.js';
+import type {
+  GatewayPaymentObservation,
+  GatewayRefundObservation,
+} from './gateways/payment-gateway.contract.js';
 import type { PaymentGatewayOperationType } from './payments.contract.js';
-import type { PaymentRow, PaymentOperationRow } from './payments.repository.js';
+import type {
+  PaymentOperationRow,
+  PaymentProviderEventRow,
+  PaymentRefundRow,
+  PaymentRow,
+} from './payments.repository.js';
 import { canTransitionCollectionStatus } from './payments.state-machine.js';
 
 type OperationReview = Pick<PaymentOperationRow, 'status' | 'lastErrorCode'>;
@@ -202,4 +210,67 @@ export function collectionUpdate(
     }
   }
   return clear ? { ...clear, updatedAt: dbNow } : null;
+}
+
+export function matchesVerifiedRefundObservation(
+  event: Pick<
+    PaymentProviderEventRow,
+    | 'provider'
+    | 'providerScope'
+    | 'providerObjectId'
+    | 'chargeIdForRefundLookup'
+    | 'chargeRefundAmountMinor'
+    | 'chargeRefundCurrency'
+  >,
+  local: Pick<PaymentRefundRow, 'id' | 'paymentId' | 'providerRefundId'>,
+  obs: GatewayRefundObservation,
+): boolean {
+  return (
+    Boolean(local.providerRefundId) &&
+    obs.provider === event.provider &&
+    obs.providerScope === event.providerScope &&
+    obs.liveMode === false &&
+    obs.providerRefundId === local.providerRefundId &&
+    obs.providerChargeId === event.chargeIdForRefundLookup &&
+    obs.providerPaymentId === event.providerObjectId &&
+    obs.status === 'succeeded' &&
+    obs.amountMinor === event.chargeRefundAmountMinor &&
+    obs.currency.toUpperCase() === event.chargeRefundCurrency &&
+    (!obs.correlationRefundId || obs.correlationRefundId === local.id) &&
+    (!obs.correlationPaymentId || obs.correlationPaymentId === local.paymentId)
+  );
+}
+
+export function classifyFinancialReviewOutcome(
+  event: Pick<
+    PaymentProviderEventRow,
+    | 'chargeRefundId'
+    | 'chargeIdForRefundLookup'
+    | 'chargeRefundAmountMinor'
+    | 'chargeRefundCurrency'
+    | 'attemptCount'
+  >,
+  refund: Pick<
+    PaymentRefundRow,
+    'providerRefundId' | 'amountMinor' | 'currency'
+  > | null,
+  verifiedRefundId: string | null,
+  maxRetryAttempts: number,
+): 'ignored' | 'failed' | 'review_required' {
+  if (!refund) return 'review_required';
+  if (
+    verifiedRefundId !== null &&
+    verifiedRefundId === refund.providerRefundId &&
+    event.chargeRefundAmountMinor === refund.amountMinor &&
+    event.chargeRefundCurrency === refund.currency
+  ) {
+    return 'ignored';
+  }
+  const awaitingIdentity =
+    !refund.providerRefundId &&
+    Boolean(event.chargeRefundId || event.chargeIdForRefundLookup) &&
+    refund.amountMinor === event.chargeRefundAmountMinor &&
+    refund.currency === event.chargeRefundCurrency &&
+    event.attemptCount < maxRetryAttempts;
+  return awaitingIdentity ? 'failed' : 'review_required';
 }

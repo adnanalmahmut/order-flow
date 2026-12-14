@@ -743,104 +743,80 @@ export class PaymentReconciliationService
         !error.retryable &&
         !error.uncertain
       ) {
-        await this.repository.transactionWithRetry(async (tx) => {
-          const dbNow = await this.repository.readDatabaseTime(tx);
-          await this.orders.lockCheckout(tx, lookup.checkoutId);
-          const p = await this.repository.lockPaymentByCheckoutId(
-            tx,
-            lookup.checkoutId,
-          );
-          if (
-            !p ||
-            p.id !== paymentId ||
-            p.reconcileFenceToken !== prep.reconcileFenceToken ||
-            p.reconcileClaimOwner !== this.workerId
-          ) {
-            return;
-          }
-          const leaseValid =
-            p.reconcileClaimUntil !== null && p.reconcileClaimUntil > dbNow;
-          const versionMatches =
-            prep.version ===
-            (await this.repository.readPaymentVersion(tx, paymentId));
-          const stillEligible =
-            !p.reviewRequired &&
-            !(
-              p.collectionStatus === 'captured' &&
-              p.applicationStatus !== 'pending'
-            ) &&
-            p.collectionStatus !== 'cancelled' &&
-            p.providerPaymentId === prep.providerPaymentId;
-
-          if (leaseValid && versionMatches && stillEligible) {
-            await this.repository.updatePayment(tx, p.id, {
-              reviewRequired: true,
-              reviewReasonCode: error.code,
-              nextReconcileAt: null,
-              reconcileClaimOwner: null,
-              reconcileClaimUntil: null,
-              updatedAt: dbNow,
-            });
-          } else {
-            await this.repository.updatePayment(tx, p.id, {
-              reconcileClaimOwner: null,
-              reconcileClaimUntil: null,
-              updatedAt: dbNow,
-            });
-          }
-        });
+        await this.finishFailedReconcileClaim(
+          lookup.checkoutId,
+          paymentId,
+          prep,
+          {
+            reviewRequired: true,
+            reviewReasonCode: error.code,
+            nextReconcileAt: null,
+          },
+        );
       } else {
         const delayMs = isCircuitOpen
           ? (this.gateway.getCircuitOpenDelayMs?.() ??
             computeJitteredBackoffMs(1))
           : computeJitteredBackoffMs(1);
-        await this.repository.transactionWithRetry(async (tx) => {
-          const dbNow = await this.repository.readDatabaseTime(tx);
-          await this.orders.lockCheckout(tx, lookup.checkoutId);
-          const p = await this.repository.lockPaymentByCheckoutId(
-            tx,
-            lookup.checkoutId,
-          );
-          if (
-            !p ||
-            p.id !== paymentId ||
-            p.reconcileFenceToken !== prep.reconcileFenceToken ||
-            p.reconcileClaimOwner !== this.workerId
-          ) {
-            return;
-          }
-          const leaseValid =
-            p.reconcileClaimUntil !== null && p.reconcileClaimUntil > dbNow;
-          const versionMatches =
-            prep.version ===
-            (await this.repository.readPaymentVersion(tx, paymentId));
-          const stillEligible =
-            !p.reviewRequired &&
-            !(
-              p.collectionStatus === 'captured' &&
-              p.applicationStatus !== 'pending'
-            ) &&
-            p.collectionStatus !== 'cancelled' &&
-            p.providerPaymentId === prep.providerPaymentId;
-
-          if (leaseValid && versionMatches && stillEligible) {
-            await this.repository.updatePayment(tx, p.id, {
-              nextReconcileAt: new Date(dbNow.getTime() + delayMs),
-              reconcileClaimOwner: null,
-              reconcileClaimUntil: null,
-              updatedAt: dbNow,
-            });
-          } else {
-            await this.repository.updatePayment(tx, p.id, {
-              reconcileClaimOwner: null,
-              reconcileClaimUntil: null,
-              updatedAt: dbNow,
-            });
-          }
-        });
+        await this.finishFailedReconcileClaim(
+          lookup.checkoutId,
+          paymentId,
+          prep,
+          (dbNow) => ({ nextReconcileAt: new Date(dbNow.getTime() + delayMs) }),
+        );
       }
       return false;
     }
+  }
+
+  private async finishFailedReconcileClaim(
+    checkoutId: string,
+    paymentId: string,
+    prep: {
+      version: string | undefined;
+      reconcileFenceToken: number;
+      providerPaymentId: string;
+    },
+    eligibleUpdate:
+      | Parameters<PaymentsRepository['updatePayment']>[2]
+      | ((dbNow: Date) => Parameters<PaymentsRepository['updatePayment']>[2]),
+  ): Promise<void> {
+    await this.repository.transactionWithRetry(async (tx) => {
+      const dbNow = await this.repository.readDatabaseTime(tx);
+      await this.orders.lockCheckout(tx, checkoutId);
+      const p = await this.repository.lockPaymentByCheckoutId(tx, checkoutId);
+      if (
+        !p ||
+        p.id !== paymentId ||
+        p.reconcileFenceToken !== prep.reconcileFenceToken ||
+        p.reconcileClaimOwner !== this.workerId
+      ) {
+        return;
+      }
+      const leaseValid =
+        p.reconcileClaimUntil !== null && p.reconcileClaimUntil > dbNow;
+      const versionMatches =
+        prep.version ===
+        (await this.repository.readPaymentVersion(tx, paymentId));
+      const stillEligible =
+        !p.reviewRequired &&
+        !(
+          p.collectionStatus === 'captured' && p.applicationStatus !== 'pending'
+        ) &&
+        p.collectionStatus !== 'cancelled' &&
+        p.providerPaymentId === prep.providerPaymentId;
+
+      const patch =
+        typeof eligibleUpdate === 'function'
+          ? eligibleUpdate(dbNow)
+          : eligibleUpdate;
+      await this.repository.updatePayment(tx, p.id, {
+        ...(leaseValid && versionMatches && stillEligible ? patch : {}),
+        reconcileClaimOwner: null,
+        reconcileClaimUntil: null,
+        updatedAt: dbNow,
+      });
+    });
   }
 
   private async releaseReconcileClaimIfHeld(

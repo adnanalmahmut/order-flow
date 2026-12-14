@@ -10,7 +10,6 @@ import {
   assertAuthorizationPolicy,
   AuthorizationService,
 } from '../authorization.service.js';
-import { AuthorizationFailedException } from '../exceptions/authorization-failed.exception.js';
 import {
   expectAuthorizationFailure,
   expectAuthorizationFailureAsync,

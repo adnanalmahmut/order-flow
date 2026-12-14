@@ -15,7 +15,6 @@ import type {
   OrganizationMembership,
 } from '../authorization.types.js';
 import { Authorize } from '../authorize.decorator.js';
-import { AuthorizationFailedException } from '../exceptions/authorization-failed.exception.js';
 import { GlobalForbiddenException } from '../exceptions/global-forbidden.exception.js';
 import { OrganizationForbiddenException } from '../exceptions/organization-forbidden.exception.js';
 import { OrganizationScopeInvalidException } from '../exceptions/organization-scope-invalid.exception.js';

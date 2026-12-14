@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import type { GatewayPaymentObservation } from './gateways/payment-gateway.contract.js';
+import type {
+  GatewayPaymentObservation,
+  GatewayRefundObservation,
+} from './gateways/payment-gateway.contract.js';
 import {
   assessPaymentReview,
+  classifyFinancialReviewOutcome,
   detectPaymentMismatch,
+  matchesVerifiedRefundObservation,
 } from './payment-observation.js';
 
 const payment = {
@@ -92,5 +97,81 @@ describe('payment observation', () => {
         ops,
       ),
     ).toBe('conflict');
+  });
+
+  it('matches verified refund observations and classifies review event outcomes', () => {
+    const event = {
+      provider: 'simulated',
+      providerScope: 'test',
+      providerObjectId: 'pi_1',
+      chargeRefundId: 're_1',
+      chargeIdForRefundLookup: 'ch_1',
+      chargeRefundAmountMinor: 300,
+      chargeRefundCurrency: 'USD',
+      attemptCount: 1,
+    } as const;
+    const local = {
+      id: 'refund_1',
+      paymentId: 'payment',
+      providerRefundId: 're_1',
+      amountMinor: 300,
+      currency: 'USD',
+    } as const;
+    const refundObs: GatewayRefundObservation = {
+      provider: 'simulated',
+      providerScope: 'test',
+      providerRefundId: 're_1',
+      providerPaymentId: 'pi_1',
+      providerChargeId: 'ch_1',
+      status: 'succeeded',
+      amountMinor: 300,
+      currency: 'USD',
+      liveMode: false,
+      correlationRefundId: 'refund_1',
+      correlationPaymentId: 'payment',
+      correlationCheckoutId: 'checkout',
+      compensationReason: null,
+      observedAt: new Date(0),
+      failureCode: null,
+    };
+
+    expect(matchesVerifiedRefundObservation(event, local, refundObs)).toBe(
+      true,
+    );
+    expect(
+      matchesVerifiedRefundObservation(event, local, {
+        ...refundObs,
+        liveMode: true,
+      }),
+    ).toBe(false);
+    expect(
+      matchesVerifiedRefundObservation(event, local, {
+        ...refundObs,
+        amountMinor: 299,
+      }),
+    ).toBe(false);
+
+    expect(classifyFinancialReviewOutcome(event, local, 're_1', 5)).toBe(
+      'ignored',
+    );
+    expect(
+      classifyFinancialReviewOutcome(
+        event,
+        { ...local, providerRefundId: null },
+        null,
+        5,
+      ),
+    ).toBe('failed');
+    expect(
+      classifyFinancialReviewOutcome(
+        { ...event, attemptCount: 5 },
+        { ...local, providerRefundId: null },
+        null,
+        5,
+      ),
+    ).toBe('review_required');
+    expect(classifyFinancialReviewOutcome(event, null, 're_1', 5)).toBe(
+      'review_required',
+    );
   });
 });

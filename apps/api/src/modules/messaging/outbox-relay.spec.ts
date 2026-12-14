@@ -5,7 +5,7 @@ import {
   MeterProvider,
   MetricReader,
 } from '@opentelemetry/sdk-metrics';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CHECKOUT_PROCESSING_QUEUE } from '../../infrastructure/queue/queue.constants.js';
 import { OutboxRelayService } from './outbox-relay.service.js';
 
