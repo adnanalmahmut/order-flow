@@ -1,6 +1,5 @@
 /*
- * OrderFlow design tokens, adapted from the KAF design system
- *.
+ * OrderFlow design tokens, adapted from the KAF design system.
  *
  * Layer 1 is the KAF palette. Values marked (AA) were corrected for WCAG 2.2
  * AA; tokens.test.ts checks every text and control pair below.

@@ -38,7 +38,7 @@ import { seedProduct } from '../support/product-fixture.js';
 import { SimulatedGatewayHttpServer } from '../support/simulated-gateway-server.js';
 import { seedStore } from '../support/store-fixture.js';
 
-describe('Stage 03 — Payment resilience and financial invariant verification (HTTP simulator + multi-worker)', () => {
+describe('Payment resilience and financial invariant verification (HTTP simulator + multi-worker)', () => {
   const originalEnv = { ...process.env };
   let simServer: SimulatedGatewayHttpServer;
   let simUrl: string;

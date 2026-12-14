@@ -1,5 +1,5 @@
 /**
- * Deterministic observability verification suite (Phase 6, PR 36).
+ * Deterministic observability verification suite.
  *
  * Runs real business flows against PostgreSQL and Redis with in-memory
  * OpenTelemetry exporters behind the production sanitizer, and asserts on the

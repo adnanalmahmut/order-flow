@@ -51,7 +51,7 @@ async function waitUntil(
   throw new Error(`Timed out waiting for ${label} within ${timeoutMs}ms`);
 }
 
-describe('Distributed checkout & payment workflows (Stage 03 integration)', () => {
+describe('Distributed checkout & payment workflows (integration)', () => {
   const originalEnv = { ...process.env };
   const modules: TestingModule[] = [];
   const servers: SimulatedGatewayHttpServer[] = [];

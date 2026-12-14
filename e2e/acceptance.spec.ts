@@ -17,7 +17,7 @@ import {
 import { captureSimulatedPayment } from './support/payments';
 import { ADMIN, MERCHANT, SHOP, uniqueEmail } from './support/stack';
 
-// F11-A: the whole product on the real local stack, one actor per browser
+// Full-stack acceptance test on the real local stack, one actor per browser
 // context (separate cookie jars, as on separate devices). Requires
 // `pnpm dev:seed` and the payment simulator (PAYMENTS_PROVIDER=simulated).
 

@@ -167,7 +167,7 @@ async function waitForWorkerStarted(managed: ManagedChild) {
   );
 }
 
-describe('Infrastructure & distributed chaos verification (Stage 02)', () => {
+describe('Infrastructure & distributed chaos verification', () => {
   const originalEnv = { ...process.env };
   let pool: Pool;
   let db: Database;
