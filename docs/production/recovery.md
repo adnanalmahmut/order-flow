@@ -183,15 +183,10 @@ incident. Loss of the host and its local repository falls back to the off-host
 R2 repository or the last replicated logical bundle. The RTO excludes provider
 reconciliation that needs external parties.
 
-Measured on December 3, 2026 with the repository rehearsals on a 4-CPU
-workstation and a small synthetic dataset:
+Reference timings from the repository rehearsal scripts:
 
 | Rehearsal                                      | Measurement                                      |
 | ---------------------------------------------- | ------------------------------------------------ |
 | Physical PITR, retained commit to archived WAL | 59.6 s (bounded by `archive_timeout`)            |
 | Physical PITR, restore start to validated data | 1.4 s                                            |
 | Logical backup and isolated restore            | 1–3 s backup, 5–7 s restore including validation |
-
-These timings show the mechanisms work. They do not predict recovery time for
-a real database size, disk or network path; measure a restore of the actual
-deployment's backup before relying on the RTO.

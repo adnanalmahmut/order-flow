@@ -1,6 +1,8 @@
 # OrderFlow Reliability & Chaos Verification Report (`v0.8.1-reliability`)
 
-This report records empirical results from hardened chaos verification, bidirectional PostgreSQL-to-simulator financial audits, MVCC-snapshot logical backup/restore verification, and genuine persistent-state endurance testing executed against the isolated Compose environment (`ORDERFLOW_PERF_ENV=isolated`, `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true`, `ORDERFLOW_CHAOS_ALLOW=true`) on a `2 API + 2 Worker` topology (`PERF_API_DB_POOL_MAX=12`, `PERF_WORKER_DB_POOL_MAX=8`).
+> **Historical report:** Recorded against tag `v0.8.1-reliability` prior to subsequent refactoring; not a measurement of the current `main` branch.
+
+This report records empirical results from hardened chaos verification, bidirectional PostgreSQL-to-simulator financial audits, MVCC-snapshot logical backup/restore verification, and persistent-state endurance testing executed against the isolated Compose environment (`ORDERFLOW_PERF_ENV=isolated`, `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true`, `ORDERFLOW_CHAOS_ALLOW=true`) on a `2 API + 2 Worker` topology (`PERF_API_DB_POOL_MAX=12`, `PERF_WORKER_DB_POOL_MAX=8`).
 
 Acceptance requires phase-bucketed k6 timeline validation (`preFault`, `faultActive`, `postRecovery`), verified overlap between injected faults and live traffic, separate `readiness` and `stableService` (3 consecutive `/api/health/ready=200` + authenticated checkout workflow) recovery checks, tracked pre-fault checkout survival, strict PostgreSQL-to-simulator bidirectional parity, and explicit reporting of `pending_reconciliation` vs `fully_recovered` financial states.
 
@@ -58,7 +60,7 @@ Additional deterministic guarantees verified in `apps/api/test/integration/payme
 - Verified source database and Compose target identities under an exclusive operation lock before dumping from an exported repeatable-read MVCC snapshot (`snapshotId: 00000022-00000008-1`) via `pg_dump --format=custom --snapshot=...` into a newly created unique restore database (`order_flow_perf_restore_drill_20261203001538_bbb2cb06`), failing closed without `DROP`/`rm` if target validation fails or the restore DB already exists.
 - Restored database enforced `default_transaction_read_only = on` with `0` active external worker/application sessions while verifying exact parity across all `15` commerce, reservation, payment, and messaging tables (`stores`: `3`, `products`: `19`, `inventory_items`: `19`, `checkouts`: `64`, `store_orders`: `64`, `order_items`: `64`, `inventory_reservations`: `64`, `inventory_reservation_events`: `124`, `payments`: `59`, `payment_gateway_operations`: `52`, `outbox_events`: `54`, `outbox_deliveries`: `54`, `0` mismatches, `evaluateInvariantsWithPool` `0` failures).
 
-### Genuine Persistent-State Endurance (`pnpm chaos:endurance -- --mode persistent --duration-minutes 10`)
+### Persistent-State Endurance (`pnpm chaos:endurance -- --mode persistent --duration-minutes 10`)
 
 - Executed `--mode persistent` with `standard` seeded once before Cycle 1, preserving PostgreSQL business data and simulator financial state across all cycles (rotating `PERF_CUSTOMER_OFFSET` slices and excluding unrelated DB/Redis resets while permitting explicit `queue-redis-data-loss` fault injections).
 - **Duration breakdown:** `setupDurationMs: 22,523 ms` (`22.52 s`), `activeDurationMs: 603,982 ms` (`10.07 min` active soak), `cleanupDurationMs: 1,312 ms` (`1.31 s`), `totalWallClockMs: 627,817 ms`.
@@ -80,4 +82,4 @@ Additional deterministic guarantees verified in `apps/api/test/integration/payme
 Recorded operational nuances:
 1. Under Nginx passive healthchecks (`proxy_next_upstream off`, `max_fails=1 fail_timeout=5s`, `proxy_connect_timeout 2s`), an abruptly `SIGKILL`ed or gracefully stopped API replica returns bounded `502`/`504` responses to in-flight clients only inside the `faultActive` + grace window until passive eviction completes; `postRecovery` requests remain `0` errors across all experiments.
 2. Under `mixed-commerce` workloads (`allowFutureReconcile: true`), simulator captures submitted shortly before shutdown remain explicitly reported as `pending_reconciliation` rather than `fully_recovered`, while payment fault suites, combined suites, and persistent endurance enforce strict final reconciliation (`pendingReconciliationCount: 0`).
-3. Local persistent endurance completed `10.07` minutes (`16` fault cycles) because this workstation runs `4` vCPUs with `9.7 GiB` RAM; the script still defaults to `--duration-minutes 60` (`--mode persistent`) and `.github/workflows/chaos-verification.yml` configures `timeout-minutes: 120` with `endurance_minutes` up to `90` for full hosted runs.
+3. Local persistent endurance ran for `10.07` minutes (`16` fault cycles); the script defaults to `--duration-minutes 60` (`--mode persistent`) and `.github/workflows/chaos-verification.yml` configures `timeout-minutes: 120` with `endurance_minutes` up to `90` for hosted runs.

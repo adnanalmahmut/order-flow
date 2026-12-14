@@ -23,9 +23,9 @@ frontend behavior.
 | Admin | Product moderation | Not shown |
 | Admin | Category unarchive, hierarchy | Archive only; flat categories |
 | Admin | Manual refunds | Only automatic compensating refunds exist; payments are read-only apart from reconciliation |
-| Admin | Analytics, revenue, platform statistics, audit log | Overview links to work queues; no invented totals |
+| Admin | Analytics, revenue, platform statistics, audit log | Overview links to work queues |
 | Admin | Search on admin lists | Status filters only, where the API supports them |
-| Admin | Two-factor authentication | Not available; impersonation and user removal are deliberately excluded from the UI |
+| Admin | Two-factor authentication | Not available |
 | Admin | Per-session revoke for a user | Better Auth needs the session token, which the proxy never exposes; "Sign out everywhere" revokes all of a user's sessions |
 | Admin | Payment lookup by order | Order details do not link their payment (the payments list has no checkout filter); payments link to their order |
 | Admin | User search by name, role or ban state | Users are searched by email only |

@@ -16,7 +16,7 @@ OrderFlow focuses on keeping orders, stock, and payments consistent when users c
 
 ## Architecture
 
-I used a modular monolith because orders, stock, and payments share the same PostgreSQL database. Keeping them in one database makes it simpler to enforce business rules in a single transaction, while module boundaries keep domain internals separate.
+OrderFlow uses a modular monolith because orders, stock, and payments share the same PostgreSQL database. Keeping them in one database makes it simpler to enforce business rules in a single transaction, while module boundaries keep domain internals separate.
 
 ```text
   Clients (Storefront / Merchant / Admin / API callers)
@@ -139,5 +139,5 @@ Seeded demo accounts (password `OrderFlow-Demo-2026`):
 - [docs/reliability/chaos-verification-report.md](./docs/reliability/chaos-verification-report.md) — Fault injection and recovery verification
 - [docs/production/deployment.md](./docs/production/deployment.md) — Container release, deployment controller, and rollback guide
 - [docs/frontend/design-system.md](./docs/frontend/design-system.md) — Shared UI tokens, components, and accessibility checks
-- [docs/frontend/capability-gaps.md](./docs/frontend/capability-gaps.md) — Capabilities intentionally omitted from the client apps
+- [docs/frontend/capability-gaps.md](./docs/frontend/capability-gaps.md) — Capabilities not exposed in the client apps
 - [docs/adr/](./docs/adr/) — Architecture Decision Records

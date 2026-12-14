@@ -90,4 +90,3 @@ severity.
   `orderflow.payment.id`/`orderflow.checkout.id` rather than a persisted trace
   context; Stripe webhooks are never linked to the original operation span.
 - Backlog counts are capped (`ORDERFLOW_BACKLOG_COUNT_CAP`, default 10 000) and flagged by `orderflow_backlog_capped`; oldest ages are exact.
-- Latency objectives are hypotheses until validated in the performance phase.
