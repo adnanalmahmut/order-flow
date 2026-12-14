@@ -79,44 +79,6 @@ export function isWithinReplayWindow(
   return dbNow.getTime() - firstAttemptAt.getTime() <= replayWindowMs;
 }
 
-const RECOVERABLE_EXECUTION_REVIEW_REASONS = new Set<string>([
-  'PROVIDER_TIMEOUT',
-  'PROVIDER_TIMEOUT_BEFORE',
-  'PROVIDER_TIMEOUT_AFTER',
-  'PROVIDER_UNAVAILABLE',
-  'PROVIDER_UNEXPECTED_ERROR',
-  'STRIPE_PROVIDER_UNAVAILABLE',
-  'operation_attempts_exhausted',
-]);
-
-/**
- * Only operational uncertainty/exhaustion on the matching operation may be cleared
- * by a subsequent verified provider observation. Financial mismatches, disputes,
- * unexpected refunds, and scope errors are never auto-cleared.
- */
-export function isRecoverableOperationReviewReason(
-  reasonCode: string | null,
-  operationType: PaymentGatewayOperationType,
-  op: PaymentOperationRow | null,
-): boolean {
-  if (!reasonCode) return false;
-  if (reasonCode === `${operationType}_replay_window_expired`) {
-    return op === null || op.status === 'review_required';
-  }
-  if (
-    operationType === 'cancel_intent' &&
-    reasonCode === 'cancel_intent_unconfirmed'
-  ) {
-    return op === null || op.status === 'review_required';
-  }
-  return (
-    RECOVERABLE_EXECUTION_REVIEW_REASONS.has(reasonCode) &&
-    op !== null &&
-    op.status === 'review_required' &&
-    op.lastErrorCode === reasonCode
-  );
-}
-
 @Injectable()
 export class PaymentOperationsService {
   constructor(

@@ -11,11 +11,11 @@ import {
   type PaymentGateway,
   PaymentGatewayError,
 } from './gateways/payment-gateway.contract.js';
+import { isRecoverableOperationReviewReason } from './payment-observation.js';
 import {
   buildOperationFingerprint,
   buildOperationIdempotencyKey,
   computeJitteredBackoffMs,
-  isRecoverableOperationReviewReason,
   PaymentOperationsService,
 } from './payment-operations.service.js';
 import type {

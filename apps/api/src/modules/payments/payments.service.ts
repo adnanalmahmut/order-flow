@@ -25,10 +25,14 @@ import {
   buildOperationFingerprint,
   buildOperationIdempotencyKey,
   computeJitteredBackoffMs,
-  isRecoverableOperationReviewReason,
   OperationLeaseLostError,
   PaymentOperationsService,
 } from './payment-operations.service.js';
+import {
+  assessPaymentReview,
+  collectionUpdate,
+  detectPaymentMismatch,
+} from './payment-observation.js';
 import { PaymentRefundsService } from './payment-refunds.service.js';
 import type {
   AdminPaymentDetail,
@@ -52,10 +56,7 @@ import {
   PaymentsRepository,
 } from './payments.repository.js';
 import type { paymentListQuerySchema } from './payments.schemas.js';
-import {
-  assertSupportedPaymentAmount,
-  canTransitionCollectionStatus,
-} from './payments.state-machine.js';
+import { assertSupportedPaymentAmount } from './payments.state-machine.js';
 import {
   annotateActiveSpan,
   SPAN,
@@ -921,6 +922,36 @@ export class PaymentsService {
     }
   }
 
+  private async lookupObservation(
+    obs: GatewayPaymentObservation,
+    expectedId?: string,
+  ): Promise<PaymentLookup | null> {
+    const db = this.repository.executor;
+    if (expectedId)
+      return this.repository.findPaymentLookupById(db, expectedId);
+
+    const bound = await this.repository.findPaymentLookupByProviderId(
+      db,
+      obs.provider,
+      obs.providerScope,
+      obs.providerPaymentId,
+    );
+    if (bound) return bound;
+    if (obs.correlationPaymentId) {
+      const payment = await this.repository.findPaymentLookupById(
+        db,
+        obs.correlationPaymentId,
+      );
+      if (payment) return payment;
+    }
+    return obs.correlationCheckoutId
+      ? this.repository.findPaymentLookupByCheckoutId(
+          db,
+          obs.correlationCheckoutId,
+        )
+      : null;
+  }
+
   @Traced(
     SPAN.paymentApply,
     (
@@ -955,34 +986,7 @@ export class PaymentsService {
     reviewReasonCode?: string | null;
     needsCancelIntent: boolean;
   }> {
-    let lookup: PaymentLookup | null = null;
-    if (options.expectedPaymentId) {
-      lookup = await this.repository.findPaymentLookupById(
-        this.repository.executor,
-        options.expectedPaymentId,
-      );
-    } else {
-      lookup =
-        (await this.repository.findPaymentLookupByProviderId(
-          this.repository.executor,
-          obs.provider,
-          obs.providerScope,
-          obs.providerPaymentId,
-        )) ??
-        (obs.correlationPaymentId
-          ? await this.repository.findPaymentLookupById(
-              this.repository.executor,
-              obs.correlationPaymentId,
-            )
-          : null) ??
-        (obs.correlationCheckoutId
-          ? await this.repository.findPaymentLookupByCheckoutId(
-              this.repository.executor,
-              obs.correlationCheckoutId,
-            )
-          : null);
-    }
-
+    const lookup = await this.lookupObservation(obs, options.expectedPaymentId);
     if (!lookup) {
       return {
         matched: false,
@@ -1032,7 +1036,7 @@ export class PaymentsService {
           claimedOp.status === 'in_progress' &&
           claimedOp.fenceToken === options.expectedOpFenceToken;
       }
-      const mismatchReason = this.detectPaymentMismatch(lockedPayment, obs);
+      const mismatchReason = detectPaymentMismatch(lockedPayment, obs);
       if (mismatchReason) {
         if (
           options.operationId &&
@@ -1104,37 +1108,13 @@ export class PaymentsService {
         lockedPayment.id,
         'create_compensating_refund',
       );
-      const providerCancellationConflict =
-        lockedPayment.collectionStatus === 'cancelled' &&
-        lockedPayment.providerPaymentId !== null &&
-        obs.collectionStatus === 'captured';
-      const terminalIntentStatus =
-        obs.collectionStatus === 'captured' ||
-        obs.collectionStatus === 'cancelled';
-      // Verified, fully matching provider evidence resolves only prior execution uncertainty on the matching op.
-      const clearRecoverableReview =
-        lockedPayment.reviewRequired &&
-        !providerCancellationConflict &&
-        refundOp?.status !== 'review_required' &&
-        (isRecoverableOperationReviewReason(
-          lockedPayment.reviewReasonCode,
-          'create_intent',
-          createOp,
-        ) ||
-          (terminalIntentStatus &&
-            isRecoverableOperationReviewReason(
-              lockedPayment.reviewReasonCode,
-              'cancel_intent',
-              cancelOp,
-            )));
-
+      const review = assessPaymentReview(lockedPayment, obs, {
+        createOp,
+        cancelOp,
+        refundOp,
+      });
       let currentPayment = lockedPayment;
-      let provisionedNow = false;
-
-      // Safe binding: only bind providerPaymentId when unset & correlation matches authoritatively.
-      if (!currentPayment.providerPaymentId) {
-        provisionedNow = true;
-      }
+      const provisionedNow = !lockedPayment.providerPaymentId;
 
       if (opFenceHeld && claimedOp) {
         const cancelIncomplete =
@@ -1194,76 +1174,19 @@ export class PaymentsService {
         | 'payment_compensation_required'
         | 'payment_review_required'
         | null = null;
-      let captureObservedNow = false;
-
-      if (
-        obs.collectionStatus === 'captured' &&
-        currentPayment.collectionStatus !== 'captured'
-      ) {
+      const update = collectionUpdate(
+        currentPayment,
+        obs,
+        review,
+        dbNow,
+        this.config.reconciliationIntervalMs,
+      );
+      const captureObservedNow = update?.collectionStatus === 'captured';
+      if (update) {
         currentPayment = await this.repository.updatePayment(
           tx,
           currentPayment.id,
-          {
-            providerPaymentId:
-              currentPayment.providerPaymentId ?? obs.providerPaymentId,
-            ...(providerCancellationConflict
-              ? {
-                  reviewRequired: true,
-                  reviewReasonCode: 'captured_after_cancelled',
-                  nextReconcileAt: null,
-                }
-              : clearRecoverableReview
-                ? {
-                    reviewRequired: false,
-                    reviewReasonCode: null,
-                  }
-                : {}),
-            collectionStatus: 'captured',
-            cancelledAt: null,
-            capturedAmountMinor: obs.capturedAmountMinor,
-            capturedAt: dbNow,
-            updatedAt: dbNow,
-          },
-        );
-        captureObservedNow = true;
-      } else if (
-        currentPayment.collectionStatus !== 'captured' &&
-        canTransitionCollectionStatus(
-          currentPayment.collectionStatus === 'cancelled' &&
-            !currentPayment.providerPaymentId
-            ? 'provisioning'
-            : currentPayment.collectionStatus,
-          obs.collectionStatus,
-        )
-      ) {
-        const nextReconcileAt =
-          obs.collectionStatus === 'cancelled'
-            ? null
-            : new Date(dbNow.getTime() + this.config.reconciliationIntervalMs);
-        currentPayment = await this.repository.updatePayment(
-          tx,
-          currentPayment.id,
-          {
-            providerPaymentId:
-              currentPayment.providerPaymentId ?? obs.providerPaymentId,
-            ...(clearRecoverableReview
-              ? { reviewRequired: false, reviewReasonCode: null }
-              : {}),
-            collectionStatus: obs.collectionStatus,
-            cancelledAt: obs.collectionStatus === 'cancelled' ? dbNow : null,
-            nextReconcileAt,
-            updatedAt: dbNow,
-          },
-        );
-      } else if (clearRecoverableReview) {
-        currentPayment = await this.repository.updatePayment(
-          tx,
-          currentPayment.id,
-          {
-            reviewRequired: false,
-            reviewReasonCode: null,
-            updatedAt: dbNow,
-          },
+          update,
         );
       }
       if (
@@ -1792,60 +1715,6 @@ export class PaymentsService {
       payment: rejected,
       logEvent: 'payment_compensation_required' as const,
     };
-  }
-
-  detectPaymentMismatch(
-    payment: PaymentRow,
-    obs: GatewayPaymentObservation,
-  ): string | null {
-    if (obs.liveMode) return 'live_mode_rejected';
-    if (
-      obs.provider !== payment.provider ||
-      obs.providerScope !== payment.providerScope
-    ) {
-      return 'provider_identity_mismatch';
-    }
-    if (
-      payment.providerPaymentId &&
-      obs.providerPaymentId !== payment.providerPaymentId
-    ) {
-      return 'provider_payment_mismatch';
-    }
-    if (
-      !payment.providerPaymentId &&
-      (obs.correlationPaymentId !== payment.id ||
-        obs.correlationCheckoutId !== payment.checkoutId)
-    ) {
-      return 'correlation_mismatch';
-    }
-    if (obs.correlationPaymentId && obs.correlationPaymentId !== payment.id) {
-      return 'correlation_mismatch';
-    }
-    if (
-      obs.correlationCheckoutId &&
-      obs.correlationCheckoutId !== payment.checkoutId
-    ) {
-      return 'correlation_mismatch';
-    }
-    if (obs.currency.toLowerCase() !== 'usd') {
-      return 'currency_mismatch';
-    }
-    if (obs.amountMinor !== payment.expectedAmountMinor) {
-      return 'amount_mismatch';
-    }
-    if (obs.captureMethod && obs.captureMethod !== 'automatic') {
-      return 'unsupported_capture_method';
-    }
-    if (obs.paymentMethodType && obs.paymentMethodType !== 'card') {
-      return 'unsupported_payment_method';
-    }
-    if (
-      obs.collectionStatus === 'captured' &&
-      obs.capturedAmountMinor !== payment.expectedAmountMinor
-    ) {
-      return 'captured_amount_mismatch';
-    }
-    return null;
   }
 
   private async markEventStatus(

@@ -27,6 +27,7 @@ import {
   PaymentOperationsService,
 } from './payment-operations.service.js';
 import { PaymentRefundsService } from './payment-refunds.service.js';
+import { detectPaymentMismatch } from './payment-observation.js';
 import { PaymentsRepository } from './payments.repository.js';
 import { PaymentsService } from './payments.service.js';
 import {
@@ -224,7 +225,6 @@ export class PaymentReconciliationService
     }
     if (this.config.provider === 'disabled') return workCount;
 
-    // 1. Drain unprocessed provider events first.
     const eventIds = await this.repository.listDuePendingEventIds(
       this.repository.executor,
       maxBatch,
@@ -235,11 +235,9 @@ export class PaymentReconciliationService
       if (handled) workCount += 1;
     }
 
-    // 2. Recover or retry due / expired-lease gateway operations.
     const attemptedOpIds = new Set<string>();
     workCount += await this.drainDueOperations(maxBatch, attemptedOpIds);
 
-    // 3. Reconcile nonterminal or unapplied payments (including expired/cancelled checkouts).
     const paymentIds = await this.repository.listDuePaymentIdsForReconcile(
       this.repository.executor,
       maxBatch,
@@ -254,12 +252,11 @@ export class PaymentReconciliationService
       }
     }
 
-    // Drain any compensating refund or cancel operations queued during step 3 without retrying ops already attempted this sweep.
+    // Include new refunds and cancellations without repeating work from this sweep.
     if (paymentProgressed && !this.stopped) {
       workCount += await this.drainDueOperations(maxBatch, attemptedOpIds);
     }
 
-    // 4. Poll refunds that already have a providerRefundId but remain pending or failed.
     const pendingRefunds = await this.repository.listDueRefundIdsForReconcile(
       this.repository.executor,
       maxBatch,
@@ -315,7 +312,7 @@ export class PaymentReconciliationService
             providerPaymentId,
           }),
         );
-        reason = this.payments.detectPaymentMismatch(claim, intent);
+        reason = detectPaymentMismatch(claim, intent);
         const local = await this.repository.readRefundByPaymentId(
           this.repository.executor,
           paymentId,
@@ -365,7 +362,7 @@ export class PaymentReconciliationService
       }
       const local = await this.repository.lockRefundByPaymentId(tx, current.id);
       if (!reason && intent) {
-        reason = this.payments.detectPaymentMismatch(current, intent);
+        reason = detectPaymentMismatch(current, intent);
         if (!reason && current.collectionStatus !== intent.collectionStatus)
           reason = 'collection_status_mismatch';
         if (!reason && local) {
