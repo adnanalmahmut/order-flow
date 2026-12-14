@@ -1,5 +1,6 @@
-import { eligibleQuote, runPurchase } from './purchase.js';
 import { check } from 'k6';
+import exec from 'k6/execution';
+import { eligibleQuote, runPurchase } from './purchase.js';
 import {
   batchSignIn,
   notifySetupComplete,
@@ -41,7 +42,11 @@ export function executeMixedCommerceIteration(
   workflowLabel = 'mixed-commerce',
 ) {
   const started = Date.now();
-  const prng = createVuPrng(config.seed);
+  const iterIndex = exec?.scenario?.iterationInTest;
+  const prng =
+    iterIndex !== undefined
+      ? createVuPrng(config.seed, 1, iterIndex)
+      : createVuPrng(config.seed);
   const roll = prng.nextUint32() % 100;
   const slot = prng.nextUint32();
   const customer = data.customerSessions[(__VU - 1) % data.customerSessions.length];
