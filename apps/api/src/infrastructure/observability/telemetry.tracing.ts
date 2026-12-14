@@ -219,10 +219,6 @@ export function restoreDurableTraceContext(
     : { context: ROOT_CONTEXT, status: 'invalid' };
 }
 
-export function isValidTraceparent(value: string): boolean {
-  return TRACEPARENT_PATTERN.test(value);
-}
-
 /**
  * Method decorator that runs the method inside `withSpan`. The optional
  * attribute factory receives the call arguments and must return bounded,

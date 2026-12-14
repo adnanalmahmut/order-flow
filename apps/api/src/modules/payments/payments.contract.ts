@@ -33,9 +33,6 @@ export type PaymentGatewayOperationStatus =
 export type PaymentProviderEventObjectType =
   'payment_intent' | 'refund' | 'other';
 
-export type PaymentProviderEventStatus =
-  'received' | 'processed' | 'ignored' | 'failed' | 'review_required';
-
 export interface CustomerPaymentRefundDetail {
   id: string;
   amountMinor: number;

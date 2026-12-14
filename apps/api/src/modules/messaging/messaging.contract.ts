@@ -11,17 +11,6 @@ export const OUTBOX_CONSUMERS = [
 
 export type OutboxConsumer = (typeof OUTBOX_CONSUMERS)[number];
 
-export const OUTBOX_DELIVERY_STATES = [
-  'pending',
-  'dispatching',
-  'dispatched',
-  'processing',
-  'completed',
-  'dead_lettered',
-] as const;
-
-export type OutboxDeliveryState = (typeof OUTBOX_DELIVERY_STATES)[number];
-
 export const checkoutCreatedPayloadSchema = z.strictObject({
   checkoutId: z.uuid(),
   customerUserId: z.string().trim().min(1),

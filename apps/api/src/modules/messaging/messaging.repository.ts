@@ -16,7 +16,6 @@ import {
 
 export type OutboxEventRow = typeof outboxEvents.$inferSelect;
 export type OutboxDeliveryRow = typeof outboxDeliveries.$inferSelect;
-export type InboxMessageRow = typeof inboxMessages.$inferSelect;
 export type OutboxDeadLetterAuditRow =
   typeof outboxDeadLetterAudits.$inferSelect;
 

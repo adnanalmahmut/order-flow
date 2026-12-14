@@ -125,10 +125,6 @@ export function isAllowedAttributeKey(key: string): boolean {
   return attributeKind(key) !== undefined;
 }
 
-export function isSensitiveKey(key: string): boolean {
-  return SENSITIVE_KEY_PATTERN.test(key);
-}
-
 type ExportableValue = string | number | boolean;
 
 /** Validates one value against its declared shape; undefined drops it. */
