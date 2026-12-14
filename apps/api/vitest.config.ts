@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
+    // Run unit spec files sequentially so subprocess checks (depcruise, controller audits) do not contend.
+    fileParallelism: false,
     env: {
       MAIL_TRANSPORT: 'local',
       MAIL_FROM: 'no-reply@example.test',

@@ -9,7 +9,9 @@
 // Safe to re-run: existing users, stores, categories and products are reused.
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -17,6 +19,9 @@ const API = process.env.SEED_API_ORIGIN ?? 'http://localhost:4000';
 const SHOP =
   process.env.SEED_SHOP_ORIGIN ?? 'https://shop.orderflow.localhost:8443';
 const MAIL = join(ROOT, 'apps/api/var/mail');
+const AUTH_PACING_FILE =
+  process.env.E2E_AUTH_PACING_FILE ??
+  join(tmpdir(), 'orderflow-e2e-auth-pacing.json');
 export const PASSWORD = 'OrderFlow-Demo-2026';
 
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(API)) {
@@ -24,6 +29,37 @@ if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(API)) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function recordAuthPacing(path, throttled = false) {
+  const authPath =
+    path === '/api/auth/sign-in/email'
+      ? 'sign-in'
+      : path === '/api/auth/sign-up/email'
+        ? 'sign-up'
+        : null;
+  if (!authPath) return;
+  try {
+    let current = {};
+    try {
+      current = JSON.parse(readFileSync(AUTH_PACING_FILE, 'utf8')) ?? {};
+    } catch {
+      current = {};
+    }
+    const now = Date.now();
+    const prev = current[authPath] ?? { count: 0, last: 0 };
+    const count = throttled
+      ? 3
+      : now - prev.last >= 10_500
+        ? 1
+        : Math.min(3, (prev.count || 0) + 1);
+    current[authPath] = { count, last: now };
+    const tmp = `${AUTH_PACING_FILE}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(current), 'utf8');
+    renameSync(tmp, AUTH_PACING_FILE);
+  } catch {
+    // Best-effort pacing handoff for immediately following browser suites.
+  }
+}
 
 /** Minimal API client: one cookie jar per user, the API origin as trusted Origin. */
 class Client {
@@ -48,9 +84,11 @@ class Client {
       if (cookies.length) this.cookie = cookies.join('; ');
       // Respect the API's rate limits instead of failing the seed.
       if (response.status === 429) {
+        recordAuthPacing(path, true);
         await sleep(11_000);
         continue;
       }
+      recordAuthPacing(path, false);
       const text = await response.text();
       const data = text ? JSON.parse(text) : null;
       return { status: response.status, data };

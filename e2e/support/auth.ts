@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 
-import { paceAuth } from './auth-pacing';
+import { markAuthLimitReached, paceAuth } from './auth-pacing';
 import { waitForMailLink } from './mail';
 
 export const PASSWORD = 'Correct-Horse-9-Battery';
@@ -83,6 +83,7 @@ export async function signIn(page: Page, email: string, password = PASSWORD) {
       limited.waitFor({ state: 'visible' }),
     ]);
     if (!(await limited.isVisible())) return;
+    markAuthLimitReached('sign-in');
     await page.waitForTimeout(11_000);
   }
   await expect(dialog).toBeHidden();
