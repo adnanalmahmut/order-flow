@@ -28,13 +28,19 @@ package settings or give the host a pull-only token as described in the
 
 ## Host deployment controller
 
-[`deploy.sh`](../../infra/production/deploy/deploy.sh) is the only
-deployment path. Install it root-owned outside the checkout, because a
-deployment updates the checkout:
+Install the [controller](../../infra/production/deploy/deploy.sh) and its helpers
+as one root-owned bundle. The checkout changes during deployment and rollback.
+Keep this bundle outside the checkout and update it between deployments.
+Install the sample configuration only on a new host.
 
 ```sh
-sudo install -m 0755 -o root -g root /srv/orderflow/infra/production/deploy/deploy.sh \
-  /usr/local/sbin/orderflow-deploy
+src=/srv/orderflow/infra/production
+dst=/usr/local/lib/orderflow
+sudo install -d -m 0755 -o root -g root "$dst/deploy" "$dst/database"
+sudo install -m 0755 -o root -g root "$src/deploy/deploy.sh" "$src/deploy/wait-for-https.sh" "$dst/deploy/"
+sudo install -m 0755 -o root -g root "$src/database/bootstrap.sh" "$dst/database/"
+sudo install -m 0644 -o root -g root "$src/database/finish.sql" "$src/database/prepare.sql" "$dst/database/"
+sudo ln -sfn "$dst/deploy/deploy.sh" /usr/local/sbin/orderflow-deploy
 sudo install -m 0755 -o root -g root /srv/orderflow/infra/production/deploy/orderflow-deploy-ssh \
   /usr/local/sbin/orderflow-deploy-ssh
 sudo install -m 0600 -o root -g root /srv/orderflow/infra/production/deploy/deploy.conf.example \

@@ -11,6 +11,7 @@ set +x
 umask 077
 export LC_ALL=C
 
+controller_dir=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
 config=${ORDERFLOW_DEPLOY_CONFIG:-/etc/orderflow/deploy.conf}
 fail() {
   printf 'deploy: %s\n' "$*" >&2
@@ -208,7 +209,7 @@ probe() {
   [[ -z "$probe_ca" ]] || tls=(--cacert "$probe_ca")
   # Strictly verified and bounded: a fresh host may still be obtaining its
   # certificate, which a few quick retries cannot cover.
-  bash "$root/infra/production/deploy/wait-for-https.sh" "$public_host" "$probe_port" \
+  bash "$controller_dir/wait-for-https.sh" "$public_host" "$probe_port" \
     "$probe_address" "$tls_wait" /api/health/ready ${probe_ca:+"$probe_ca"} ||
     { log 'public HTTPS did not become ready; see wait-for-https output and Caddy logs'
       compose logs --no-color --tail 20 caddy 2>&1 | grep -E 'tls|acme|certificate|error' >&2 || true
@@ -376,7 +377,7 @@ deploy() {
   if [[ "$first_install" == true && " ${profiles[*]} " == *' database '* ]]; then
     # Grants on schemas created by the first migration. Later tables inherit
     # default privileges. A separate database host runs this step itself.
-    bash "$root/infra/production/database/bootstrap.sh" finish "$state" -- "${compose_args[@]}"
+    bash "$controller_dir/../database/bootstrap.sh" finish "$state" -- "${compose_args[@]}"
   fi
 
   if [[ "$first_install" == true ]]; then
@@ -460,6 +461,18 @@ adopt() {
   record "adopted app=$app migrator=$migrator revision=$revision migrations=$counts"
   log "adopted $revision"
 }
+
+# Check the installed bundle before switching revisions or replacing a replica.
+require_helper() {
+  [[ -f "$controller_dir/$1" && -r "$controller_dir/$1" ]] || fail "missing controller helper: $1"
+}
+case "${1:-}" in
+  deploy|rollback) require_helper wait-for-https.sh ;;
+esac
+if [[ ${1:-} == deploy ]]; then
+  require_helper ../database/bootstrap.sh
+  require_helper ../database/finish.sql
+fi
 
 exec 9> "$state/deploy.lock"
 flock --wait 5 9 || fail 'another deployment holds the lock'
