@@ -7,7 +7,7 @@ export interface FilterOption<T extends string> {
   label: string;
 }
 
-/** A single-choice filter (for example order status) as KAF pills. */
+/** Single-choice filter rendered as pill buttons (for example order status). */
 export function FilterPills<T extends string>({
   label,
   options,

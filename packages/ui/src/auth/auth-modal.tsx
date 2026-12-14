@@ -19,9 +19,9 @@ import type { AuthModalProps } from './auth-types';
 export type { AuthModalProps, AuthView } from './auth-types';
 
 /**
- * Modal-based authentication in the KAF AuthModalBlock layout: an XL,
- * viewport-high dialog (bottom sheet on phones) with Back and Close in the
- * header, a narrow start-aligned body led by the logo, and a full-width
+ * Modal-based authentication: an XL, viewport-high dialog (bottom sheet on
+ * phones) with Back and Close in the header, a narrow start-aligned body led
+ * by the logo, and a full-width primary submit action.
  * action in the footer. Presentational: every network call is a handler
  * supplied by the application.
  */

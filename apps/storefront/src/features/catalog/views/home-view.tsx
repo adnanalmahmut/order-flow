@@ -19,7 +19,7 @@ import { SectionHeading } from '../components/home/section-heading';
 import { ProductCard } from '../components/product-card';
 import { StoreCard } from '../components/store-card';
 
-/** The KAF landing composition with live catalog content. */
+/** Storefront landing composition backed by live catalog data. */
 export async function HomeView() {
   const [products, stores, directory, categories] = await Promise.all([
     getProductPage({}, 8),

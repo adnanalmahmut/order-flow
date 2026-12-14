@@ -19,7 +19,7 @@ const STEPS = [
   { label: 'Sell', value: 'Your part of each order', icon: Receipt },
 ];
 
-/** KAF OfferBlock: the blue panel, here inviting independent shops to sell. */
+/** Merchant callout banner: blue panel inviting independent shops to sell. */
 export function MerchantOffer({ merchantOrigin }: { merchantOrigin?: string }) {
   if (!merchantOrigin) return null;
   return (

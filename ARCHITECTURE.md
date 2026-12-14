@@ -27,7 +27,7 @@ order-flow/
 │   └── admin/                     # Next.js App Router platform admin (@app/admin)
 ├── packages/
 │   ├── authz-policy/              # Shared RBAC permission statements and roles (@repo/authz-policy)
-│   ├── ui/                        # KAF-derived design system and Storybook (@repo/ui)
+│   ├── ui/                        # OrderFlow design system and Storybook (@repo/ui)
 │   └── api-client/                # Orval-generated client, same-origin proxy and transport, Better Auth client (@repo/api-client)
 ├── e2e/                           # Playwright suites against the real local stack
 ├── docs/                          # Development guide, performance, observability, production, and ADRs
@@ -110,7 +110,7 @@ HTTP Request
 - **The API decides:** prices, totals, stock, state transitions and authorization come from the API. `@repo/authz-policy` permission checks only hide or disable controls; every action is authorized again by the API.
 - **Feature modules:** each application is organized as `src/features/<name>` with a client-safe `index.ts` and a server-only `server.ts`; route files stay thin. `pnpm architecture:check` enforces application, package and feature boundaries.
 - **Contracts:** business endpoints use the Orval client generated from `apps/api/openapi.json` (regenerated in the same change as the contract); users, sessions and organizations use the typed Better Auth client. Errors render through the shared RFC 9457 problem model.
-- **One visual system:** every application uses `@repo/ui`, the KAF-derived design system: the same logo (one asset in `packages/ui/assets`, copied into each application at build time), the same authentication modal (`@repo/ui/auth/auth-modal`, with each application supplying its Better Auth handlers) and the same components. The storefront reproduces the KAF landing composition; the dashboards keep their operational layout.
+- **One visual system:** every application uses `@repo/ui`, the shared OrderFlow design system: the same logo (one OrderFlow-owned asset in `packages/ui/assets`, copied into each application at build time), the same authentication modal (`@repo/ui/auth/auth-modal`, with each application supplying its Better Auth handlers) and the same components. The storefront uses the shared landing composition; the dashboards keep their operational layout.
 - **Mutations:** never retried automatically. Checkout uses one `Idempotency-Key` per attempt and stock adjustments one `operationId`, reused only for an explicit retry of the same request.
 
 Details: [docs/frontend/design-system.md](./docs/frontend/design-system.md), [docs/frontend/capability-gaps.md](./docs/frontend/capability-gaps.md).

@@ -1,5 +1,7 @@
 # OrderFlow Query & Concurrency Optimization Report
 
+> **Historical measurement:** These results were captured against the pre-refactoring `perf-stage03` Compose build and are kept as historical evidence rather than measurements of the current `main` revision.
+
 Measurements recorded on the isolated Compose benchmark build (`orderflow-perf-runtime:perf-stage03`), compared against the `v0.6.0-observability` baseline ([baseline-v0.6.0.md](./baseline-v0.6.0.md)).
 
 ## 1. PostgreSQL Query Profiling (`large-catalog` Dataset)

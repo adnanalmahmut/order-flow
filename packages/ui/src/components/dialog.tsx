@@ -7,9 +7,8 @@ import type { ComponentProps } from 'react';
 import { useReturnFocus } from '../lib/return-focus';
 import { cn } from '../lib/utils';
 
-// Adapted from KAF ui/Dialog.tsx: one overlay layer that bottom-docks the
-// dialog on small screens and centers it from `sm`. Changes: logical close
-// position, English label, open/close animation, token-based colors.
+// Responsive overlay layer that bottom-docks on small screens and centers from
+// `sm`, with logical close positioning, English labels, animation and token colors.
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;

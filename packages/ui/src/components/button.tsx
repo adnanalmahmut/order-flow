@@ -11,8 +11,8 @@ import {
 import { cn } from '../lib/utils';
 import { Spinner } from './spinner';
 
-// KAF buttons are pills with bold labels; the brand variant keeps KAF's
-// blue-and-yellow call to action for the storefront.
+// Pill buttons with bold labels; the brand variant supplies the blue-and-yellow
+// storefront call to action.
 export const buttonVariants = cva(
   'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full font-semibold whitespace-nowrap transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0',
   {
@@ -27,7 +27,7 @@ export const buttonVariants = cva(
         destructive:
           'bg-destructive text-destructive-foreground hover:bg-destructive-hover',
         brand: 'bg-brand text-brand-foreground hover:brightness-110',
-        // KAF btn.yellow: the accent call to action on blue panels.
+        // Accent call to action for dark/blue panels.
         yellow: 'bg-highlight text-brand hover:brightness-95',
         link: 'h-auto rounded-xs px-0 text-link underline-offset-4 hover:underline',
       },
@@ -50,9 +50,8 @@ export interface ButtonProps
   /** Shows progress, announces busy state and blocks repeat activation. */
   pending?: boolean;
   /**
-   * KAF call to action: the label beside a round accent capsule with an
-   * arrow that widens on hover (globals.css `.btn-cta`). For the brand,
-   * yellow and outline variants.
+   * Call to action: label beside a round accent capsule with an arrow that
+   * widens on hover (globals.css `.btn-cta`). For brand, yellow and outline variants.
    */
   arrow?: boolean;
 }

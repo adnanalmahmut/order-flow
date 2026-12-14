@@ -61,7 +61,7 @@ function Benefit({
   );
 }
 
-/** KAF BenefitsBlock: three cards, the middle one on the brand blue. */
+/** Storefront benefits band: three cards, the middle one highlighted in brand blue. */
 export function Benefits() {
   return (
     <Section spacing="none" aria-labelledby="benefits-title">

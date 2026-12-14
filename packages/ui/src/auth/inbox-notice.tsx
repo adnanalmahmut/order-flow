@@ -7,7 +7,7 @@ import { Button } from '../components/button';
 import { FormAlert, useAuthSubmit } from './auth-form-kit';
 import type { AuthStepProps } from './auth-types';
 
-/** KAF magic-sent panel: an icon, a short status and a supporting line. */
+/** Confirmation notice panel: an icon, a short status and a supporting line. */
 export function InboxNotice({
   title,
   detail,

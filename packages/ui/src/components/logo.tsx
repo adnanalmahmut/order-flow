@@ -8,8 +8,8 @@ export const LOGO_SRC = '/brand/logo.png';
 export const LOGO_WIDTH = 631;
 export const LOGO_HEIGHT = 250;
 
-// KAF ui/Logo.tsx: fixed widths, natural height, and a white rendering on dark
-// surfaces (brightness-0 invert) instead of a second asset.
+// Brand wordmark with fixed widths, natural height, and inverted white
+// rendering on dark surfaces (brightness-0 invert) from a single image asset.
 const logoVariants = cva('block h-auto flex-none object-contain select-none', {
   variants: {
     variant: {

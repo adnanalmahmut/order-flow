@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react';
 
 import { cn } from '../lib/utils';
 
-// KAF cards are 16px-radius panels; `tinted` keeps KAF's borderless pale card.
+// 16px-radius panel cards; `tinted` renders a borderless soft-blue surface.
 const cardVariants = cva(
   'flex flex-col gap-5 rounded-md text-card-foreground',
   {

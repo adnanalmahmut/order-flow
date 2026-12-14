@@ -38,7 +38,7 @@ const FAQ = [
   },
 ];
 
-/** KAF FaqBlock: centered heading, accordion and a single call to action. */
+/** Storefront FAQ block: centered heading, accordion and call to action. */
 export function HomeFaq() {
   return (
     <Section spacing="none" aria-labelledby="faq-title">

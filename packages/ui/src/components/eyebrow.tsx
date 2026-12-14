@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { cn } from '../lib/utils';
 
-/** KAF Eyebrow: the small pill above a section heading. */
+/** Small pill label placed above a section heading. */
 export function Eyebrow({
   children,
   icon,

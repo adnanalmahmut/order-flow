@@ -33,7 +33,7 @@ const TICKER = [
   { icon: <BadgeCheck aria-hidden="true" />, label: 'Prices in US dollars' },
 ];
 
-/** KAF HeroBlock: copy and actions at the start, art at the end, the ticker underneath. */
+/** Storefront hero: copy and actions at the start, showcase at the end, ticker underneath. */
 export function HomeHero({
   products,
   storeCount,
@@ -92,7 +92,7 @@ export function HomeHero({
   );
 }
 
-/** The hero art: real catalog products in KAF card frames, layered over the loop. */
+/** Hero showcase: live catalog products framed in cards, layered over the loop ribbon. */
 function HeroShowcase({ products }: { products: PublicProductDto[] }) {
   const placements = [
     'md:absolute md:start-[4%] md:top-[10%] md:w-[38%] md:-rotate-4',

@@ -2,9 +2,8 @@ import type { ComponentProps } from 'react';
 
 import { cn } from '../lib/utils';
 
-// KAF AuthModalBlock FIELD_CLASS: a filled field on the muted surface with a
-// primary focus border. The border keeps the AA 3:1 `--input` color (KAF's
-// border-subtle is too faint to identify the control).
+// Filled field on the muted surface with a primary focus border. Keeps the
+// AA 3:1 `--input` border contrast so controls remain easy to distinguish.
 export const fieldClasses =
   'w-full min-w-0 rounded-sm border border-input bg-muted px-3.5 text-sm text-foreground transition-colors placeholder:text-subtle-foreground hover:border-foreground/60 focus-visible:border-primary disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-danger';
 

@@ -72,7 +72,7 @@ export function FormAlert({
   );
 }
 
-/** KAF AuthField: label above a filled input, with inline error and hint. */
+/** Form field wrapper: label above a filled input, with inline error and hint. */
 export function AuthField<T extends FieldValues>({
   form,
   name,

@@ -1,5 +1,7 @@
 # OrderFlow Scaling Matrix & Verification Report
 
+> **Historical measurement:** These results were captured against a pre-refactoring benchmark build (`orderflow-perf-runtime:stage04`) and are retained as historical evidence rather than measurements of the current `main` revision. Re-run the k6 harness to measure the current build.
+
 ## Environment & Test Allocation
 
 - **Host:** Linux (`WSL2 6.18.58.1`), 4 vCPUs (Intel Core Ultra 7 155H), `9.7 GiB` RAM.
@@ -77,7 +79,7 @@ Executed on `added-2a-2w` with `PERF_OBSERVABILITY=true`:
 | `flash-sale` (`1,000 -> 100`, 50 VUs) | Pass | `117.94 req/s`, HTTP `p95=1287.1 ms`, chk `p95=1663.0 ms`, `0` dropped, `0` unexpected | Exact `100` held -> `100` consumed (`on_hand: 100 -> 0`, `reserved: 100 -> 0`), `900` expected `409` conflicts, capture+drain `20.07s` (`drain=13 ms`), 0 violations |
 | `idempotency-replay` | Pass | `11.94 req/s`, HTTP `p95=371.7 ms`, `0` dropped, `0` errors | Duplicate keys replayed cleanly without duplicate checkouts |
 | `multi-store-checkout @ 10/s` | Pass | `10.00 wf/s`, HTTP `p95=33.9 ms`, chk `p95=49.0 ms`, `0` dropped | Multi-store orders + atomic reservations verified (`invariantsPassed=true`) |
-| `full-purchase @ 8/s` | Pass | `6.13 wf/s` (`219.2 req/s`), HTTP `p95=195.6 ms`, chk `p95=465.1 ms`, `74` dropped, `0` errors | Completed workflows drained (`drain=8 ms`, `invariantsPassed=true`); `74` dropped iterations are unstarted attempts, so this does not prove `8` confirmed purchases/s |
+| `full-purchase @ 8/s` | Safety pass (target rate not met) | `6.13 wf/s` (`219.2 req/s`), HTTP `p95=195.6 ms`, chk `p95=465.1 ms`, `74` dropped, `0` errors | Functional safety and invariants passed (`drain=8 ms`, `invariantsPassed=true`, `0` errors), but `74` dropped iterations mean the `8/s` target arrival rate was not sustained |
 | `duplicate-provider-events` (`20` payments, `160` dup events) | Pass | HTTP `p95=214.2 ms`, `0` errors | `duplicateConstraintBlocked=true`, `160` settled, `20` confirmed checkouts, `0` review_required |
 | `checkout-expiration-burst` (`60` checkouts, `1m` TTL) | Pass | `6.61 wf/s`, HTTP `p95=442.9 ms` | Expiration lateness **`p95 = 1.891 s`**, `max = 1.902 s` (all 60 expired; `0` violations) |
 

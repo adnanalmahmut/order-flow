@@ -1,8 +1,6 @@
 # Third-party notices
 
-Assets and libraries the OrderFlow design system ships with. Nothing binary
-was transferred from the KAF Demo repository: its fonts (Thmanyah) and images
-have no documented license and are not used.
+Third-party libraries and fonts bundled with the OrderFlow design system (`@repo/ui`). Brand marks under `packages/ui/assets/` (such as `logo.png`) are OrderFlow project assets and are not sourced from external repositories.
 
 | Component                                                                                         | License                   | Source                                     |
 | ------------------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------ |
@@ -15,5 +13,4 @@ have no documented license and are not used.
 | React Hook Form                                                                                   | MIT                       | https://react-hook-form.com                |
 | class-variance-authority, clsx, tailwind-merge                                                    | Apache-2.0, MIT, MIT      | npm                                        |
 
-The OFL permits bundling the fonts with the applications; the full license
-text ships inside each font package (`LICENSE`).
+The SIL OFL 1.1 permits bundling the fonts with the applications; the full license text ships inside each font package (`LICENSE`).

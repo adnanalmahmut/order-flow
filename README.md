@@ -8,7 +8,7 @@ I built OrderFlow using AI coding agents, including backend implementation, load
 
 - **Merchant onboarding and stores:** Merchants apply to sell, and platform admins review applications. Approval creates a draft store, an organization, and owner access in one database transaction.
 - **Catalog and stock:** Merchants manage store profiles, products, and stock adjustments with an immutable movement ledger.
-- **Multi-store cart and checkout:** One customer cart holds items from different stores. Checkout validates a server-signed quote, splits orders by store, and supports `Idempotency-Key` replays.
+- **Multi-store cart and checkout:** One customer cart holds items from different stores. Checkout validates a SHA-256 quote fingerprint, splits orders by store, and supports `Idempotency-Key` replays.
 - **Stock reservations:** Creating a checkout places holds on stock in deterministic `product_id` order. Confirmed payments consume holds, and cancelled or expired checkouts release them.
 - **Payments:** Supports `disabled`, `simulated` (development/test), and `stripe_test` modes with signed webhooks, compensating full refunds for late captures, and admin verification.
 - **Background worker:** A separate worker process handles BullMQ queues, PostgreSQL outbox/inbox delivery, checkout expiration sweeps, and payment reconciliation.
@@ -46,7 +46,7 @@ Key design rules and the tests that verify them:
 ## How Checkout and Inventory Work
 
 1. A customer adds products from one or more stores to their cart and calls `POST /api/v1/checkout/quote`.
-2. The API checks customer eligibility, reads live stock, calculates USD totals, and returns a signed `quoteToken`.
+2. The API checks customer eligibility, reads live stock, calculates USD totals, and returns a SHA-256 `quoteToken` fingerprint.
 3. On `POST /api/v1/checkouts`, the API locks the cart, checks `Idempotency-Key`, locks stores, products, and inventory rows in ID order, verifies the quote, creates the pending checkout, and holds stock in `inventory_reservations`.
 4. The checkout receives a reservation deadline. If the customer pays in time, the holds move to `consumed`. If the customer cancels or the deadline passes, the holds move to `released` and the stock becomes available again.
 
@@ -136,7 +136,7 @@ Seeded demo accounts (password `OrderFlow-Demo-2026`):
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Layer rules, database ownership, and request lifecycle
 - [AGENTS.md](./AGENTS.md) — Engineering and security constraints
 - [docs/development-guide.md](./docs/development-guide.md) — Local workflows, module rules, and worker/demo setup
-- [docs/performance/README.md](./docs/performance/README.md) — k6 workloads, profiling, and scaling reports
+- [docs/performance/README.md](./docs/performance/README.md) — k6 workloads and historical profiling/scaling reports
 - [docs/observability/overview.md](./docs/observability/overview.md) — OpenTelemetry traces, metrics, alerts, and runbooks
 - [docs/reliability/chaos-verification-report.md](./docs/reliability/chaos-verification-report.md) — Fault injection and recovery verification
 - [docs/production/deployment.md](./docs/production/deployment.md) — Container release, deployment controller, and rollback guide

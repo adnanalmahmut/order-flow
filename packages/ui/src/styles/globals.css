@@ -6,7 +6,7 @@
 /* Scan this package's components for utilities wherever the CSS is imported. */
 @source '../';
 
-/* next-themes toggles .dark on <html> (KAF pattern). */
+/* next-themes toggles .dark on <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
@@ -75,7 +75,7 @@
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);
 
-  /* KAF type scale, re-tuned for Latin text; Tailwind's xs-4xl remain. */
+  /* Fluid type scale tuned for Latin text; Tailwind's xs-4xl remain. */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
   --text-body: 0.9375rem;
@@ -91,7 +91,7 @@
   --leading-snug: 1.26;
   --leading-relaxed: 1.75;
 
-  /* KAF radii; --radius-sm is the default for controls. */
+  /* Shared radii; --radius-sm is the default for controls. */
   --radius-xs: 6px;
   --radius-sm: 10px;
   --radius-md: 16px;
@@ -105,7 +105,7 @@
   --shadow-modal: var(--shadow-modal);
   --shadow-card: var(--shadow-card);
 
-  /* KAF layout system. */
+  /* Layout sizing tokens. */
   --container-content: var(--layout-content-max-width);
   --container-reading: var(--layout-reading-max-width);
   --spacing-gutter: var(--layout-page-gutter);
@@ -151,7 +151,7 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* One visible focus indicator for everything (fixes KAF's removed ring). */
+  /* Single global focus indicator for keyboard accessibility. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
@@ -162,7 +162,7 @@
     color: var(--selected-foreground);
   }
 
-  /* KAF's reduced-motion kill switch. */
+  /* Reduced-motion override for animations and transitions. */
   @media (prefers-reduced-motion: reduce) {
     *,
     ::before,
@@ -245,7 +245,7 @@
   }
 }
 
-/* KAF storefront surfaces and motion (KAF globals.css). */
+/* Storefront surfaces and motion. */
 @layer components {
   /* Hero band: soft blue glow over a vertical wash; it reaches under the
      transparent header (`-mt-nav pt-nav` on the band). */
@@ -331,7 +331,7 @@
 }
 
 /*
- * KAF concentric pill call to action (KAF globals.css `.btn:has(.btn-arrow)`):
+ * Concentric pill call to action:
  * a round accent capsule at the inline end that widens behind the label on
  * hover and keyboard focus. Colors come from the variant. Unlayered on
  * purpose: it must override the variant's padding and color utilities.
@@ -410,6 +410,6 @@
   background: transparent;
 }
 .dark .btn-cta.bg-transparent {
-  --cta-label: var(--kaf-blue-200);
-  border-color: var(--kaf-blue-400);
+  --cta-label: var(--palette-blue-200);
+  border-color: var(--palette-blue-400);
 }

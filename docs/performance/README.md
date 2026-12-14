@@ -1,6 +1,6 @@
 # OrderFlow Performance & Load Testing Documentation
 
-This directory captures reproducible benchmark infrastructure, workload definitions, baseline evidence (`v0.6.0-observability`), query and concurrency optimization notes, and scaling/endurance verification.
+This directory captures reproducible benchmark infrastructure, workload definitions, and historical pre-refactoring reports (`baseline-v0.6.0.md`, `optimization-stage03.md`, and `scaling-and-verification.md`) recorded against earlier release tags and build stages rather than the current refactored `main` codebase.
 
 ## Documents
 

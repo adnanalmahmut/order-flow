@@ -6,8 +6,8 @@ import { createContext, useContext, type ComponentProps } from 'react';
 
 import { cn } from '../lib/utils';
 
-// KAF ui/Tabs.tsx variants (pill and line) on Radix instead of Base UI, so the
-// system uses a single headless library.
+// Tab variants (pill and line) built on Radix primitives for consistency
+// with the rest of the component library.
 export const Tabs = TabsPrimitive.Root;
 
 type Variant = 'pill' | 'line';

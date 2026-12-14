@@ -13,10 +13,9 @@ import {
   DialogTitle,
 } from './dialog';
 
-// Adapted from KAF blocks/ModalBlock.tsx: sized modal with header, scrollable
-// body and footer layouts, bottom sheet on mobile. Changes: the visible title
-// and description are the dialog's accessible name and description (KAF
-// announced a hidden generic title), positioning is logical, labels English.
+// Sized modal with header, scrollable body and footer layouts, bottom-docked
+// on mobile. Visible title and description act as accessible dialog metadata,
+// with logical positioning and English labels.
 const modalVariants = cva('flex flex-col', {
   variants: {
     size: {
@@ -26,8 +25,8 @@ const modalVariants = cva('flex flex-col', {
       xl: 'sm:max-w-2xl',
       '2xl': 'sm:max-w-4xl',
     },
-    // KAF heights: the sheet leaves room below the navbar on phones; the
-    // centered dialog keeps 5.5rem above and below on larger screens.
+    // Sheet leaves room below the navbar on phones; centered dialogs keep 5.5rem
+    // vertical breathing room on larger screens.
     height: {
       auto: 'h-auto max-h-[calc(100dvh-5.5rem)] sm:max-h-[calc(100dvh-11rem)]',
       viewport: 'h-[calc(100dvh-5.5rem)] sm:h-[calc(100dvh-11rem)]',
@@ -47,7 +46,7 @@ export interface ModalBlockProps extends Omit<
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
-  /** Bottom-docked sheet on small screens, centered from `sm` (KAF default). */
+  /** Bottom-docked sheet on small screens, centered dialog from `sm`. */
   sheetOnMobile?: boolean;
   className?: string;
   /** Keeps focus inside while a request is pending by refusing to close. */
@@ -91,9 +90,9 @@ export function ModalBlock({
 
 export interface ModalBlockHeaderProps {
   /**
-   * The dialog's accessible name. Leave title and description out when the
-   * body renders them with ModalBlockTitle and ModalBlockDescription (the
-   * KAF authentication layout); the header is then an action row.
+   * The dialog's accessible name. Omit title and description when the body
+   * renders them with ModalBlockTitle and ModalBlockDescription (as in the
+   * authentication modal); the header then renders as an action row.
    */
   title?: ReactNode;
   description?: ReactNode;
@@ -116,7 +115,7 @@ export function ModalBlockHeader({
 }: ModalBlockHeaderProps) {
   const centered = align === 'center';
   if (title === undefined && description === undefined) {
-    // KAF ModalBlockHeader without content: back at the start, close at the end.
+    // Header without title/description: back at the start, close at the end.
     return (
       <div
         data-slot="modal-header"
@@ -161,7 +160,7 @@ export function ModalBlockHeader({
   );
 }
 
-/** The dialog's visible, accessible title when it sits in the body (KAF auth layout). */
+/** Visible, accessible dialog title when placed inside the modal body. */
 export function ModalBlockTitle({
   className,
   ...props
