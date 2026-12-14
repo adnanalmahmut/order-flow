@@ -27,6 +27,7 @@ interface SourceSnapshot {
   points: BacklogPoint[] | null;
   lastSuccessAtMs: number | null;
   lastAttemptOk: boolean;
+  seq: number;
 }
 
 /** Sources every observer must report; a source that never succeeds is alertable. */
@@ -179,6 +180,8 @@ export class WorkerTelemetryService
     values: Record<string, Record<string, number>>;
     atMs: number;
   } | null = null;
+  private queueSnapshotSeq = 0;
+  private observationSeq = 0;
   private lastHeartbeatMs: number | null = null;
   private readonly unregister: Array<() => void> = [];
   private timer: NodeJS.Timeout | null = null;
@@ -234,27 +237,41 @@ export class WorkerTelemetryService
   /** One observation pass; exposed for deterministic tests. */
   async observeOnce(): Promise<void> {
     const started = Date.now();
+    const seq = ++this.observationSeq;
     const cap = this.config.backlog.countCap;
     await Promise.all([
-      this.observeSource('outbox', async () =>
-        outboxPoints(await this.messaging.observeBacklog(cap), cap),
+      this.observeSource(
+        'outbox',
+        async () => outboxPoints(await this.messaging.observeBacklog(cap), cap),
+        seq,
       ),
-      this.observeSource('checkout', async () =>
-        checkoutPoints(await this.checkout.observeExpirationBacklog(cap), cap),
+      this.observeSource(
+        'checkout',
+        async () =>
+          checkoutPoints(
+            await this.checkout.observeExpirationBacklog(cap),
+            cap,
+          ),
+        seq,
       ),
-      this.observeSource('payments', async () =>
-        paymentPoints(await this.payments.observeBacklog(cap), cap),
+      this.observeSource(
+        'payments',
+        async () => paymentPoints(await this.payments.observeBacklog(cap), cap),
+        seq,
       ),
-      this.observeSource('invariants', async () =>
-        Object.entries(await this.payments.observeInvariantGuards()).map(
-          ([invariant, value]) => ({
-            name: 'orderflow.invariant.unguarded',
-            value,
-            attributes: { 'orderflow.invariant': invariant },
-          }),
-        ),
+      this.observeSource(
+        'invariants',
+        async () =>
+          Object.entries(await this.payments.observeInvariantGuards()).map(
+            ([invariant, value]) => ({
+              name: 'orderflow.invariant.unguarded',
+              value,
+              attributes: { 'orderflow.invariant': invariant },
+            }),
+          ),
+        seq,
       ),
-      this.observeQueues(),
+      this.observeQueues(seq),
     ]);
     this.heartbeat();
     Metrics.workerLoopCompleted(
@@ -267,23 +284,31 @@ export class WorkerTelemetryService
   private async observeSource(
     source: BacklogSource,
     read: () => Promise<BacklogPoint[]>,
+    seq: number,
   ): Promise<void> {
     const started = Date.now();
-    const previous = this.snapshots.get(source);
     try {
       const points = await read();
-      this.snapshots.set(source, {
-        points,
-        lastSuccessAtMs: Date.now(),
-        lastAttemptOk: true,
-      });
+      const current = this.snapshots.get(source);
+      if (seq >= (current?.seq ?? 0)) {
+        this.snapshots.set(source, {
+          points,
+          lastSuccessAtMs: Date.now(),
+          lastAttemptOk: true,
+          seq,
+        });
+      }
       Metrics.backlogObservation(source, Date.now() - started, false);
     } catch (error) {
-      this.snapshots.set(source, {
-        points: null,
-        lastSuccessAtMs: previous?.lastSuccessAtMs ?? null,
-        lastAttemptOk: false,
-      });
+      const current = this.snapshots.get(source);
+      if (seq >= (current?.seq ?? 0)) {
+        this.snapshots.set(source, {
+          points: null,
+          lastSuccessAtMs: current?.lastSuccessAtMs ?? null,
+          lastAttemptOk: false,
+          seq,
+        });
+      }
       Metrics.backlogObservation(source, Date.now() - started, true);
       this.logger.warn({
         event: 'backlog_observation_failed',
@@ -293,20 +318,27 @@ export class WorkerTelemetryService
     }
   }
 
-  private async observeQueues(): Promise<void> {
+  private async observeQueues(seq: number): Promise<void> {
     const started = Date.now();
     try {
-      this.queueSnapshot = {
-        values: await this.queues.getDiagnosticsSummary(),
-        atMs: Date.now(),
-      };
+      const values = await this.queues.getDiagnosticsSummary();
+      if (seq >= this.queueSnapshotSeq) {
+        this.queueSnapshotSeq = seq;
+        this.queueSnapshot = {
+          values,
+          atMs: Date.now(),
+        };
+      }
       Metrics.workerLoopCompleted(
         'queue_observer',
         Date.now() - started,
         false,
       );
     } catch {
-      this.queueSnapshot = null;
+      if (seq >= this.queueSnapshotSeq) {
+        this.queueSnapshotSeq = seq;
+        this.queueSnapshot = null;
+      }
       Metrics.workerLoopCompleted('queue_observer', Date.now() - started, true);
     }
   }
