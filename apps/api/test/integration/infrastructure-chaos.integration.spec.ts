@@ -15,7 +15,15 @@ import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Redis } from 'ioredis';
 import { Pool } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { appRelations } from '../../src/database.schema.js';
 import type { Database } from '../../src/infrastructure/database/database.types.js';
 import { runTransactionWithRetry } from '../../src/infrastructure/database/transaction-retry.js';
@@ -737,10 +745,15 @@ describe('Infrastructure & distributed chaos verification', () => {
       victim.release();
       await killer.query('SELECT pg_terminate_backend($1)', [victimPid]);
       killer.release();
+      await vi.waitFor(
+        () => {
+          expect(poolErrors.length).toBeGreaterThanOrEqual(1);
+        },
+        { timeout: 2_000 },
+      );
       await expect(smallPool.query('SELECT 1 AS ok')).resolves.toMatchObject({
         rows: [{ ok: 1 }],
       });
-      expect(poolErrors.length).toBeGreaterThanOrEqual(1);
     } finally {
       await smallPool.end();
     }
