@@ -15,35 +15,7 @@ import { runK6Scenario } from './run-k6.mjs';
 import { runSeed } from './seed.mjs';
 import { verifyDatabaseInvariants, waitForBacklogDrain } from './verify-invariants.mjs';
 
-function cookieHeaderFromResponse(res) {
-  const cookies = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
-  return cookies.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
-}
-
-async function apiJson(baseUrl, origin, method, path, opts = {}) {
-  const headers = {
-    Accept: 'application/json',
-    Origin: origin,
-    ...(opts.cookie ? { Cookie: opts.cookie } : {}),
-    ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
-    ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-  };
-  const res = await fetch(`${baseUrl}${path}`, {
-    method,
-    headers,
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
-  const text = await res.text();
-  let json = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = text;
-    }
-  }
-  return { status: res.status, body: json, cookie: cookieHeaderFromResponse(res) };
-}
+import { apiJson, capturePayment } from '../lib/campaign-http.mjs';
 
 async function mapConcurrent(items, concurrency, fn) {
   const results = new Array(items.length);
@@ -173,7 +145,7 @@ export async function runFlashSaleCampaign(options = {}) {
       customers: preparedCustomers,
     }),
   );
-  chmodSync(preparedPath, 0o644);
+  chmodSync(preparedPath, 0o600);
 
   const runId =
     options.runId ||
@@ -238,32 +210,7 @@ export async function runFlashSaleCampaign(options = {}) {
     console.log(`Executing separate payment & capture phase for ${winners.length} winners...`);
     const captureStarted = Date.now();
     await mapConcurrent(winners, 10, async (w) => {
-      const payRes = await apiJson(
-        env.PERF_BASE_URL,
-        env.PERF_BASE_URL,
-        'POST',
-        `/api/v1/checkouts/${w.checkoutId}/payment`,
-        { cookie: w.cookie, body: {} },
-      );
-      if (payRes.status !== 200 && payRes.status !== 202) {
-        throw new Error(
-          `Payment initiation failed for ${w.checkoutId}: HTTP ${payRes.status}`,
-        );
-      }
-
-      const capRes = await fetch(
-        `${env.PERF_SIMULATOR_URL.replace(/\/+$/, '')}/control/intents/capture-by-correlation`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', connection: 'close' },
-          body: JSON.stringify({ checkoutId: w.checkoutId }),
-        },
-      );
-      if (!capRes.ok) {
-        throw new Error(
-          `Simulator capture failed for ${w.checkoutId}: HTTP ${capRes.status}`,
-        );
-      }
+      await capturePayment(env, w.checkoutId, w.cookie);
     });
 
     const drain = await waitForBacklogDrain({

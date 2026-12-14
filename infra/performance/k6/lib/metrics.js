@@ -4,6 +4,14 @@ import { Counter, Trend } from 'k6/metrics';
 export const httpRequestsTotal = new Counter('orderflow_http_requests_total');
 export const httpDurationMs = new Trend('orderflow_http_duration_ms', true);
 
+const started = new Counter('orderflow_workflows_started_total');
+export function recordStart() {
+  if (!isWarmupPhase()) started.add(1);
+}
+
+const workflowFailures = new Counter('orderflow_workflow_failures_total');
+const confirmedPurchases = new Counter('orderflow_confirmed_purchases_total');
+
 export const workflowIterationsTotal = new Counter(
   'orderflow_workflow_iterations_total',
 );
@@ -47,6 +55,8 @@ export function statusFamily(status) {
 
 export function recordWorkflowOutcome(workflow, outcome, durationMs) {
   if (isWarmupPhase()) return;
+  if (outcome === 'error' || outcome === 'failed') workflowFailures.add(1, { workflow });
+  if (outcome === 'confirmed') confirmedPurchases.add(1, { workflow });
   workflowIterationsTotal.add(1, { workflow, outcome });
   if (typeof durationMs === 'number' && durationMs >= 0) {
     workflowDurationMs.add(durationMs, { workflow, outcome });

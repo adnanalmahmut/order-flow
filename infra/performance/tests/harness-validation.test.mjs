@@ -6,6 +6,8 @@ import test from 'node:test';
 import { REPO_ROOT } from '../lib/env.mjs';
 
 const REQUIRED_WORKLOAD_SCENARIOS = [
+  'smoke.js',
+  'rate-limit-policy.js',
   'public-browse.js',
   'catalog-search.js',
   'authenticated-reads.js',
@@ -44,7 +46,7 @@ test('all performance JS/MJS scripts pass syntax checks', () => {
   }
 });
 
-test('all 12 required workload scripts exist and export k6 options', () => {
+test('all required workload scripts exist and export k6 options', () => {
   const scenariosDir = resolve(REPO_ROOT, 'infra/performance/k6/scenarios');
   for (const file of REQUIRED_WORKLOAD_SCENARIOS) {
     const full = join(scenariosDir, file);

@@ -1,3 +1,8 @@
+import { recordStart } from '../lib/metrics.js';
+import { Trend } from 'k6/metrics';
+import { sha256 } from 'k6/crypto';
+import { replayKey, replayMetric, replayWords } from '../lib/replay.js';
+import { eligibleQuote, validCheckout } from '../lib/purchase.js';
 import { check } from 'k6';
 import { batchSignIn } from '../lib/auth.js';
 import { getConfig } from '../lib/config.js';
@@ -11,7 +16,6 @@ import {
   buildThresholds,
 } from '../lib/scenarios.js';
 import {
-  createIdempotencyKey,
   loadManifest,
   pickProduct,
 } from '../lib/selection.js';
@@ -19,6 +23,18 @@ import { createSummaryHandler } from '../lib/summary.js';
 
 const config = getConfig();
 const manifest = loadManifest(config.manifestPath);
+
+const words = new Trend('orderflow_replay_word');
+const replayThresholds = {};
+for (let slot = 0; slot < 15; slot++) {
+  for (let word = 0; word < 4; word++) {
+    replayThresholds[replayMetric(slot, word)] = ['min>=0'];
+  }
+}
+
+function recordReplay(slot, id) {
+  replayWords(id).forEach((value, word) => words.add(value, {case: String(slot),word: String(word)}));
+}
 
 export const options = {
   scenarios: buildFixedConcurrencyScenario({
@@ -28,12 +44,16 @@ export const options = {
     maxDuration: '2m',
   }),
   thresholds: buildThresholds({
-    orderflow_business_conflicts_total: ['count>=10'],
+    ...replayThresholds,
+    orderflow_business_conflicts_total: ['count==10'],
+    orderflow_checkout_success_total: ['count==15'],
+    orderflow_workflow_iterations_total: ['count==40'],
   }),
 };
 
 export function setup() {
   const accounts = manifest.customers.slice(0, 15);
+  if (accounts.length !== 15) throw new Error('Replay requires 15 customers');
   const sessions = batchSignIn(config, accounts);
   const prepared = [];
 
@@ -64,13 +84,13 @@ export function setup() {
       expectedStatuses: [200],
     });
     const quoteBody = safeJson(quoteRes);
-    if (quoteRes.status !== 200 || !quoteBody?.quoteToken) {
+    if (quoteRes.status !== 200 || !eligibleQuote(quoteBody)) {
       throw new Error(`Setup quote failed: HTTP ${quoteRes.status}`);
     }
     prepared.push({
       cookie: sessions[i].cookie,
       quoteToken: quoteBody.quoteToken,
-      idempotencyKey: createIdempotencyKey(),
+      idempotencyKey: replayKey(sha256(config.runId + ':' + i, 'hex')),
     });
   }
 
@@ -83,6 +103,7 @@ export function setup() {
 const seenCheckoutByVu = {};
 
 export function runIdempotencyReplay(data) {
+  recordStart();
   const started = Date.now();
   const vuIndex = __VU - 1;
 
@@ -103,11 +124,12 @@ export function runIdempotencyReplay(data) {
       seenCheckoutByVu[__VU] = checkoutId;
     }
     const ok = check(res, {
-      'idempotent replay returns 201': (r) => r.status === 201,
+      'idempotent replay returns 201': (r) => r.status === 201 && validCheckout(safeJson(r)),
       'idempotent replay returns identical checkoutId': () =>
         Boolean(checkoutId && checkoutId === seenCheckoutByVu[__VU]),
     });
-    if (res.status === 201 && __ITER === 0 && vuIndex < 5) {
+    if (ok) recordReplay(vuIndex % 5, checkoutId);
+    if (ok && res.status === 201 && __ITER === 0 && vuIndex < 5) {
       recordCheckoutSuccess('idempotency-replay', Date.now() - checkoutStart);
     }
     recordWorkflowOutcome(
@@ -130,9 +152,10 @@ export function runIdempotencyReplay(data) {
       expectedStatuses: [201],
     });
     const ok = check(res, {
-      'initial checkout 201': (r) => r.status === 201,
+      'initial checkout 201': (r) => r.status === 201 && validCheckout(safeJson(r)),
     });
-    if (res.status === 201) {
+    if (ok) {
+      recordReplay(vuIndex - 5, safeJson(res).id);
       recordCheckoutSuccess('idempotency-replay', Date.now() - checkoutStart);
     }
     recordWorkflowOutcome(
@@ -165,6 +188,7 @@ export function runIdempotencyReplay(data) {
 }
 
 export const handleSummary = createSummaryHandler(config, {
+  planned: 40,
   scenario: 'idempotency-replay',
   hasWarmup: false,
 });

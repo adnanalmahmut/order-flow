@@ -1,3 +1,4 @@
+import { evaluateRun } from '../lib/acceptance.mjs';
 import { spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -143,6 +144,9 @@ export async function runK6Scenario(options = {}) {
 
   const scenario = options.scenario ?? 'smoke';
   const dataset = options.dataset ?? 'smoke';
+  if (![scenario, dataset, options.runId ?? 'auto'].every(value => /^[a-z0-9][a-z0-9_.-]*$/i.test(value))) {
+    throw new Error('Invalid scenario, dataset or run ID');
+  }
   const scriptHostPath = resolve(
     REPO_ROOT,
     `infra/performance/k6/scenarios/${scenario}.js`,
@@ -171,9 +175,9 @@ export async function runK6Scenario(options = {}) {
   const runId = options.runId || `${scenario}-${stamp}`;
   const runDir = resolve(REPO_ROOT, `.perf-results/${runId}`);
   mkdirSync(runDir, { recursive: true });
-  chmodSync(resolve(REPO_ROOT, '.perf-results'), 0o777);
-  chmodSync(runDir, 0o777);
+  chmodSync(runDir, 0o700);
 
+  if (existsSync(resolve(runDir, 'k6-summary.json'))) throw new Error('Run ID already has a summary');
   const workload = {
     scenario,
     dataset,
@@ -235,6 +239,8 @@ export async function runK6Scenario(options = {}) {
     ...composeArgs,
     'run',
     '--rm',
+    '--user',
+    `${process.getuid()}:${process.getgid()}`,
     '-T',
     ...(options.noDeps ? ['--no-deps'] : []),
     '-e',
@@ -278,7 +284,7 @@ export async function runK6Scenario(options = {}) {
   const startedMs = Date.now();
   let setupCompletedAtMs = null;
   const stopStatsSampler = startContainerStatsSampler(2_000);
-  let k6Result;
+  let k6Result, containerStats;
   try {
     if (typeof options.onK6Starting === 'function') {
       options.onK6Starting();
@@ -296,9 +302,8 @@ export async function runK6Scenario(options = {}) {
       },
     );
   } finally {
-    // Always stop sampler cleanly even if k6 crashes.
+    containerStats = await stopStatsSampler();
   }
-  const containerStats = await stopStatsSampler();
   const endedMs = Date.now();
 
   let drainResult = null;
@@ -317,11 +322,22 @@ export async function runK6Scenario(options = {}) {
       ? await queryPrometheusRunSummary(startedMs, endedMs)
       : null;
 
+  const summaryPath = resolve(runDir, 'k6-summary.json');
+  const k6Summary = existsSync(summaryPath)
+    ? JSON.parse(readFileSync(summaryPath, 'utf8'))
+    : null;
+
+  const acceptance = evaluateRun(k6Summary, scenario, runId);
+  const replay = scenario === 'idempotency-replay' ? {
+    runId, manifest: JSON.parse(readFileSync(manifestHostPath, 'utf8')), metrics: k6Summary?.rawMetrics,
+  } : undefined;
+
   let invariantCheck = null;
-  if (options.verifyInvariants) {
+  if (options.verifyInvariants || replay) {
     invariantCheck = await verifyDatabaseInvariants({
       envOverrides: options.envOverrides,
       simulatorStats: postSimStats,
+      replay,
       allowOrphanedSimulatorObjects: options.allowOrphanedSimulatorObjects,
       expectedTerminals: options.expectedTerminals,
       requireDrained: options.drainBacklog === true,
@@ -329,18 +345,13 @@ export async function runK6Scenario(options = {}) {
     });
   }
 
-  const summaryPath = resolve(runDir, 'k6-summary.json');
-  const k6Summary = existsSync(summaryPath)
-    ? JSON.parse(readFileSync(summaryPath, 'utf8'))
-    : null;
-
   const passed =
-    k6Result.status === 0 &&
+    k6Result.status === 0 && acceptance.passed &&
     (drainResult === null || drainResult.drained === true) &&
     (invariantCheck === null || invariantCheck.passed === true);
   const completedCleanly =
     passed ||
-    (options.deferAcceptanceToChaosRunner === true &&
+    (options.deferAcceptanceToChaosRunner === true && k6Summary !== null &&
       (drainResult === null || drainResult.drained === true) &&
       (invariantCheck === null || invariantCheck.passed === true));
 
@@ -350,6 +361,7 @@ export async function runK6Scenario(options = {}) {
     scenario,
     exitCode: k6Result.status ?? 1,
     passed,
+    acceptance,
     startedAtMs: startedMs,
     endedAtMs: endedMs,
     setupCompletedAtMs,

@@ -77,6 +77,11 @@ export function buildSharedIterationsScenario(options) {
 export function buildThresholds(extra = {}) {
   return {
     checks: ['rate==1.0'],
+    'checks{phase:measure}': ['rate==1.0'],
+    'dropped_iterations{phase:measure}': ['count==0'],
+    'dropped_iterations{phase:warmup}': ['count>=0'],
+    orderflow_workflow_failures_total: ['count==0'],
+    orderflow_workflow_iterations_total: ['count>0'],
     orderflow_unexpected_failures_total: ['count==0'],
     ...extra,
   };

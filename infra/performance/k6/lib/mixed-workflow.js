@@ -1,16 +1,15 @@
+import { eligibleQuote, runPurchase } from './purchase.js';
 import { check } from 'k6';
 import {
   batchSignIn,
   notifySetupComplete,
   selectCustomerSlice,
 } from './auth.js';
-import { apiRequest, safeJson, simulatorControlRequest } from './http.js';
+import { validCart, validPage, apiRequest, safeJson } from './http.js';
 import {
-  recordCheckoutSuccess,
   recordWorkflowOutcome,
 } from './metrics.js';
 import {
-  createIdempotencyKey,
   createVuPrng,
   pickMultiStoreProducts,
   pickProduct,
@@ -55,7 +54,7 @@ export function executeMixedCommerceIteration(
         route: 'GET /api/v1/products',
         expectedStatuses: [200],
       });
-      const ok = check(res, { 'mixed public products 200': (r) => r.status === 200 });
+      const ok = check(res, { 'mixed public products 200': validPage });
       recordWorkflowOutcome(workflowLabel, ok ? 'browse' : 'error', Date.now() - started);
     } else if (roll < 40) {
       const product = pickProduct(manifest, slot);
@@ -77,7 +76,7 @@ export function executeMixedCommerceIteration(
           expectedStatuses: [200],
         },
       );
-      const ok = check(res, { 'mixed store search 200': (r) => r.status === 200 });
+      const ok = check(res, { 'mixed store search 200': validPage });
       recordWorkflowOutcome(workflowLabel, ok ? 'search' : 'error', Date.now() - started);
     }
     return;
@@ -97,8 +96,8 @@ export function executeMixedCommerceIteration(
         expectedStatuses: [200],
       });
       const ok =
-        check(cartRes, { 'mixed customer cart 200': (r) => r.status === 200 }) &&
-        check(ordersRes, { 'mixed customer checkouts 200': (r) => r.status === 200 });
+        check(cartRes, { 'mixed customer cart 200': validCart }) &&
+        check(ordersRes, { 'mixed customer checkouts 200': validPage });
       recordWorkflowOutcome(workflowLabel, ok ? 'auth_read' : 'error', Date.now() - started);
     } else {
       const ordRes = apiRequest(
@@ -122,8 +121,8 @@ export function executeMixedCommerceIteration(
         },
       );
       const ok =
-        check(ordRes, { 'mixed merchant orders 200': (r) => r.status === 200 }) &&
-        check(invRes, { 'mixed merchant inventory 200': (r) => r.status === 200 });
+        check(ordRes, { 'mixed merchant orders 200': validPage }) &&
+        check(invRes, { 'mixed merchant inventory 200': validPage });
       recordWorkflowOutcome(workflowLabel, ok ? 'auth_read' : 'error', Date.now() - started);
     }
     return;
@@ -138,7 +137,7 @@ export function executeMixedCommerceIteration(
       body: { quantity: 1 },
       expectedStatuses: [200],
     });
-    if (!check(putRes, { 'mixed cart put 200': (r) => r.status === 200 })) {
+    if (!check(putRes, { 'mixed cart put 200': validCart })) {
       recordWorkflowOutcome(workflowLabel, 'error', Date.now() - started);
       return;
     }
@@ -155,8 +154,8 @@ export function executeMixedCommerceIteration(
       expectedStatuses: [200],
     });
     const ok =
-      check(quoteRes, { 'mixed quote 200': (r) => r.status === 200 }) &&
-      check(clearRes, { 'mixed cart clear 200': (r) => r.status === 200 });
+      check(quoteRes, { 'mixed quote eligible': (r) => r.status === 200 && eligibleQuote(safeJson(r)) }) &&
+      check(clearRes, { 'mixed cart clear 200': validCart });
     recordWorkflowOutcome(workflowLabel, ok ? 'cart_quote' : 'error', Date.now() - started);
     return;
   }
@@ -167,77 +166,8 @@ export function executeMixedCommerceIteration(
     ? pickMultiStoreProducts(manifest, slot, 2)
     : [pickProduct(manifest, slot)];
 
-  let putsOk = true;
-  for (let i = 0; i < products.length; i += 1) {
-    const putRes = apiRequest(config, 'PUT', `/api/v1/cart/items/${products[i].id}`, {
-      route: 'PUT /api/v1/cart/items/:productId',
-      cookie: customer.cookie,
-      body: { quantity: 1 },
-      expectedStatuses: [200],
-    });
-    putsOk = putsOk && check(putRes, { 'mixed checkout cart put 200': (r) => r.status === 200 });
-  }
-  if (!putsOk) {
-    recordWorkflowOutcome(workflowLabel, 'error', Date.now() - started);
-    return;
-  }
-
-  const quoteRes = apiRequest(config, 'POST', '/api/v1/checkout/quote', {
-    route: 'POST /api/v1/checkout/quote',
-    cookie: customer.cookie,
-    body: {},
-    expectedStatuses: [200],
+  runPurchase(config, customer, products, workflowLabel, {
+    pay: roll >= 97,
+    stores: isMultiStore ? 2 : 1,
   });
-  const quoteBody = safeJson(quoteRes);
-  if (
-    !check(quoteRes, { 'mixed checkout quote 200': (r) => r.status === 200 }) ||
-    !quoteBody ||
-    !quoteBody.quoteToken
-  ) {
-    recordWorkflowOutcome(workflowLabel, 'error', Date.now() - started);
-    return;
-  }
-
-  const checkoutStart = Date.now();
-  const createRes = apiRequest(config, 'POST', '/api/v1/checkouts', {
-    route: 'POST /api/v1/checkouts',
-    cookie: customer.cookie,
-    idempotencyKey: createIdempotencyKey(),
-    body: { quoteToken: quoteBody.quoteToken },
-    expectedStatuses: [201],
-    conflictStatuses: [409],
-  });
-  const checkoutElapsed = Date.now() - checkoutStart;
-  const checkoutBody = safeJson(createRes);
-
-  let ok = check(createRes, { 'mixed checkout 201': (r) => r.status === 201 });
-
-  if (createRes.status === 201 && checkoutBody && checkoutBody.id) {
-    recordCheckoutSuccess(workflowLabel, checkoutElapsed);
-    if (roll >= 97) {
-      const payRes = apiRequest(
-        config,
-        'POST',
-        `/api/v1/checkouts/${checkoutBody.id}/payment`,
-        {
-          route: 'POST /api/v1/checkouts/:checkoutId/payment',
-          cookie: customer.cookie,
-          body: {},
-          expectedStatuses: [200, 202],
-        },
-      );
-      ok = ok && check(payRes, { 'mixed payment initiated': (r) => r.status === 200 || r.status === 202 });
-      if (payRes.status === 200 || payRes.status === 202) {
-        const capRes = simulatorControlRequest(
-          config,
-          'POST',
-          '/control/intents/capture-by-correlation',
-          { checkoutId: checkoutBody.id },
-        );
-        ok = ok && check(capRes, { 'mixed simulator capture 200': (r) => r.status === 200 });
-      }
-    }
-  }
-
-  recordWorkflowOutcome(workflowLabel, ok ? 'checkout' : 'error', Date.now() - started);
 }

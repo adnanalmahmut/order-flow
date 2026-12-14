@@ -82,6 +82,7 @@ function compactRunResult(runId, res) {
   return {
     runId,
     passed: res.report.passed,
+    acceptance: res.report.acceptance,
     exitCode: res.report.exitCode,
     throughput: res.report.k6Summary?.throughput ?? null,
     latencyMs: res.report.k6Summary?.latencyMs ?? null,
@@ -197,9 +198,9 @@ export async function runBaselineCampaign(options = {}) {
           scenario: run.scenario,
           targetRate: run.rate,
           runId,
+          ...(partial ? compactRunResult(runId, { report: partial }) : {}),
           passed: false,
           error: err.message,
-          ...(partial ? compactRunResult(runId, { report: partial }) : {}),
         });
       }
       persist();
@@ -251,9 +252,18 @@ export async function runBaselineCampaign(options = {}) {
     persist();
   }
 
+  const required = THROUGHPUT_RUNS.filter(r => shouldRun(r.key) || shouldRun(r.scenario));
+  const failures = required.filter(r => !results.throughputRuns.some(item => item.key === r.key && item.passed)).map(r => r.key);
+  const checks = {'flash-sale': results.flashSale, 'duplicate-provider-events': results.duplicateEvents, 'checkout-expiration-burst': results.expirationBurst};
+  for (const [name, result] of Object.entries(checks)) {
+    if (shouldRun(name) && (!result || result.passed === false)) failures.push(name);
+  }
+  if (options.only && [...options.only].some(name => !Object.hasOwn(checks, name) && !required.some(r => r.key === name || r.scenario === name))) failures.push('unknown workload');
+  results.acceptance = { passed: failures.length === 0, failures };
   results.finishedAt = new Date().toISOString();
   persist();
   console.log(`\nBaseline campaign summary written to ${summaryPath}`);
+  if (failures.length) throw new Error('Baseline failed: ' + failures.join(', '));
   return { campaignDir, summaryPath, results };
 }
 

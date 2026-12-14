@@ -1,3 +1,5 @@
+import { recordStart } from '../lib/metrics.js';
+import { validCheckout } from '../lib/purchase.js';
 import { check } from 'k6';
 import { SharedArray } from 'k6/data';
 import exec from 'k6/execution';
@@ -37,6 +39,7 @@ export const options = {
 };
 
 export function runFlashSale() {
+  recordStart();
   const started = Date.now();
   const idx = exec.scenario.iterationInTest;
   const entry = preparedData.customers[idx];
@@ -53,19 +56,19 @@ export function runFlashSale() {
   const body = safeJson(res);
   const ok = check(res, {
     'flash-sale checkout returned 201 or 409': (r) =>
-      r.status === 201 || r.status === 409,
+      (r.status === 201 && validCheckout(body)) || r.status === 409,
     'flash-sale 409 is insufficient stock': (r) =>
       r.status !== 409 ||
       Boolean(body && body.code === 'CHECKOUT_INSUFFICIENT_STOCK'),
   });
 
-  if (res.status === 201) {
+  if (ok && res.status === 201) {
     recordCheckoutSuccess('flash-sale', Date.now() - started);
   }
 
   recordWorkflowOutcome(
     'flash-sale',
-    res.status === 201
+    !ok ? 'error' : res.status === 201
       ? 'reserved'
       : res.status === 409
         ? 'stock_conflict'
@@ -75,6 +78,7 @@ export function runFlashSale() {
 }
 
 export const handleSummary = createSummaryHandler(config, {
+  planned: TOTAL_CUSTOMERS,
   scenario: 'flash-sale',
   hasWarmup: false,
 });

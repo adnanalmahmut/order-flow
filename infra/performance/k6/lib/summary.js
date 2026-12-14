@@ -55,7 +55,12 @@ export function createSummaryHandler(config, meta = {}) {
     const conflictsCount = metricCount(metrics, 'orderflow_business_conflicts_total');
     const unexpectedFailures = metricCount(metrics, 'orderflow_unexpected_failures_total');
     const rateLimitedCount = metricCount(metrics, 'orderflow_rate_limited_total');
-    const droppedIterations = metricCount(metrics, 'dropped_iterations');
+    const droppedIterations = metricCount(metrics, 'dropped_iterations{phase:measure}');
+    const confirmedPurchases = metricCount(metrics, 'orderflow_confirmed_purchases_total');
+    const started = metricCount(metrics, 'orderflow_workflows_started_total');
+    const planned = meta.hasWarmup
+      ? Math.round(config.rate * configuredMeasureSec / parseDurationToSeconds(config.timeUnit))
+      : meta.planned ?? null;
 
     const thresholdFailures = [];
     for (const metricName of Object.keys(metrics)) {
@@ -80,7 +85,11 @@ export function createSummaryHandler(config, meta = {}) {
           measureDurationSec > 0
             ? Number((httpCount / measureDurationSec).toFixed(3))
             : 0,
+        planned,
+        started,
         workflowIterationsTotal: workflowCount,
+        confirmedPurchases,
+        confirmedPurchasesPerSecond: measureDurationSec > 0 ? confirmedPurchases / measureDurationSec : 0,
         workflowsPerSecond:
           measureDurationSec > 0
             ? Number((workflowCount / measureDurationSec).toFixed(3))
@@ -95,10 +104,12 @@ export function createSummaryHandler(config, meta = {}) {
         http: metricTrend(metrics, 'orderflow_http_duration_ms'),
         workflow: metricTrend(metrics, 'orderflow_workflow_duration_ms'),
         checkout: metricTrend(metrics, 'orderflow_checkout_duration_ms'),
-        k6HttpReqDuration: metricTrend(metrics, 'http_req_duration'),
+        allTrafficHttp: metricTrend(metrics, 'http_req_duration'),
       },
       outcomes: {
-        checksPassRate: metricRate(metrics, 'checks'),
+        checksPassRate: metricRate(metrics, 'checks{phase:measure}'),
+        workflowFailures: metricCount(metrics, 'orderflow_workflow_failures_total'),
+        warmupDroppedIterations: metricCount(metrics, 'dropped_iterations{phase:warmup}'),
         businessConflicts: conflictsCount,
         unexpectedFailures,
         rateLimitedRequests: rateLimitedCount,
@@ -114,6 +125,7 @@ export function createSummaryHandler(config, meta = {}) {
       `Total: ${summary.durationSeconds}s | Measure window: ${summary.measureDurationSeconds}s`,
       `HTTP: ${httpCount} reqs (${summary.throughput.httpRequestsPerSecond}/s)`,
       `Workflows: ${workflowCount} iters (${summary.throughput.workflowsPerSecond}/s)`,
+      `Confirmed purchases: ${confirmedPurchases}`,
       `Successful Checkouts: ${checkoutCount} (${summary.throughput.successfulCheckoutsPerSecond}/s)`,
       `Conflicts: ${conflictsCount} | Rate-limited (429): ${rateLimitedCount} | Dropped: ${droppedIterations} | Unexpected failures: ${unexpectedFailures}`,
       `Thresholds failed: ${thresholdFailures.length}`,

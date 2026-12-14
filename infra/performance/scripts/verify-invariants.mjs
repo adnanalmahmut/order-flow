@@ -1,3 +1,4 @@
+import { verifyReplay } from '../lib/replay.mjs';
 import { fileURLToPath } from 'node:url';
 import { loadApiDependencies } from '../lib/api-deps.mjs';
 import { loadPerfEnv } from '../lib/env.mjs';
@@ -911,6 +912,8 @@ export async function evaluateInvariantsWithPool(pool, options = {}) {
       failures.push(`${key}=${value}`);
     }
   }
+
+  if (options.replay) failures.push(...await verifyReplay(pool, options.replay));
 
   let flashSummary = null;
   if (options.flashProductId) {

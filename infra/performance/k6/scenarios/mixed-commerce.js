@@ -1,3 +1,4 @@
+import { recordStart } from '../lib/metrics.js';
 import { getConfig } from '../lib/config.js';
 import {
   executeMixedCommerceIteration,
@@ -32,6 +33,7 @@ export function setup() {
 }
 
 export function runMixedCommerce(data) {
+  recordStart();
   executeMixedCommerceIteration(config, manifest, data, 'mixed-commerce');
 }
 

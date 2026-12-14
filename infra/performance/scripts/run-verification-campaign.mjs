@@ -1,3 +1,4 @@
+import { evaluateCampaign, requireAcceptance } from '../lib/acceptance.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -158,6 +159,7 @@ function compactRun(runId, res) {
   return {
     runId,
     passed: res.report.passed,
+    acceptance: res.report.acceptance,
     exitCode: res.report.exitCode,
     throughput: res.report.k6Summary?.throughput ?? null,
     latencyMs: res.report.k6Summary?.latencyMs ?? null,
@@ -181,9 +183,9 @@ async function runLoggedK6(opts) {
     const partial = existsSync(fallback) ? JSON.parse(readFileSync(fallback, 'utf8')) : null;
     return {
       runId: opts.runId,
+      ...(partial ? compactRun(opts.runId, { report: partial }) : {}),
       passed: false,
       error: err.message,
-      ...(partial ? compactRun(opts.runId, { report: partial }) : {}),
     };
   }
 }
@@ -201,12 +203,11 @@ export async function runVerificationCampaign(options = {}) {
   mkdirSync(resultsDir, { recursive: true });
   const summaryPath = resolve(resultsDir, 'verification-campaign-summary.json');
 
-  const existing =
-    options.only && existsSync(summaryPath)
-      ? JSON.parse(readFileSync(summaryPath, 'utf8'))
-      : null;
-
-  const summary = existing ?? {
+  const groups = ['smoke','sustainable','stress','spike','soak','correctness'];
+  if (options.only && (![...options.only].some(name => name !== 'soak' || !options.skipSoak) ||
+    [...options.only].some(name => !groups.includes(name)))) throw new Error('Invalid verification selection');
+  const summary = {
+    selected: groups.filter(name => (!options.only || options.only.has(name)) && (name !== 'soak' || !options.skipSoak)),
     campaignId: options.campaignId,
     startedAt: new Date().toISOString(),
     topology: DEFAULT_VERIFIED_TOPOLOGY,
@@ -464,9 +465,11 @@ export async function runVerificationCampaign(options = {}) {
     persist();
   }
 
+  summary.acceptance = evaluateCampaign(summary, options);
   summary.finishedAt = new Date().toISOString();
   persist();
   console.log(`\nVerification campaign summary written to ${summaryPath}`);
+  requireAcceptance(summary.acceptance);
   return { summaryPath, summary };
 }
 

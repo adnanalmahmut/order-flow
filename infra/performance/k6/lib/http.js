@@ -47,6 +47,15 @@ export function safeJson(res) {
   }
 }
 
+export function validPage(res) {
+  return res.status === 200 && Array.isArray(safeJson(res)?.items);
+}
+
+export function validCart(res) {
+  const cart = safeJson(res);
+  return res.status === 200 && Boolean(cart?.id) && Array.isArray(cart.stores);
+}
+
 export function parseProblemCode(res) {
   const body = safeJson(res);
   if (body && typeof body.code === 'string' && body.code.length <= 64) {
@@ -99,12 +108,10 @@ export function apiRequest(config, method, path, opts = {}) {
     timeout: opts.timeout || '15s',
   });
 
-  if (trafficClass === 'app') {
+  if (trafficClass === 'app' && !inWarmup) {
     const family = statusFamily(res.status);
-    if (!inWarmup) {
-      httpRequestsTotal.add(1, { route, status_family: family });
-      httpDurationMs.add(res.timings.duration, { route });
-    }
+    httpRequestsTotal.add(1, { route, status_family: family });
+    httpDurationMs.add(res.timings.duration, { route });
 
     if (res.status === 429) {
       rateLimitedTotal.add(1, { route });
@@ -163,7 +170,7 @@ export function simulatorControlRequest(config, method, path, body) {
     },
   );
 
-  if (res.status < 200 || res.status >= 300) {
+  if (!isWarmupPhase() && (res.status < 200 || res.status >= 300)) {
     unexpectedFailuresTotal.add(1, {
       route,
       kind: `sim_http_${res.status || 0}`,

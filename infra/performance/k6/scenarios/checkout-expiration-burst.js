@@ -1,3 +1,5 @@
+import { recordStart } from '../lib/metrics.js';
+import { eligibleQuote, validCheckout } from '../lib/purchase.js';
 import { check } from 'k6';
 import exec from 'k6/execution';
 import { batchSignIn } from '../lib/auth.js';
@@ -69,7 +71,7 @@ export function setup() {
       expectedStatuses: [200],
     });
     const quoteBody = safeJson(quoteRes);
-    if (quoteRes.status !== 200 || !quoteBody?.quoteToken) {
+    if (quoteRes.status !== 200 || !eligibleQuote(quoteBody)) {
       throw new Error(`Setup quote failed: HTTP ${quoteRes.status}`);
     }
     prepared.push({
@@ -83,6 +85,7 @@ export function setup() {
 }
 
 export function runExpirationBurst(data) {
+  recordStart();
   const started = Date.now();
   const idx = exec.scenario.iterationInTest;
   const entry = data.prepared[idx];
@@ -95,10 +98,10 @@ export function runExpirationBurst(data) {
     expectedStatuses: [201],
   });
   const ok = check(res, {
-    'expiration-burst checkout 201': (r) => r.status === 201,
+    'expiration-burst checkout 201': (r) => r.status === 201 && validCheckout(safeJson(r)),
   });
 
-  if (res.status === 201) {
+  if (ok && res.status === 201) {
     recordCheckoutSuccess('checkout-expiration-burst', Date.now() - started);
   }
   recordWorkflowOutcome(
@@ -109,6 +112,7 @@ export function runExpirationBurst(data) {
 }
 
 export const handleSummary = createSummaryHandler(config, {
+  planned: TOTAL_EXPIRATIONS,
   scenario: 'checkout-expiration-burst',
   hasWarmup: false,
 });

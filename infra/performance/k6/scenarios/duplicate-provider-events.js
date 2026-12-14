@@ -1,8 +1,9 @@
+import { recordStart } from '../lib/metrics.js';
 import { check } from 'k6';
 import { SharedArray } from 'k6/data';
 import exec from 'k6/execution';
 import { getConfig } from '../lib/config.js';
-import { apiRequest } from '../lib/http.js';
+import { apiRequest, safeJson } from '../lib/http.js';
 import { recordWorkflowOutcome } from '../lib/metrics.js';
 import {
   buildSharedIterationsScenario,
@@ -27,6 +28,7 @@ export const options = {
 };
 
 export function runDuplicateEventsBurst() {
+  recordStart();
   const started = Date.now();
   const idx = exec.scenario.iterationInTest;
   const target = preparedData.payments[idx % preparedData.payments.length];
@@ -40,12 +42,12 @@ export function runDuplicateEventsBurst() {
       cookie: preparedData.adminCookie,
       body: {},
       expectedStatuses: [202],
-      conflictStatuses: [409],
     },
   );
 
+  const body = safeJson(res);
   const ok = check(res, {
-    'admin reconcile accepted 202': (r) => r.status === 202 || r.status === 409,
+    'admin reconcile accepted 202': (r) => r.status === 202 && body?.status === 'queued' && body.paymentId === target.paymentId,
   });
 
   recordWorkflowOutcome(
@@ -56,6 +58,7 @@ export function runDuplicateEventsBurst() {
 }
 
 export const handleSummary = createSummaryHandler(config, {
+  planned: Number(__ENV.PERF_ITERATIONS || '60'),
   scenario: 'duplicate-provider-events',
   hasWarmup: false,
 });

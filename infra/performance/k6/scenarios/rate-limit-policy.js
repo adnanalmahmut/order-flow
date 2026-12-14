@@ -1,3 +1,4 @@
+import { recordStart } from '../lib/metrics.js';
 import { check } from 'k6';
 import { getConfig } from '../lib/config.js';
 import { apiRequest } from '../lib/http.js';
@@ -24,6 +25,7 @@ export const options = {
 };
 
 export function runRateLimitCheck() {
+  recordStart();
   const started = Date.now();
   let okCount = 0;
   let throttledCount = 0;
@@ -57,5 +59,6 @@ export function runRateLimitCheck() {
 }
 
 export const handleSummary = createSummaryHandler(config, {
+  planned: 1,
   scenario: 'rate-limit-policy',
 });

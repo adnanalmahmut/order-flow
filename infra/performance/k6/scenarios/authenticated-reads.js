@@ -1,7 +1,8 @@
+import { recordStart } from '../lib/metrics.js';
 import { check } from 'k6';
 import { batchSignIn } from '../lib/auth.js';
 import { getConfig } from '../lib/config.js';
-import { apiRequest, safeJson } from '../lib/http.js';
+import { validCart, validPage, apiRequest, safeJson } from '../lib/http.js';
 import { recordWorkflowOutcome } from '../lib/metrics.js';
 import {
   buildArrivalRateScenarios,
@@ -41,6 +42,7 @@ export function setup() {
 }
 
 export function runAuthenticatedReads(data) {
+  recordStart();
   const started = Date.now();
   const prng = createVuPrng(config.seed);
   const slot = prng.nextUint32();
@@ -61,8 +63,8 @@ export function runAuthenticatedReads(data) {
       expectedStatuses: [200],
     });
     const listBody = safeJson(listRes);
-    ok = check(cartRes, { 'customer cart 200': (r) => r.status === 200 }) &&
-      check(listRes, { 'customer checkouts 200': (r) => r.status === 200 });
+    ok = check(cartRes, { 'customer cart 200': validCart }) &&
+      check(listRes, { 'customer checkouts 200': validPage });
 
     if (listBody && Array.isArray(listBody.items) && listBody.items.length > 0) {
       const detailRes = apiRequest(
@@ -112,8 +114,8 @@ export function runAuthenticatedReads(data) {
     );
     ok =
       check(storeRes, { 'merchant store 200': (r) => r.status === 200 }) &&
-      check(invRes, { 'merchant inventory 200': (r) => r.status === 200 }) &&
-      check(ordRes, { 'merchant orders 200': (r) => r.status === 200 });
+      check(invRes, { 'merchant inventory 200': validPage }) &&
+      check(ordRes, { 'merchant orders 200': validPage });
   }
 
   recordWorkflowOutcome(

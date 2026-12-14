@@ -1,6 +1,7 @@
+import { recordStart } from '../lib/metrics.js';
 import { check } from 'k6';
 import { getConfig } from '../lib/config.js';
-import { apiRequest, safeJson } from '../lib/http.js';
+import { validPage, apiRequest, safeJson } from '../lib/http.js';
 import { recordWorkflowOutcome } from '../lib/metrics.js';
 import {
   buildArrivalRateScenarios,
@@ -31,6 +32,7 @@ export const options = {
 };
 
 export function runCatalogSearch() {
+  recordStart();
   const started = Date.now();
   const prng = createVuPrng(config.seed);
   const slot = prng.nextUint32();
@@ -52,7 +54,7 @@ export function runCatalogSearch() {
     );
     const body1 = safeJson(page1);
     ok = check(page1, {
-      'category page 1 200': (r) => r.status === 200,
+      'category page 1 200': validPage,
     });
     if (body1 && body1.nextCursor) {
       const page2 = apiRequest(
@@ -64,7 +66,7 @@ export function runCatalogSearch() {
           expectedStatuses: [200],
         },
       );
-      ok = ok && check(page2, { 'category page 2 200': (r) => r.status === 200 });
+      ok = ok && check(page2, { 'category page 2 200': validPage });
     }
   } else if (slot % 3 === 1) {
     // Full-text search + cursor pagination up to 3 pages
@@ -78,7 +80,7 @@ export function runCatalogSearch() {
         expectedStatuses: [200],
       });
       const body = safeJson(res);
-      ok = ok && check(res, { 'search page 200': (r) => r.status === 200 });
+      ok = ok && check(res, { 'search page 200': validPage });
       if (!body || !body.nextCursor) break;
       cursor = body.nextCursor;
     }
@@ -93,7 +95,7 @@ export function runCatalogSearch() {
         expectedStatuses: [200],
       },
     );
-    ok = check(res, { 'store search 200': (r) => r.status === 200 });
+    ok = check(res, { 'store search 200': validPage });
   }
 
   recordWorkflowOutcome(

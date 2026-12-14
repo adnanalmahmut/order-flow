@@ -168,6 +168,7 @@ function summarizeRun(res) {
   return {
     runId: res.runId,
     passed: res.report.passed,
+    acceptance: res.report.acceptance,
     exitCode: res.report.exitCode,
     throughput: res.report.k6Summary?.throughput ?? null,
     latencyMs: res.report.k6Summary?.latencyMs ?? null,
@@ -265,9 +266,9 @@ export async function runScalingMatrix(options = {}) {
           : null;
         topoRecord.workloads[w.key] = {
           runId,
+          ...(partial ? summarizeRun({ runId, report: partial }) : {}),
           passed: false,
           error: err.message,
-          ...(partial ? summarizeRun({ runId, report: partial }) : {}),
         };
       }
     }

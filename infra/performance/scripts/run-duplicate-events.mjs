@@ -15,30 +15,7 @@ import { runK6Scenario } from './run-k6.mjs';
 import { runSeed } from './seed.mjs';
 import { verifyDatabaseInvariants, waitForBacklogDrain } from './verify-invariants.mjs';
 
-function cookieFromRes(res) {
-  const list = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
-  return list.map((c) => c.split(';')[0].trim()).filter(Boolean).join('; ');
-}
-
-async function apiJson(baseUrl, origin, method, path, opts = {}) {
-  const res = await fetch(`${baseUrl}${path}`, {
-    method,
-    headers: {
-      Accept: 'application/json',
-      Origin: origin,
-      ...(opts.cookie ? { Cookie: opts.cookie } : {}),
-      ...(opts.idempotencyKey ? { 'Idempotency-Key': opts.idempotencyKey } : {}),
-      ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-  });
-  const text = await res.text();
-  return {
-    status: res.status,
-    body: text ? JSON.parse(text) : null,
-    cookie: cookieFromRes(res),
-  };
-}
+import { apiJson, capturePayment } from '../lib/campaign-http.mjs';
 
 export async function runDuplicateEventsCampaign(options = {}) {
   const env = loadPerfEnv({
@@ -134,7 +111,7 @@ export async function runDuplicateEventsCampaign(options = {}) {
       '/api/auth/sign-in/email',
       { body: { email: customer.email, password: customer.password } },
     );
-    if (login.status !== 200) throw new Error(`Customer login failed: ${login.status}`);
+    if (login.status !== 200 || !login.cookie) throw new Error(`Customer login failed: ${login.status}`);
 
     const put = await apiJson(
       env.PERF_BASE_URL,
@@ -167,34 +144,12 @@ export async function runDuplicateEventsCampaign(options = {}) {
         body: { quoteToken: quote.body.quoteToken },
       },
     );
-    if (chk.status !== 201) throw new Error(`Checkout failed: ${chk.status}`);
+    if (chk.status !== 201 || !chk.body?.id || chk.body.status !== 'pending_payment') throw new Error(`Checkout failed: ${chk.status}`);
 
-    const pay = await apiJson(
-      env.PERF_BASE_URL,
-      env.PERF_BASE_URL,
-      'POST',
-      `/api/v1/checkouts/${chk.body.id}/payment`,
-      { cookie: login.cookie, body: {} },
-    );
-    if (pay.status !== 200 && pay.status !== 202) {
-      throw new Error(`Payment initiation failed: ${pay.status}`);
-    }
-
-    const capRes = await fetch(
-      `${env.PERF_SIMULATOR_URL.replace(/\/+$/, '')}/control/intents/capture-by-correlation`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', connection: 'close' },
-        body: JSON.stringify({ checkoutId: chk.body.id }),
-      },
-    );
-    if (!capRes.ok) {
-      throw new Error(`Simulator capture failed: HTTP ${capRes.status}`);
-    }
-
+    const paymentId = await capturePayment(env, chk.body.id, login.cookie);
     createdPayments.push({
       checkoutId: chk.body.id,
-      paymentId: pay.body.payment.id,
+      paymentId,
     });
   }
 
@@ -311,7 +266,7 @@ export async function runDuplicateEventsCampaign(options = {}) {
         payments: createdPayments,
       }),
     );
-    chmodSync(prepPath, 0o644);
+    chmodSync(prepPath, 0o600);
 
     const runId =
       options.runId ||

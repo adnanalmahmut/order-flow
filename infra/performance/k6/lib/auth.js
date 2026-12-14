@@ -13,7 +13,7 @@ export function signIn(config, email, password, opts = {}) {
   });
 
   if (res.status !== 200) {
-    throw new Error(`Sign-in failed for ${email}: HTTP ${res.status} ${res.body}`);
+    throw new Error(`Sign-in failed for ${email}: HTTP ${res.status}`);
   }
 
   const cookie = extractSessionCookie(res);
@@ -22,9 +22,10 @@ export function signIn(config, email, password, opts = {}) {
   }
 
   const data = safeJson(res);
+  if (!data?.user?.id) throw new Error('Missing signed-in user');
   return {
     email,
-    userId: data && data.user ? data.user.id : null,
+    userId: data.user.id,
     cookie,
   };
 }
@@ -67,9 +68,10 @@ export function batchSignIn(config, accounts, batchSize = 8) {
         throw new Error(`Batch sign-in for ${account.email} returned no cookie`);
       }
       const data = safeJson(res);
+      if (!data?.user?.id || data.user.id !== account.userId) throw new Error('Signed-in account mismatch');
       sessions.push({
         email: account.email,
-        userId: (data && data.user ? data.user.id : null) || account.userId,
+        userId: data.user.id,
         organizationId: account.organizationId || null,
         storeId: account.storeId || null,
         cookie,
@@ -118,8 +120,4 @@ export function selectCustomerSlice(manifest, count) {
     selected.push(customers[(offset + i) % usableLength]);
   }
   return selected;
-}
-
-export function getAdminSession(config, admin, opts = {}) {
-  return getCachedSession(config, admin, opts);
 }

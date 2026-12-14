@@ -1,7 +1,9 @@
+import { recordStart } from '../lib/metrics.js';
+import { eligibleQuote } from '../lib/purchase.js';
 import { check } from 'k6';
 import { batchSignIn } from '../lib/auth.js';
 import { getConfig } from '../lib/config.js';
-import { apiRequest, safeJson } from '../lib/http.js';
+import { validCart, apiRequest, safeJson } from '../lib/http.js';
 import { recordWorkflowOutcome } from '../lib/metrics.js';
 import {
   buildArrivalRateScenarios,
@@ -36,6 +38,7 @@ export function setup() {
 }
 
 export function runCartAndQuote(data) {
+  recordStart();
   const started = Date.now();
   const prng = createVuPrng(config.seed);
   const customer = data.customerSessions[(__VU - 1) % data.customerSessions.length];
@@ -72,13 +75,13 @@ export function runCartAndQuote(data) {
   });
 
   const ok =
-    check(putRes, { 'cart put 200': (r) => r.status === 200 }) &&
-    check(readRes, { 'cart get 200': (r) => r.status === 200 }) &&
+    check(putRes, { 'cart put 200': validCart }) &&
+    check(readRes, { 'cart get 200': validCart }) &&
     check(quoteRes, {
       'quote 200': (r) => r.status === 200,
-      'quote eligible': () => Boolean(quoteBody && quoteBody.eligible && quoteBody.quoteToken),
+      'quote eligible': () => eligibleQuote(quoteBody),
     }) &&
-    check(clearRes, { 'cart clear 200': (r) => r.status === 200 });
+    check(clearRes, { 'cart clear 200': validCart });
 
   recordWorkflowOutcome(
     'cart-and-quote',

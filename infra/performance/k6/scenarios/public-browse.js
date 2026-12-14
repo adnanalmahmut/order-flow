@@ -1,6 +1,7 @@
+import { recordStart } from '../lib/metrics.js';
 import { check } from 'k6';
 import { getConfig } from '../lib/config.js';
-import { apiRequest, safeJson } from '../lib/http.js';
+import { validPage, apiRequest, safeJson } from '../lib/http.js';
 import { recordWorkflowOutcome } from '../lib/metrics.js';
 import {
   buildArrivalRateScenarios,
@@ -31,6 +32,7 @@ export const options = {
 };
 
 export function runPublicBrowse() {
+  recordStart();
   const started = Date.now();
   const prng = createVuPrng(config.seed);
   const roll = prng.nextUint32() % 100;
@@ -42,7 +44,7 @@ export function runPublicBrowse() {
       route: 'GET /api/v1/stores',
       expectedStatuses: [200],
     });
-    ok = check(res, { 'stores list 200': (r) => r.status === 200 });
+    ok = check(res, { 'stores list 200': validPage });
   } else if (roll < 35) {
     const store = pickStore(manifest, slot);
     const res = apiRequest(config, 'GET', `/api/v1/stores/${store.slug}`, {
@@ -55,7 +57,7 @@ export function runPublicBrowse() {
       route: 'GET /api/v1/categories',
       expectedStatuses: [200],
     });
-    ok = check(res, { 'categories list 200': (r) => r.status === 200 });
+    ok = check(res, { 'categories list 200': validPage });
   } else if (roll < 70) {
     const res = apiRequest(config, 'GET', '/api/v1/products?limit=20', {
       route: 'GET /api/v1/products',
@@ -63,7 +65,7 @@ export function runPublicBrowse() {
     });
     const body = safeJson(res);
     ok = check(res, {
-      'products list 200': (r) => r.status === 200,
+      'products list 200': validPage,
       'products list items': () => Boolean(body && Array.isArray(body.items)),
     });
   } else if (roll < 85) {
@@ -84,7 +86,7 @@ export function runPublicBrowse() {
         expectedStatuses: [200],
       },
     );
-    ok = check(res, { 'store products list 200': (r) => r.status === 200 });
+    ok = check(res, { 'store products list 200': validPage });
   }
 
   recordWorkflowOutcome(

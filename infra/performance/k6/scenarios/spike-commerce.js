@@ -1,3 +1,4 @@
+import { recordStart } from '../lib/metrics.js';
 import { getConfig } from '../lib/config.js';
 import {
   executeMixedCommerceIteration,
@@ -40,10 +41,12 @@ export function setup() {
 }
 
 export function runSpikeCommerce(data) {
+  recordStart();
   executeMixedCommerceIteration(config, manifest, data, 'spike-commerce');
 }
 
 export const handleSummary = createSummaryHandler(config, {
+  planned: 55 * baseRate + 40 * peakRate,
   scenario: 'spike-commerce',
   hasWarmup: false,
 });
