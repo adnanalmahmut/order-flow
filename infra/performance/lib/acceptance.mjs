@@ -88,6 +88,31 @@ export function evaluateRun(summary, scenario, runId) {
   return { passed: failures.length === 0, failures };
 }
 
+const writeScenarios = new Set([
+  'mixed-commerce',
+  'single-store-checkout',
+  'spike-commerce',
+]);
+
+export function overloadExecuted(
+  run,
+  write = writeScenarios.has(run?.scenario),
+) {
+  const t = run?.throughput;
+  if (!run || run.error || !t) return false;
+  const executed =
+    Number.isSafeInteger(t.httpRequestsTotal) &&
+    t.httpRequestsTotal > 0 &&
+    Number.isSafeInteger(t.started) &&
+    t.started > 0 &&
+    Number.isSafeInteger(t.workflowIterationsTotal) &&
+    t.workflowIterationsTotal > 0 &&
+    t.workflowIterationsTotal <= t.started;
+  if (!executed) return false;
+  if (!write) return run.invariantsPassed !== false;
+  return run.drainResult?.drained === true && run.invariantsPassed === true;
+}
+
 export function evaluateCampaign(summary, options) {
   const selected = (name) => !options.only || options.only.has(name);
   const failures = [];
@@ -143,25 +168,19 @@ export function evaluateCampaign(summary, options) {
         exp.latenessSeconds.p95_sec <= 30,
     );
   }
-  // Overload is exploratory. Missing evidence, broken invariants and failed recovery still fail the campaign.
-  if (selected('stress'))
+  // Overload is exploratory: latency budgets and thresholds may fail, but the run must have executed real
+  // traffic, and write scenarios must drain and keep invariants. Missing or empty evidence fails.
+  if (selected('stress')) {
+    const runs = Array.isArray(summary.stressBreakpoint)
+      ? summary.stressBreakpoint
+      : [];
     check(
       'stress evidence',
-      summary.stressBreakpoint?.length === 6 &&
-        summary.stressBreakpoint.every(
-          (r) =>
-            r.throughput &&
-            r.invariantsPassed !== false &&
-            r.drainResult?.drained !== false,
-        ),
+      runs.length === 6 && runs.every((r) => overloadExecuted(r)),
     );
+  }
   if (selected('spike'))
-    check(
-      'spike recovery',
-      summary.spike?.throughput &&
-        summary.spike.drainResult?.drained &&
-        summary.spike.invariantsPassed,
-    );
+    check('spike recovery', overloadExecuted(summary.spike, true));
   return { passed: failures.length === 0, failures };
 }
 

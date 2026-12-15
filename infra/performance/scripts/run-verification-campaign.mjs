@@ -177,11 +177,12 @@ function compactRun(runId, res) {
 async function runLoggedK6(opts) {
   try {
     const res = await runK6Scenario(opts);
-    return compactRun(res.runId, res);
+    return { scenario: opts.scenario, ...compactRun(res.runId, res) };
   } catch (err) {
     const fallback = resolve(REPO_ROOT, `.perf-results/${opts.runId}/report.json`);
     const partial = existsSync(fallback) ? JSON.parse(readFileSync(fallback, 'utf8')) : null;
     return {
+      scenario: opts.scenario,
       runId: opts.runId,
       ...(partial ? compactRun(opts.runId, { report: partial }) : {}),
       passed: false,
