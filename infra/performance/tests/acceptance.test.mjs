@@ -86,16 +86,82 @@ test('mandatory failure exits nonzero and exploratory overload still needs recov
   ]);
   assert.equal(r.status, 1);
   assert.match(r.stderr.toString(), /Required checks failed/);
-  const spike = {
+});
+function overloadRun(scenario) {
+  return {
+    scenario,
+    runId: 'test__' + scenario,
     passed: false,
-    throughput: {},
+    throughput: {
+      httpRequestsTotal: 500,
+      started: 100,
+      workflowIterationsTotal: 98,
+    },
     drainResult: { drained: true },
     invariantsPassed: true,
   };
+}
+const empties = [
+  (r) => (r.throughput = {}),
+  (r) => (r.throughput = null),
+  (r) => (r.throughput.httpRequestsTotal = 0),
+  (r) => (r.throughput.started = 0),
+  (r) => (r.throughput.workflowIterationsTotal = 0),
+  (r) => (r.throughput.workflowIterationsTotal = 101),
+  (r) => (r.error = 'k6 crashed'),
+];
+test('spike acceptance requires executed traffic, drain and invariants', () => {
   const options = { only: new Set(['spike']) };
-  assert.ok(evaluateCampaign({ spike }, options).passed);
-  spike.drainResult.drained = false;
-  assert.equal(evaluateCampaign({ spike }, options).passed, false);
+  const accepts = (spike) => evaluateCampaign({ spike }, options).passed;
+  assert.ok(accepts(overloadRun('spike-commerce')));
+  assert.equal(accepts(null), false);
+  for (const mutate of [
+    ...empties,
+    (r) => (r.drainResult.drained = false),
+    (r) => (r.drainResult = null),
+    (r) => (r.invariantsPassed = false),
+    (r) => (r.invariantsPassed = null),
+  ]) {
+    const spike = overloadRun('spike-commerce');
+    mutate(spike);
+    assert.equal(accepts(spike), false);
+  }
+});
+test('stress acceptance requires six executed runs and write-path recovery', () => {
+  const options = { only: new Set(['stress']) };
+  const runs = () =>
+    ['public-browse', 'public-browse', 'mixed-commerce', 'mixed-commerce']
+      .concat(['single-store-checkout', 'single-store-checkout'])
+      .map(overloadRun)
+      .map((r) =>
+        r.scenario === 'public-browse'
+          ? { ...r, drainResult: null, invariantsPassed: null }
+          : r,
+      );
+  const accepts = (stressBreakpoint) =>
+    evaluateCampaign({ stressBreakpoint }, options).passed;
+  assert.ok(accepts(runs()));
+  assert.equal(accepts([]), false);
+  assert.equal(accepts(runs().slice(1)), false);
+  for (const index of [0, 2, 5]) {
+    for (const mutate of empties) {
+      const all = runs();
+      mutate(all[index]);
+      assert.equal(accepts(all), false);
+    }
+  }
+  for (const mutate of [
+    (r) => (r.drainResult = null),
+    (r) => (r.invariantsPassed = null),
+    (r) => (r.invariantsPassed = false),
+  ]) {
+    const all = runs();
+    mutate(all[3]);
+    assert.equal(accepts(all), false);
+  }
+  const browseBroken = runs();
+  browseBroken[0].invariantsPassed = false;
+  assert.equal(accepts(browseBroken), false);
 });
 test('two VUs returning different IDs fail even with one persistent row per case', async () => {
   const id = '10000000-0000-4000-8000-000000000001';

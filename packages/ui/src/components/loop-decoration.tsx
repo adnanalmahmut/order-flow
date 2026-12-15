@@ -1,7 +1,6 @@
 import { cn } from '../lib/utils';
 
-// KAF ui/LoopDecoration.tsx: the brand's looping ribbon, drawn in on load.
-// Decorative only; callers place it for this LTR layout.
+// Decorative looping ribbon, drawn in on load for this LTR layout.
 const HERO_PATH =
   'M20 -20C170 40 340 195 338 325C330 470 140 545 112 434C75 310 315 188 435 320C495 385 520 490 545 720';
 const DEFAULT_PATH =

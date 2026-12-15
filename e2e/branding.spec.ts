@@ -28,7 +28,7 @@ async function expectSignInModal(page: Page) {
   await page.getByRole('button', { name: 'Sign in' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Sign in' });
   await expectLogo(dialog.locator('img[data-slot="logo"]'));
-  // KAF proportions: an XL dialog with a narrow content column.
+  // Dialog proportions: an XL dialog with a narrow content column.
   const box = (await dialog.boundingBox())!;
   expect(box.width).toBeGreaterThan(600);
   await expectNoAxeViolations(page);

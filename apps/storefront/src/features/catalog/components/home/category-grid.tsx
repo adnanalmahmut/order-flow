@@ -23,7 +23,7 @@ function iconFor(name: string): LucideIcon {
   return ICONS.find(([pattern]) => pattern.test(name))?.[1] ?? Tag;
 }
 
-/** KAF ServiceGridBlock: an introduction beside a grid of category cards. */
+/** Category showcase grid: introduction beside category cards. */
 export function CategoryGrid({ categories }: { categories: CategoryDto[] }) {
   if (categories.length === 0) return null;
   return (

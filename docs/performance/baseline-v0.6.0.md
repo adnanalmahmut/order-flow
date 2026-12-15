@@ -1,12 +1,14 @@
 # OrderFlow Baseline Benchmark Report — `v0.6.0-observability`
 
-Measured against compiled container build `orderflow-perf-runtime:v0.6.0-observability` (Git tag `v0.6.0-observability`, commit `d7d522b5c18471b016415f8f2ce4e06e52533610`) using the k6 harness under isolated Docker Compose execution (`campaignId=baseline-v060`).
+> **Historical measurement:** These results were captured against `v0.6.0-observability` before later query, checkout, and payment refactoring, and are kept as historical baseline evidence rather than measurements of the current `main` revision.
+
+Measured against compiled container build `orderflow-perf-runtime:v0.6.0-observability` (Git tag `v0.6.0-observability`) using the k6 harness under isolated Docker Compose execution (`campaignId=baseline-v060`).
 
 ## 1. Environment & Topology Under Test
 
 | Parameter | Value |
 | --- | --- |
-| Host Hardware / OS | Intel Core Ultra 7 155H, 4 vCPUs, 9.7 GiB RAM, WSL2 Linux `6.18.58.1` (`x64`) |
+| Host Allocation / OS | 4 vCPUs, Linux (`x64`), Docker Compose |
 | Runtimes & Versions | Node `v26.13.1`, PostgreSQL `17.11`, Redis `8.10.1`, k6 `v1.0.0` (`grafana/k6:1.0.0`), Nginx `1.27-alpine` |
 | Topology & Limits | 1 `perf-api` (`1.0` CPU, `512m`, `DB_POOL_MAX=10`), 1 `perf-worker` (`0.5` CPU, `512m`, `DB_POOL_MAX=5`, `QUEUE_CONCURRENCY=5`), 1 `perf-postgres` (`1.0` CPU, `1g`, `max_connections=100`), 1 `perf-redis` (`0.25` CPU, `256m`), 1 `perf-lb` (`0.25` CPU, `128m`), 1 `perf-payment-sim` (`0.25` CPU, `256m`), `perf-k6` (`1.0` CPU, `512m`) |
 | Worker & Pool Intervals | `DB_POOL_CONNECTION_TIMEOUT_MS=2000`, `OUTBOX_RELAY_INTERVAL_MS=500` (batch 50), `PAYMENTS_RECONCILIATION_INTERVAL_MS=2000` (batch 25), `CHECKOUT_SWEEP_INTERVAL_MS=5000`, `CHECKOUT_RESERVATION_TTL_MINUTES=15` |
@@ -94,7 +96,7 @@ All clean write runs recorded `dbRetriesIncrease = 0` and outbox dispatch `p95 =
 4. **Cold-start JIT / warmup variance:**
    - The first cold runs (`public-browse-25-r1`: 11 dropped, `apiEventLoopP99=100.3ms`; `public-browse-50-r1`: 21 dropped, `http p95=162.14ms`) incurred V8/PostgreSQL buffer warmup overhead; once warm, `public-browse-50-r2/r3` and `100-r1/r2/r3` achieved `0` dropped iterations and `p95` between `10.64ms` and `30.43ms`.
 
-## 6. Honest Measurement Limitations & SLO Misses
+## 6. Measurement Scope & SLO Misses
 
 - **Shared 4-vCPU host:** All infrastructure containers, k6 load generator (`perf-k6` up to `26.01%` CPU at 200 req/s), and the LGTM observability stack shared 4 host vCPUs. Generator CPU saturation was not hit (`perf-k6` stayed <= `26%` of its `1.0` vCPU limit), cleanly isolating API/DB limits as application bottlenecks.
 - **Measured SLO misses on `v0.6.0-observability` (`1 API + 1 Worker`):**

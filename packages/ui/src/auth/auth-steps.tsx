@@ -36,7 +36,7 @@ function signIn(step: AuthStepProps, description: string): AuthStep {
   };
 }
 
-/** Each view's heading, body and footer actions (KAF AuthModalBlock AUTH_STEPS). */
+/** Each view's heading, body and footer actions for the authentication modal. */
 export const AUTH_STEPS: Record<AuthView, (step: AuthStepProps) => AuthStep> = {
   'sign-in': (step) =>
     signIn(step, step.reason ?? 'Enter your email and password to continue.'),

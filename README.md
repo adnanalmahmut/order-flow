@@ -2,13 +2,13 @@
 
 OrderFlow is a multi-store e-commerce backend with three client applications for trying the full flow. Customers can browse active stores, build one cart across multiple stores, create an atomic checkout, and pay with card flows handled asynchronously by a background worker.
 
-I built OrderFlow using AI coding agents, including backend implementation, load tests, and client applications. My focus was on keeping orders, stock, and payments consistent when users compete for limited stock, retry requests, or receive late payment confirmations.
+OrderFlow focuses on keeping orders, stock, and payments consistent when users compete for limited stock, retry requests, or receive late payment confirmations.
 
 ## Main Features
 
 - **Merchant onboarding and stores:** Merchants apply to sell, and platform admins review applications. Approval creates a draft store, an organization, and owner access in one database transaction.
 - **Catalog and stock:** Merchants manage store profiles, products, and stock adjustments with an immutable movement ledger.
-- **Multi-store cart and checkout:** One customer cart holds items from different stores. Checkout validates a server-signed quote, splits orders by store, and supports `Idempotency-Key` replays.
+- **Multi-store cart and checkout:** One customer cart holds items from different stores. Checkout validates a SHA-256 quote fingerprint, splits orders by store, and supports `Idempotency-Key` replays.
 - **Stock reservations:** Creating a checkout places holds on stock in deterministic `product_id` order. Confirmed payments consume holds, and cancelled or expired checkouts release them.
 - **Payments:** Supports `disabled`, `simulated` (development/test), and `stripe_test` modes with signed webhooks, compensating full refunds for late captures, and admin verification.
 - **Background worker:** A separate worker process handles BullMQ queues, PostgreSQL outbox/inbox delivery, checkout expiration sweeps, and payment reconciliation.
@@ -16,7 +16,7 @@ I built OrderFlow using AI coding agents, including backend implementation, load
 
 ## Architecture
 
-I used a modular monolith because orders, stock, and payments share the same PostgreSQL database. Keeping them in one database makes it simpler to enforce business rules in a single transaction, while module boundaries keep domain internals separate.
+OrderFlow uses a modular monolith because orders, stock, and payments share the same PostgreSQL database. Keeping them in one database makes it simpler to enforce business rules in a single transaction, while module boundaries keep domain internals separate.
 
 ```text
   Clients (Storefront / Merchant / Admin / API callers)
@@ -46,7 +46,7 @@ Key design rules and the tests that verify them:
 ## How Checkout and Inventory Work
 
 1. A customer adds products from one or more stores to their cart and calls `POST /api/v1/checkout/quote`.
-2. The API checks customer eligibility, reads live stock, calculates USD totals, and returns a signed `quoteToken`.
+2. The API checks customer eligibility, reads live stock, calculates USD totals, and returns a SHA-256 `quoteToken` fingerprint.
 3. On `POST /api/v1/checkouts`, the API locks the cart, checks `Idempotency-Key`, locks stores, products, and inventory rows in ID order, verifies the quote, creates the pending checkout, and holds stock in `inventory_reservations`.
 4. The checkout receives a reservation deadline. If the customer pays in time, the holds move to `consumed`. If the customer cancels or the deadline passes, the holds move to `released` and the stock becomes available again.
 
@@ -109,8 +109,6 @@ pnpm perf:test
 
 Isolated load tests (`infra/performance/`) require `ORDERFLOW_PERF_ENV=isolated` (and `ORDERFLOW_PERF_ALLOW_DESTRUCTIVE=true` for reset/seed scripts) so benchmarks never target development or production databases. See [docs/performance/README.md](./docs/performance/README.md) for workload profiles and benchmark commands.
 
-Working with AI coding agents also required verifying the test tools themselves. When I reviewed the k6 purchase and replay scripts with an agent, we found that an HTTP `202` pending payment, missing response IDs, or per-VU replay checks could leave a test passing without proving the checkout confirmed or matched across virtual users. I separated checkout creation from confirmed purchases, added cross-VU idempotency checks and negative harness tests (`pnpm perf:test`), and re-verified the flows against an isolated local stack.
-
 ## Client Applications
 
 Three Next.js applications let you try the full user flow in a browser: Storefront (`@app/storefront`), Merchant Dashboard (`@app/merchant`), and Platform Admin (`@app/admin`). Each app runs on its own local HTTPS host behind Caddy (`:8443`) so session cookies remain host-only and proxies forward requests to `/api/*` on the same origin.
@@ -136,10 +134,10 @@ Seeded demo accounts (password `OrderFlow-Demo-2026`):
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Layer rules, database ownership, and request lifecycle
 - [AGENTS.md](./AGENTS.md) — Engineering and security constraints
 - [docs/development-guide.md](./docs/development-guide.md) — Local workflows, module rules, and worker/demo setup
-- [docs/performance/README.md](./docs/performance/README.md) — k6 workloads, profiling, and scaling reports
+- [docs/performance/README.md](./docs/performance/README.md) — k6 workloads and historical profiling/scaling reports
 - [docs/observability/overview.md](./docs/observability/overview.md) — OpenTelemetry traces, metrics, alerts, and runbooks
 - [docs/reliability/chaos-verification-report.md](./docs/reliability/chaos-verification-report.md) — Fault injection and recovery verification
 - [docs/production/deployment.md](./docs/production/deployment.md) — Container release, deployment controller, and rollback guide
 - [docs/frontend/design-system.md](./docs/frontend/design-system.md) — Shared UI tokens, components, and accessibility checks
-- [docs/frontend/capability-gaps.md](./docs/frontend/capability-gaps.md) — Capabilities intentionally omitted from the client apps
+- [docs/frontend/capability-gaps.md](./docs/frontend/capability-gaps.md) — Capabilities not exposed in the client apps
 - [docs/adr/](./docs/adr/) — Architecture Decision Records

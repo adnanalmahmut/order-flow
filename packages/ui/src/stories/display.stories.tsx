@@ -73,7 +73,7 @@ function Display() {
           <CardHeader>
             <CardTitle>Tinted card</CardTitle>
             <CardDescription>
-              KAF's borderless pale card, used in the storefront.
+              Borderless pale card, used in the storefront.
             </CardDescription>
           </CardHeader>
         </Card>

@@ -8,7 +8,7 @@ import { Ticker } from '../components/ticker';
 import { PageBand } from '../layout/page-band';
 
 const meta: Meta = {
-  title: 'Brand/KAF storefront',
+  title: 'Brand/Storefront',
   parameters: { layout: 'fullscreen' },
 };
 export default meta;

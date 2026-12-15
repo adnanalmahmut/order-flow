@@ -19,7 +19,7 @@ import { usePayment, useStartPayment } from '../api/order-queries';
 
 /**
  * Payment for an order awaiting payment. Which provider runs is the API's
- * configuration: disabled (explained, never faked), the simulated sandbox
+ * configuration: disabled, the simulated sandbox
  * (confirmed asynchronously by the provider) or Stripe test mode.
  */
 export function PaymentPanel({ order }: { order: CustomerCheckoutDto }) {

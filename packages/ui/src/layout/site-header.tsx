@@ -26,10 +26,10 @@ export interface SiteHeaderProps {
 const SCROLL_THRESHOLD = 24;
 
 /**
- * KAF blocks/Header.tsx: transparent over the page's hero band at the top,
- * then a floating glass bar once the page scrolls. The slot keeps its height
- * so content never jumps. The mobile menu is a Sheet, which adds the focus
- * trap, Escape handling and focus return KAF's dropdown lacked.
+ * Site header: transparent over the page's hero band at the top, then a
+ * floating glass bar once the page scrolls. The slot keeps its height so
+ * content never jumps. The mobile menu uses a Sheet with focus trap, Escape
+ * handling and focus return.
  */
 export function SiteHeader({
   brand,
@@ -121,8 +121,8 @@ export interface SiteFooterColumn {
 }
 
 /**
- * KAF blocks/Footer.tsx: the logo and a short description, link columns, and
- * a bottom bar for the copyright line.
+ * Site footer: the logo and a short description, link columns, and a bottom
+ * bar for the copyright line.
  */
 export function SiteFooter({
   brand,

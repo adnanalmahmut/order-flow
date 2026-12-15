@@ -8,7 +8,7 @@ export interface TickerItem {
 }
 
 /**
- * KAF TickerBlock: a blue band with yellow edges whose items scroll slowly.
+ * Scrolling announcement band with yellow accent borders. The first item set
  * The first set is read once by assistive technology; the repeats are hidden.
  * Motion pauses on hover and focus, and stops with reduced motion.
  */

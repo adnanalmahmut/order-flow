@@ -5,7 +5,7 @@ import { cn } from '../lib/utils';
 import { Container } from './container';
 
 /**
- * KAF hero band for an inner page: the soft blue wash and loop decoration,
+ * Hero band for an inner page: the soft blue wash and loop decoration,
  * reaching up under the transparent site header, with the page's heading.
  */
 export function PageBand({

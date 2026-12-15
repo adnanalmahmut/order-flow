@@ -1,120 +1,51 @@
 # Design System
 
-`packages/ui` is the OrderFlow design system, adapted from the KAF design system. Storybook:
-`pnpm --filter @repo/ui storybook` (port 6006).
+`packages/ui` (`@repo/ui`) is the shared OrderFlow design system. Storybook: `pnpm --filter @repo/ui storybook` (port 6006).
 
 ## Foundations
 
-- **Tokens** (`src/styles/tokens.css`): layer 1 is the KAF palette (`--kaf-*`);
-  layer 2 is the semantic layer every component uses (`--background`,
-  `--primary`, `--muted-foreground`, status tokens, ...). Light and dark themes
-  switch by a class on `<html>` (next-themes, as in KAF).
-- **Accessibility corrections** (checked by `src/styles/tokens.test.ts`, 138
-  pairs at WCAG 2.2 AA in both themes):
-  - muted text `#7d8798` (3.6:1) → `#566173` (≥5.6:1 on every surface);
-    subtle text `#8e99a9` (2.9:1) → `#5f6b7d`;
-  - KAF's old muted gray is kept only for control borders (≥3:1);
-  - dark mode gets its own primary for text and links, `#6aa3ff` (7.4:1 on
-    navy), instead of the unchanged `#0047ba` (2.3:1 on navy); filled buttons
-    keep KAF's `#0047ba` in both themes through `--primary-fill` (white label
-    8.6:1);
-  - field borders keep the 3:1 `--input` gray (KAF's `border-subtle` is too
-    faint to identify a control); fields use KAF's muted fill;
-  - one global focus indicator (2px ring color, 2px offset) replaces the
-    focus ring KAF's buttons removed.
-- **Brand:** KAF blue `#0047ba` is the primary color and the KAF yellow
-  `#fff35d` the accent (`--highlight`). Calls to action use KAF's concentric
-  pill (`<Button arrow>`): the `brand` variant is blue with a yellow label and
-  yellow arrow capsule, `yellow` is the inverse for blue panels, and `outline`
-  carries the yellow capsule on a transparent pill. The capsule widens behind
-  the label on hover and keyboard focus (`.btn-cta` in `globals.css`).
-- **Logo:** the OrderFlow wordmark from KAF (`public/assets/logo.png`, 631x250)
-  is kept once, in `packages/ui/assets/logo.png`.
-  `scripts/sync-brand-assets.mjs` copies it into each application's
-  `public/brand/` before `dev` and `build` (the copies are ignored by git), and
-  Storybook serves the same folder. `components/logo` renders it at KAF's
-  widths (`sm` 64 px, `md` 72/84 px, `lg` 96/112 px) with intrinsic width and
-  height, and inverts it to white in dark mode or on blue (`variant="white"`).
-  It renders no link, so the package stays independent of Next.js; each
-  application's `Brand` wraps it in its router link.
-- **Storefront surfaces** (KAF `tokens.css`): `--surface-glass` for the
-  floating header, `--hero-top`, `--hero-bottom` and `--hero-glow` for hero
-  bands, `--loop-*` for loop decorations, `--on-brand` and `--on-brand-muted`
-  for text on the brand blue (KAF's dimmer on-blue tints fail AA for small
-  text).
-- **Status tokens:** success, warning, danger, info (text and surface),
-  selected, disabled (opacity), each AA-checked.
-- **Typography:** Geist Sans and Geist Mono (SIL OFL 1.1) replace KAF's
-  Arabic-first Thmanyah families. KAF's fluid heading scale
-  is kept and re-tuned for Latin text (`text-h1`, `text-h2`, `text-h3`,
-  `text-body`, `text-2xs`); Tailwind's default `xs`-`4xl` remain for
-  interface text.
-- **Radii, shadows, motion, spacing, layout:** KAF values (6/10/16/20/24 px
-  radii and pill; glass, dropdown, floating and modal shadows; smooth easing;
-  75rem content and 45rem reading widths; fluid gutters and section rhythm).
-- **Direction:** English and LTR only; logical utilities everywhere, enforced
-  by `pnpm frontend:direction`.
+- **Tokens** (`src/styles/tokens.css`): Layer 1 defines the base palette (`--palette-*`); Layer 2 is the semantic layer every component consumes (`--background`, `--primary`, `--muted-foreground`, status tokens, and surface tokens). Light and dark themes switch via a class on `<html>` (`next-themes`).
+- **Accessibility corrections** (verified by `src/styles/tokens.test.ts` across 138 pairs at WCAG 2.2 AA in both themes):
+  - muted text `#566173` (at least 5.6:1 on every light surface) and subtle text `#5f6b7d`, while `#7d8798` is reserved strictly for >=3:1 control borders;
+  - dark mode uses `#6aa3ff` (`--primary`) for text and links on navy surfaces (7.4:1 contrast), while filled buttons retain `#0047ba` (`--primary-fill`) with white labels (8.6:1 contrast) in both themes;
+  - field borders use the 3:1 `--input` border token on muted inputs;
+  - one global 2px focus indicator with 2px offset (`:focus-visible`) applies consistently to every interactive element.
+- **Brand:** OrderFlow primary blue `#0047ba` and yellow accent `#fff35d` (`--highlight`). Primary calls to action use `<Button arrow>` with concentric pill styling (`brand` blue with yellow label and arrow capsule, `yellow` inverse for blue panels, and `outline` with transparent pill and yellow capsule), widening behind the label on hover and keyboard focus (`.btn-cta` in `globals.css`).
+- **Logo:** `packages/ui/assets/logo.png` (`631x250`) is stored once in the repository. `scripts/sync-brand-assets.mjs` copies it into each application's `public/brand/` before `dev` and `build` (copies are gitignored), and Storybook serves the same directory. `components/logo` renders it at fixed widths (`sm` 64 px, `md` 72/84 px, `lg` 96/112 px) with intrinsic dimensions and white inversion in dark mode or on blue surfaces (`variant="white"`). It renders no link so `@repo/ui` stays independent of Next.js; each app's `Brand` wraps it in a router link.
+- **Storefront surfaces:** `--surface-glass` for the floating scrolled header, `--hero-top`, `--hero-bottom`, and `--hero-glow` for hero bands, `--loop-*` for background loop decorations, and `--on-brand` / `--on-brand-muted` for high-contrast text on brand blue.
+- **Status tokens:** success, warning, danger, info (text and surface), selected, and disabled (opacity), all AA-checked.
+- **Typography:** Geist Sans and Geist Mono (`@fontsource-variable/geist`, `@fontsource-variable/geist-mono`) with fluid heading scale utilities (`text-h1`, `text-h2`, `text-h3`, `text-body`, `text-2xs`) alongside Tailwind defaults (`xs`–`4xl`).
+- **Radii, shadows, motion, spacing, layout:** 6/10/16/20/24 px radii and pill controls; glass, dropdown, floating, and modal shadows; smooth cubic-bezier transitions with reduced-motion support; `75rem` content and `45rem` reading widths with fluid gutters and section rhythm.
+- **Direction:** English and LTR only; logical utilities everywhere, enforced by `pnpm frontend:direction`.
 
-## Component reuse and adaptation matrix
+## Component Inventory
 
-| KAF source | Decision | OrderFlow component | Reason |
-|---|---|---|---|
-| `styles/tokens.css` + `globals.css` `@theme inline` | Adapted | `styles/tokens.css`, `styles/globals.css` | Same two-layer pattern; standard shadcn names; AA corrections; status tokens added; clashing aliases (`--muted` as text, `--card` as surface) and global `p`/`h1`-`h3` styles dropped |
-| `fonts.css` (Thmanyah) | Replaced | Geist via Fontsource | Thmanyah is Arabic-first |
-| `providers/ThemeProvider` | Reused | `theme/theme-provider` | Same next-themes setup; adds the Tooltip provider |
-| `ui/ModeToggle` | Adapted | `theme/theme-toggle` | English labels and a System option, in a menu |
-| `ui/Button` + `globals.css` `.btn` | Adapted | `components/button` | Kept the KAF pill shape, bold labels and variants; the concentric arrow call to action is `arrow` with `brand`, `yellow` or `outline`; restored the focus ring; added `pending`; links via `asChild` instead of importing `next/link` |
-| `ui/Badge` | Adapted | `components/badge` | Kept pill badges; tones mapped to status tokens |
-| `ui/Card` | Adapted | `components/card` | Kept 16px panels and the borderless tinted card; added action and footer slots; title defaults to `h2` for heading order |
-| `ui/Dialog` | Adapted | `components/dialog` | Kept mobile bottom docking and desktop centering; logical close position, English label, animations, focus return for controlled dialogs |
-| `blocks/ModalBlock` | Adapted | `components/modal-block` | Kept sizes, KAF's viewport heights, scrollable body, footer layouts and sheet-on-mobile; a header without a title is KAF's Back/Close row; the visible title and description are the accessible name and description (`ModalBlockTitle`, `ModalBlockDescription` when they sit in the body) |
-| `ui/Tabs` (Base UI) | Adapted | `components/tabs` | Kept pill and line variants on Radix, so one headless library is used |
-| `ui/Accordion` | Adapted | `components/accordion` | Chevron indicator, start-aligned text |
-| `layout/Container`, `Section`, `ResponsiveGrid` | Adapted | `layout/container` | Same widths, gutters, rhythm and grid presets as utilities instead of global classes |
-| `blocks/Header` | Adapted | `layout/site-header` | Transparent over the hero band, then KAF's floating glass bar after 24 px of scroll; centered navigation; mobile menu is a Sheet with focus management |
-| `blocks/Footer` | Adapted | `layout/site-header` (`SiteFooter`) | KAF's four-column grid (logo and description, link columns) and bottom bar; OrderFlow links |
-| `blocks/HeroBlock`, `TickerBlock` | Adapted | `layout/page-band`, `components/ticker`, storefront `home-hero` | Hero band reaching under the header, loop decorations, eyebrow, heading and CTA pair; the art is real catalog products; the ticker lists capabilities the product has, pauses on hover and focus, and stops with reduced motion |
-| `blocks/ServiceGridBlock`, `BenefitsBlock`, `OfferBlock`, `FaqBlock` | Adapted | storefront `category-grid`, `benefits`, `merchant-offer`, `home-faq` | KAF composition and proportions with commerce content: categories from the API, shopping benefits, the merchant invitation and FAQ answers that describe current behavior |
-| `ui/Logo` | Reused | `components/logo` | Same asset, widths and dark-mode inversion; no link inside |
-| `ui/LoopDecoration`, `ui/Eyebrow` | Reused | `components/loop-decoration`, `components/eyebrow` | Same paths and draw-in animation; eyebrow pill with a Lucide icon |
-| `providers/SiteProvider` | Replaced | `components/toaster` and app layouts | Global notice-modal state replaced by toasts and route layouts |
-| `blocks/AuthModalBlock` | Adapted | `auth/` (`AuthModal`) | KAF's layout reproduced: XL width, viewport height, Back at the start and Close at the end, a 28rem column led by the logo with heading and description, filled fields, the link row under the password, and a full-width action (an outline Back beside it on form steps). KAF's mock logic, OTP and magic-link steps are not used; the steps are OrderFlow's Better Auth flows |
-| `ui/Icon` (custom paths) | Replaced | Lucide | The arrow path is RTL-oriented; Lucide covers every icon |
-| `cn` package | Replaced | `lib/utils` (`clsx` + `tailwind-merge`) | Conventional, no Node 22 requirement |
-| `StoreBadges`, `DownloadBannerBlock`, `ComparisonBlock`, `CoverageBlock`, `StepsBlock`, `ExtrasBlock`, `AboutBlock`, blog blocks, `data/`, photographic assets | Not used | — | Home-cleaning and app-download content with no OrderFlow equivalent |
-| — | New | `input`, `label`, `select`, `checkbox`, `radio-group`, `switch`, `form` | Forms are absent from KAF; styled with KAF control radius and tokens |
-| — | New | `alert-dialog`, `confirm-dialog`, `sheet`, `dropdown-menu` (non-modal), `popover` (named), `tooltip` | Overlays the dashboards need |
-| — | New | `table`, `data-table`, `cursor-pager`, `search-input`, `states`, `page-header`, `breadcrumb`, `money-text`, `date-time`, `copy-button`, `avatar`, `skeleton`, `separator`, `spinner` | Data display for cursor-paged API results; dates in UTC to avoid hydration mismatches |
-| — | New | `layout/app-shell` | Shared Merchant and Admin frame: sidebar, top bar, mobile navigation sheet, skip link |
-| — | Not introduced | Command palette | No workflow needs it yet |
+| Area | Exports in `@repo/ui` | Purpose |
+|---|---|---|
+| Foundations & styling | `styles/tokens.css`, `styles/globals.css`, `lib/utils` (`cn`) | Two-layer tokens, Tailwind v4 `@theme inline` rules, `.btn-cta`, focus ring, reduced motion |
+| Theme | `theme/theme-provider`, `theme/theme-toggle` | `next-themes` class toggle (`light`/`dark`/`system`) with `TooltipProvider` |
+| Brand & storefront chrome | `components/logo`, `components/eyebrow`, `components/ticker`, `components/loop-decoration`, `layout/page-band`, `layout/container`, `layout/site-header` (`SiteHeader`, `SiteFooter`) | Storefront header/footer, hero band, decorative loop ribbon, ticker, layout containers, grids |
+| Actions & pills | `components/button`, `components/badge`, `components/filter-pills`, `components/copy-button` | Pill buttons, CTA arrow variants, semantic badges, single-choice filter pills |
+| Cards & surfaces | `components/card`, `components/accordion`, `components/tabs`, `components/separator` | 16px default/tinted/outline cards, Radix tabs (`pill`/`line`), accessible accordion |
+| Overlays | `components/dialog`, `components/modal-block`, `components/alert-dialog`, `components/confirm-dialog`, `components/sheet`, `components/dropdown-menu`, `components/popover`, `components/tooltip`, `components/toaster` | Centered/bottom-docked dialogs, controlled opener focus return (`useReturnFocus`), non-modal menus, named popovers, toasts |
+| Forms | `components/input`, `components/label`, `components/select`, `components/checkbox`, `components/radio-group`, `components/switch`, `components/form` | Filled inputs, React Hook Form wrappers, accessible error binding |
+| Data & operational frames | `components/table`, `components/data-table`, `components/cursor-pager`, `components/search-input`, `components/states`, `components/page-header`, `components/breadcrumb`, `components/money-text`, `components/date-time`, `components/avatar`, `components/skeleton`, `components/spinner`, `layout/app-shell` | TanStack v8 tables, cursor pagination, UTC hydration-safe timestamps, Merchant & Admin shells |
+| Authentication modal | `auth/` (`AuthModal` and step forms) | Shared modal presentation used by Storefront, Merchant, and Admin via app-supplied Better Auth callbacks |
 
-## Authentication modal
+## Authentication Modal
 
-`packages/ui/src/auth/` is one presentation used by all three applications:
+`packages/ui/src/auth/` holds one shared presentation layer used by all three applications:
 
-- `auth-modal.tsx` composes the KAF frame and owns the shared pending state;
-- `auth-steps.tsx` maps each view to its heading, body and footer actions;
-- `sign-in-form.tsx`, `sign-up-form.tsx`, `password-forms.tsx` and
-  `inbox-notice.tsx` hold the forms and status panels;
-- `auth-form-kit.tsx` holds the field, alert, link and submit helpers and the
-  validation rules; `auth-types.ts` the public types.
+- `auth-modal.tsx` renders the modal frame (XL width on desktop, Back/Close action row, 28rem narrow column) and owns shared pending state;
+- `auth-steps.tsx` maps each step (`sign-in`, `sign-up`, `forgot-password`, `reset-password`, status panels) to its heading, body, and footer actions;
+- `sign-in-form.tsx`, `sign-up-form.tsx`, `password-forms.tsx`, and `inbox-notice.tsx` hold the form inputs and status panels;
+- `auth-form-kit.tsx` provides field, alert, link, submit helpers, and validation rules; `auth-types.ts` defines the public contracts.
 
-Footer actions submit their step's form through the `form` attribute. The
-applications supply every network call (`AuthModalHost`), so the package
-knows no API.
+Footer actions submit their active form via the HTML `form` attribute. Each application supplies its own Better Auth handlers (`AuthModalHost`) so `@repo/ui` remains decoupled from API transport.
 
 ## Testing
 
-- `pnpm --filter @repo/ui test`: unit tests in jsdom, including the token
-  contrast matrix and overlay focus behavior.
-- `pnpm --filter @repo/ui test:browser`: every story renders in Chromium with
-  axe (`a11y.test: 'error'`), in light and dark; visual baselines for buttons,
-  form controls, display components and the data table in both themes
-  (`src/visual/__screenshots__`). Update baselines with
-  `pnpm --filter @repo/ui exec vitest run --project visual --update` and
-  review the images in the PR.
-- Stories cover the logo, eyebrow, ticker and page band (`Brand/KAF
-  storefront`) and every authentication step (`Auth/Modal`) in both themes.
-- `e2e/branding.spec.ts` checks that each application serves the canonical
-  logo byte for byte and shows it in the header, footer, dashboard sidebar and
-  the sign-in modal.
+- `pnpm --filter @repo/ui test`: unit tests in jsdom, including the token contrast matrix and overlay focus restoration.
+- `pnpm --filter @repo/ui test:browser`: every story renders in Chromium with axe (`a11y.test: 'error'`) in light and dark themes, plus pixel visual baselines for buttons, form controls, display components, and data tables (`src/visual/__screenshots__`). Update baselines with `pnpm --filter @repo/ui exec vitest run --project visual --update` and review screenshots in PRs.
+- Stories cover the logo, eyebrow, ticker, and page band (`Brand/Storefront`) and every authentication step (`Auth/Modal`) in both themes.
+- `e2e/branding.spec.ts` checks that each application serves the canonical logo byte-for-byte and displays it in the header, footer, dashboard sidebar, and sign-in modal.

@@ -1,7 +1,7 @@
 import { Eyebrow } from '@repo/ui/components/eyebrow';
 import type { ReactNode } from 'react';
 
-/** KAF `.section-center`: eyebrow, heading and an optional line, centered. */
+/** Centered section heading with eyebrow, title and optional supporting line. */
 export function SectionHeading({
   id,
   eyebrow,

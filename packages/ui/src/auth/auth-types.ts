@@ -54,6 +54,6 @@ export interface AuthStep {
   body: ReactNode;
   /** Footer actions; a submit button targets the step's form by id. */
   footer: ReactNode;
-  /** KAF form steps: an outline Back beside the submit action. */
+  /** Form steps: render an outline Back button beside the submit action. */
   footerBack?: boolean;
 }

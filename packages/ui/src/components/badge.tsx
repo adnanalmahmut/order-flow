@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react';
 
 import { cn } from '../lib/utils';
 
-// KAF pill badges; tones map to the semantic status tokens.
+// Pill badges; tones map to semantic status tokens.
 export const badgeVariants = cva(
   'inline-flex w-fit shrink-0 items-center gap-1.5 rounded-full font-semibold whitespace-nowrap [&_svg]:size-3',
   {

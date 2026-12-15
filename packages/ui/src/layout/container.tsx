@@ -3,8 +3,8 @@ import type { ComponentProps, ElementType } from 'react';
 
 import { cn } from '../lib/utils';
 
-// KAF layout/Container.tsx: content (75rem) and reading (45rem) widths with
-// fluid gutters, expressed as utilities instead of global classes.
+// Content (75rem) and reading (45rem) widths with fluid gutters, expressed as
+// utilities instead of global classes.
 const containerVariants = cva(
   'mx-auto w-[min(calc(100%_-_2*var(--spacing-gutter)),var(--container-content))]',
   {
@@ -31,7 +31,7 @@ export function Container({
   );
 }
 
-// KAF layout/Section.tsx: vertical rhythm and surface.
+// Section vertical rhythm and surface presets.
 const sectionVariants = cva('relative', {
   variants: {
     spacing: {
@@ -58,7 +58,7 @@ export function Section({
   );
 }
 
-// KAF layout/ResponsiveGrid.tsx presets.
+// Responsive grid presets.
 const gridVariants = cva('grid grid-cols-1 gap-4 md:gap-5 lg:gap-6', {
   variants: {
     columns: {

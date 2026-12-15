@@ -13,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '../components/dropdown-menu';
 
-// KAF ModeToggle with a System option and English labels.
+// Theme switcher dropdown with Light, Dark and System options.
 export function ThemeToggle() {
   const { theme, setTheme } = useTheme();
   return (

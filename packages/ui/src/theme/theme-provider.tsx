@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 
 import { TooltipProvider } from '../components/tooltip';
 
-/** Light, dark and system themes via a class on <html> (KAF setup). */
+/** Light, dark and system themes toggled via a class on <html>. */
 export function ThemeProvider({
   children,
   nonce,

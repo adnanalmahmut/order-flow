@@ -14,13 +14,11 @@ digest references to deploy. Pull requests never run this workflow and the
 job has the only `packages: write` token.
 
 `release.json` records the version, revision, both digests, whether GitHub
-attestations were stored, and the run ID and attempt that produced it.
-GitHub stores attestations only for public or organization-owned
-repositories. In a private user-owned repository the release skips them and
-records `"attested": false`. Deployments then rely on the release-run check
-described under [GitHub deployment workflow](#github-deployment-workflow). That
-check establishes which digests this repository's successful release run
-published; it is not a cryptographic build attestation.
+attestations were stored (`"attested"`), and the run ID and attempt that
+produced it. When attestations are not stored (for example on private
+personal repositories), deployments verify digests against the successful
+release run described under
+[GitHub deployment workflow](#github-deployment-workflow).
 
 New GHCR packages are private. Either make both packages public in the
 package settings or give the host a pull-only token as described in the

@@ -5,7 +5,7 @@ Instructions for AI coding assistants working in the `order-flow` repository.
 ## Project Context
 
 - **Product:** OrderFlow — multi-store e-commerce backend (`apps/api`, NestJS 12 API + independent background worker runtime, TypeScript ESM, PostgreSQL 17 + Drizzle ORM, Redis 8 + BullMQ, Better Auth, Zod, OpenAPI/Scalar).
-- **Stage:** Full-stack product. Backend: `apps/api`. Frontends (Next.js App Router, React 19, Tailwind CSS v4): `apps/storefront`, `apps/merchant`, `apps/admin`, each deployed independently. Shared packages: `packages/authz-policy`, `packages/ui` (KAF-derived design system), `packages/api-client` (Orval-generated client, transport, Better Auth client). Do not add further shared packages without a documented need. Frontend notes: `docs/frontend/`.
+- **Stage:** Full-stack product. Backend: `apps/api`. Frontends (Next.js App Router, React 19, Tailwind CSS v4): `apps/storefront`, `apps/merchant`, `apps/admin`, each deployed independently. Shared packages: `packages/authz-policy`, `packages/ui` (OrderFlow design system), `packages/api-client` (Orval-generated client, transport, Better Auth client). Do not add further shared packages without a documented need. Frontend notes: `docs/frontend/`.
 - **Architectural style:** Practical modular monolith. Keep simple modules simple (Controller -> Service -> Repository). Do not impose heavy DDD/CQRS boilerplate unless a module's complexity requires it.
 
 ## Non-Negotiable Architecture & Security Rules
@@ -41,7 +41,7 @@ Instructions for AI coding assistants working in the `order-flow` repository.
    - Never edit generated client code; regenerate it (`pnpm api-client:generate`) in the same PR as `openapi.json` changes.
    - Unsupported capabilities stay out of the UI and are recorded in `docs/frontend/capability-gaps.md`; no placeholder buttons or simulated success.
 6. **Design System & Accessibility:**
-   - Style everything through the KAF-derived tokens in `packages/ui`; no hard-coded colors, radii, shadows or spacing in app code.
+   - Style everything through the design tokens in `packages/ui`; no hard-coded colors, radii, shadows or spacing in app code.
    - English and LTR only; use logical utilities (`ms`/`me`, `ps`/`pe`, `start`/`end`, `text-start`). `pnpm frontend:direction` rejects physical left/right styles.
    - Target WCAG 2.2 AA: visible focus, keyboard operation, labelled controls, reduced-motion support and AA contrast in light and dark themes.
    - Every shared component has Storybook stories for its variants and states; authentication is modal-based (no standalone auth page designs).

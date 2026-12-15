@@ -6,7 +6,7 @@ import type { ComponentProps } from 'react';
 
 import { cn } from '../lib/utils';
 
-// KAF ui/Accordion.tsx with a chevron instead of +/− glyphs and start-aligned text.
+// Accordion primitive with a chevron indicator and start-aligned text.
 export const Accordion = AccordionPrimitive.Root;
 
 export function AccordionItem({
