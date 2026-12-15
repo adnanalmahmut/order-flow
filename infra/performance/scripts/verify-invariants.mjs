@@ -1039,6 +1039,169 @@ export async function verifyDatabaseInvariants(options = {}) {
   }
 }
 
+export function formatBacklogDrainFailure(drain, timeoutMs = 60_000) {
+  if (!drain) {
+    return 'Backlog drain produced no result';
+  }
+  const deadLettered = Number(drain.snapshot?.outbox_dead_lettered ?? 0);
+  if (drain.reason === 'unexpected_terminal_outcomes') {
+    const details = (drain.terminalFailures ?? []).join(', ') || 'none';
+    return `Backlog reached zero active work in ${drain.drainMs}ms, but unexpected terminal outcomes occurred (deadLettered=${deadLettered}): ${details}`;
+  }
+  if (drain.reason === 'drain_timeout') {
+    return `Backlog did not drain within ${timeoutMs}ms (remaining=${drain.remaining}, outboxActiveOrOverdue=${drain.outboxActiveOrOverdue}, deadLettered=${deadLettered})`;
+  }
+  return `Backlog drain failed (${drain.reason ?? 'unknown'}): remaining=${drain.remaining}, deadLettered=${deadLettered}`;
+}
+
+export async function collectExpirationDiagnosticsWithPool(pool, options = {}) {
+  const windowMinutes = Math.max(1, Number(options.windowMinutes ?? 10));
+
+  const [activeByConsumerRes, activeSamplesRes, deadLettersRes, consumerSummaryRes, checkoutRes, reservationRes, inventoryCheck] =
+    await Promise.all([
+      pool.query(`
+        SELECT
+          consumer,
+          state,
+          count(*)::int AS count,
+          max(process_attempts)::int AS max_process_attempts,
+          max(dispatch_attempts)::int AS max_dispatch_attempts
+        FROM outbox_deliveries
+        WHERE state IN ('pending', 'dispatching', 'dispatched', 'processing')
+        GROUP BY consumer, state
+        ORDER BY consumer, state
+      `),
+      pool.query(`
+        SELECT
+          d.id AS delivery_id,
+          d.event_id,
+          e.event_type,
+          e.aggregate_id,
+          d.consumer,
+          d.state,
+          d.process_attempts,
+          d.dispatch_attempts,
+          d.generation,
+          d.last_error_code,
+          d.lease_owner,
+          d.lease_until,
+          d.next_attempt_at,
+          d.available_at
+        FROM outbox_deliveries d
+        JOIN outbox_events e ON e.id = d.event_id
+        WHERE d.state IN ('pending', 'dispatching', 'dispatched', 'processing')
+        ORDER BY d.available_at ASC, d.id ASC
+        LIMIT 50
+      `),
+      pool.query(`
+        SELECT
+          d.id AS delivery_id,
+          d.event_id,
+          e.event_type,
+          e.aggregate_id,
+          d.consumer,
+          d.process_attempts,
+          d.dispatch_attempts,
+          d.generation,
+          d.last_error_code,
+          d.dead_lettered_at
+        FROM outbox_deliveries d
+        JOIN outbox_events e ON e.id = d.event_id
+        WHERE d.state = 'dead_lettered'
+        ORDER BY d.dead_lettered_at DESC NULLS LAST, d.id DESC
+        LIMIT 50
+      `),
+      pool.query(`
+        SELECT
+          consumer,
+          count(*)::int AS total,
+          count(*) FILTER (WHERE state = 'completed')::int AS completed,
+          count(*) FILTER (WHERE state = 'dead_lettered')::int AS dead_lettered,
+          count(*) FILTER (WHERE state IN ('pending', 'dispatching', 'dispatched', 'processing'))::int AS active,
+          COALESCE(sum(process_attempts), 0)::int AS total_process_attempts,
+          COALESCE(max(process_attempts), 0)::int AS max_process_attempts,
+          COALESCE(max(dispatch_attempts), 0)::int AS max_dispatch_attempts,
+          COALESCE(array_agg(DISTINCT last_error_code) FILTER (WHERE last_error_code IS NOT NULL), ARRAY[]::text[]) AS error_codes
+        FROM outbox_deliveries
+        GROUP BY consumer
+        ORDER BY consumer
+      `),
+      pool.query(
+        `
+        SELECT
+          count(*) FILTER (WHERE status = 'expired')::int AS expired_checkouts,
+          count(*) FILTER (WHERE status = 'pending_payment')::int AS pending_checkouts,
+          count(*) FILTER (WHERE status = 'confirmed')::int AS confirmed_checkouts,
+          count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled_checkouts
+        FROM checkouts
+        WHERE created_at > now() - ($1 || ' minutes')::interval
+        `,
+        [String(windowMinutes)],
+      ),
+      pool.query(
+        `
+        SELECT
+          count(*) FILTER (WHERE ir.status = 'released')::int AS released_reservations,
+          count(*) FILTER (WHERE ir.status = 'held')::int AS held_reservations,
+          count(*) FILTER (WHERE ir.status = 'consumed')::int AS consumed_reservations
+        FROM inventory_reservations ir
+        JOIN checkouts c ON c.id = ir.checkout_id
+        WHERE c.created_at > now() - ($1 || ' minutes')::interval
+        `,
+        [String(windowMinutes)],
+      ),
+      evaluateInvariantsWithPool(pool, { ...options, allowFailure: true }),
+    ]);
+
+  const activeTotal = activeByConsumerRes.rows.reduce(
+    (sum, r) => sum + Number(r.count ?? 0),
+    0,
+  );
+  const cRow = checkoutRes.rows[0] ?? {};
+  const rRow = reservationRes.rows[0] ?? {};
+
+  return {
+    remainingActiveDeliveries: {
+      count: activeTotal,
+      byConsumerAndState: activeByConsumerRes.rows.map((r) => ({
+        consumer: r.consumer,
+        state: r.state,
+        count: Number(r.count ?? 0),
+        maxProcessAttempts: Number(r.max_process_attempts ?? 0),
+        maxDispatchAttempts: Number(r.max_dispatch_attempts ?? 0),
+      })),
+      samples: activeSamplesRes.rows,
+    },
+    deadLetteredDeliveries: {
+      count: deadLettersRes.rows.length,
+      items: deadLettersRes.rows,
+    },
+    consumerSummary: consumerSummaryRes.rows.map((r) => ({
+      consumer: r.consumer,
+      total: Number(r.total ?? 0),
+      completed: Number(r.completed ?? 0),
+      deadLettered: Number(r.dead_lettered ?? 0),
+      active: Number(r.active ?? 0),
+      totalProcessAttempts: Number(r.total_process_attempts ?? 0),
+      maxProcessAttempts: Number(r.max_process_attempts ?? 0),
+      maxDispatchAttempts: Number(r.max_dispatch_attempts ?? 0),
+      errorCodes: Array.isArray(r.error_codes) ? r.error_codes : [],
+    })),
+    expiredCheckoutCount: Number(cRow.expired_checkouts ?? 0),
+    pendingCheckoutCount: Number(cRow.pending_checkouts ?? 0),
+    confirmedCheckoutCount: Number(cRow.confirmed_checkouts ?? 0),
+    cancelledCheckoutCount: Number(cRow.cancelled_checkouts ?? 0),
+    releasedReservationCount: Number(rRow.released_reservations ?? 0),
+    heldReservationCount: Number(rRow.held_reservations ?? 0),
+    consumedReservationCount: Number(rRow.consumed_reservations ?? 0),
+    inventoryConsistency: {
+      passed: inventoryCheck.passed,
+      failures: inventoryCheck.failures,
+      checks: inventoryCheck.checks,
+    },
+  };
+}
+
 export async function waitForBacklogDrain(options = {}) {
   const timeoutMs = options.timeoutMs ?? 60_000;
   const pollMs = options.pollMs ?? 500;

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { evaluateCampaign, evaluateRun } from '../lib/acceptance.mjs';
+import {
+  evaluateCampaign,
+  evaluateRun,
+  evaluateSpikeRecovery,
+  evaluateStressEvidence,
+  EXPECTED_STRESS_CASES,
+} from '../lib/acceptance.mjs';
 import { verifyReplay } from '../lib/replay.mjs';
 import { replayMetric, replayWords } from '../k6/lib/replay.js';
 import { createSummaryHandler } from '../k6/lib/summary.js';
@@ -87,18 +93,58 @@ test('mandatory failure exits nonzero and exploratory overload still needs recov
   assert.equal(r.status, 1);
   assert.match(r.stderr.toString(), /Required checks failed/);
 });
-function overloadRun(scenario) {
+function overloadRun(scenario, rate = 15) {
   return {
     scenario,
-    runId: 'test__' + scenario,
+    rate,
+    runId: `test__${scenario}__${rate}`,
     passed: false,
+    exitCode: 99,
     throughput: {
       httpRequestsTotal: 500,
+      planned: 100,
       started: 100,
       workflowIterationsTotal: 98,
     },
     drainResult: { drained: true },
     invariantsPassed: true,
+  };
+}
+function validSpikeRun(overrides = {}) {
+  return {
+    ...overloadRun('spike-commerce', 15),
+    spikePhases: {
+      baseRate: 15,
+      peakRate: 90,
+      baseline: {
+        durationSeconds: 15,
+        plannedWorkflows: 225,
+        workflows: 225,
+        workflowsPerSecond: 15,
+        failures: 0,
+        failureRate: 0,
+        durationMs: { p50: 25, p95: 80 },
+      },
+      peak: {
+        durationSeconds: 30,
+        plannedWorkflows: 2700,
+        workflows: 1800,
+        workflowsPerSecond: 60,
+        failures: 5,
+        failureRate: 0.0028,
+        durationMs: { p50: 180, p95: 900 },
+      },
+      recovery: {
+        durationSeconds: 30,
+        plannedWorkflows: 450,
+        workflows: 450,
+        workflowsPerSecond: 15,
+        failures: 0,
+        failureRate: 0,
+        durationMs: { p50: 30, p95: 95 },
+      },
+    },
+    ...overrides,
   };
 }
 const empties = [
@@ -109,40 +155,89 @@ const empties = [
   (r) => (r.throughput.workflowIterationsTotal = 0),
   (r) => (r.throughput.workflowIterationsTotal = 101),
   (r) => (r.error = 'k6 crashed'),
+  (r) => (r.exitCode = 107),
 ];
-test('spike acceptance requires executed traffic, drain and invariants', () => {
+test('spike acceptance requires executed traffic, baseline/peak/recovery metrics, drain and invariants', () => {
   const options = { only: new Set(['spike']) };
   const accepts = (spike) => evaluateCampaign({ spike }, options).passed;
-  assert.ok(accepts(overloadRun('spike-commerce')));
+  assert.ok(accepts(validSpikeRun()));
   assert.equal(accepts(null), false);
+  // Single executed workflow without peak/recovery must fail.
+  assert.equal(accepts(overloadRun('spike-commerce', 15)), false);
   for (const mutate of [
     ...empties,
     (r) => (r.drainResult.drained = false),
     (r) => (r.drainResult = null),
     (r) => (r.invariantsPassed = false),
     (r) => (r.invariantsPassed = null),
+    (r) => (r.spikePhases = null),
+    (r) => (r.spikePhases.peak.workflowsPerSecond = 15),
+    (r) => (r.spikePhases.peak.workflows = 10),
+    (r) => (r.spikePhases.recovery.workflowsPerSecond = 5),
+    (r) => (r.spikePhases.recovery.failureRate = 0.25),
+    (r) => (r.spikePhases.recovery.durationMs.p50 = 200),
+    (r) => (r.spikePhases.recovery.durationMs.p50 = 600),
+    (r) => (r.spikePhases.recovery.durationMs.p95 = 600),
+    (r) => (r.spikePhases.recovery.durationMs.p95 = 2100),
+    (r) => (r.spikePhases.recovery.durationMs.p50 = undefined),
   ]) {
-    const spike = overloadRun('spike-commerce');
+    const spike = validSpikeRun();
     mutate(spike);
     assert.equal(accepts(spike), false);
+    assert.equal(evaluateSpikeRecovery(spike).passed, false);
   }
+  assert.ok(
+    accepts(
+      validSpikeRun({
+        spikePhases: {
+          ...validSpikeRun().spikePhases,
+          baseline: {
+            ...validSpikeRun().spikePhases.baseline,
+            durationMs: { p50: 45, p95: 1300 },
+          },
+          recovery: {
+            ...validSpikeRun().spikePhases.recovery,
+            durationMs: { p50: 49, p95: 1400 },
+          },
+        },
+      }),
+    ),
+  );
 });
-test('stress acceptance requires six executed runs and write-path recovery', () => {
+test('stress acceptance requires exact workload/rate matrix without duplicates and accepts exploratory threshold breaches', () => {
   const options = { only: new Set(['stress']) };
   const runs = () =>
-    ['public-browse', 'public-browse', 'mixed-commerce', 'mixed-commerce']
-      .concat(['single-store-checkout', 'single-store-checkout'])
-      .map(overloadRun)
-      .map((r) =>
-        r.scenario === 'public-browse'
-          ? { ...r, drainResult: null, invariantsPassed: null }
-          : r,
-      );
+    EXPECTED_STRESS_CASES.map((c) => {
+      const r = overloadRun(c.scenario, c.rate);
+      return c.write ? r : { ...r, drainResult: null, invariantsPassed: null };
+    });
   const accepts = (stressBreakpoint) =>
     evaluateCampaign({ stressBreakpoint }, options).passed;
   assert.ok(accepts(runs()));
   assert.equal(accepts([]), false);
   assert.equal(accepts(runs().slice(1)), false);
+  // Six copies of the same workload must be rejected.
+  assert.equal(
+    accepts(
+      Array.from({ length: 6 }, (_, i) => ({
+        ...overloadRun('public-browse', 250),
+        runId: `dup-${i}`,
+        drainResult: null,
+        invariantsPassed: null,
+      })),
+    ),
+    false,
+  );
+  // Duplicate workload/rate or mismatched rate must be rejected.
+  const dupRate = runs();
+  dupRate[1] = { ...overloadRun('public-browse', 250), runId: 'dup-rate', drainResult: null, invariantsPassed: null };
+  assert.equal(evaluateStressEvidence(dupRate).passed, false);
+  const wrongRate = runs();
+  wrongRate[0].rate = 999;
+  assert.equal(evaluateStressEvidence(wrongRate).passed, false);
+  const dupRunId = runs();
+  dupRunId[1].runId = dupRunId[0].runId;
+  assert.equal(evaluateStressEvidence(dupRunId).passed, false);
   for (const index of [0, 2, 5]) {
     for (const mutate of empties) {
       const all = runs();

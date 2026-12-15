@@ -13,13 +13,49 @@ export interface TransactionRetryObserver {
   onExhausted?(scope: string, reason: TransactionRetryReason): void;
 }
 
+export interface TransactionRetryBackoffOptions {
+  initialDelayMs: number;
+  maxDelayMs: number;
+}
+
+export const DEFAULT_TRANSACTION_RETRY_BACKOFF: TransactionRetryBackoffOptions =
+  {
+    initialDelayMs: 10,
+    maxDelayMs: 100,
+  };
+
 export interface TransactionRetryOptions {
   /** Bounded label for the owning module (e.g. `checkout`, `payments`). */
   scope: string;
   isolationLevel?: 'serializable';
   exhaustedMessage: string;
   maxAttempts?: number;
+  /** Bounded exponential backoff with full jitter between attempts; `false` disables waiting. */
+  backoff?: TransactionRetryBackoffOptions | false;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
 }
+
+/** Computes bounded exponential backoff with full jitter (`[0, cap]`) for retry `attempt` (1-based). */
+export function computeTransactionRetryBackoffMs(
+  attempt: number,
+  backoff: TransactionRetryBackoffOptions,
+  random: () => number = Math.random,
+): number {
+  if (backoff.initialDelayMs <= 0 || backoff.maxDelayMs <= 0) {
+    return 0;
+  }
+  const exponent = Math.min(Math.max(attempt - 1, 0), 10);
+  const cap = Math.min(
+    backoff.maxDelayMs,
+    backoff.initialDelayMs * 2 ** exponent,
+  );
+  const sample = Math.min(Math.max(random(), 0), 1);
+  return Math.round(sample * cap);
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 const observers = new Set<TransactionRetryObserver>();
 
@@ -89,12 +125,22 @@ export async function runTransactionWithRetry<T>(
   options: TransactionRetryOptions,
 ): Promise<T> {
   const maxAttempts = options.maxAttempts ?? 3;
+  const backoff =
+    options.backoff === false
+      ? null
+      : (options.backoff ?? DEFAULT_TRANSACTION_RETRY_BACKOFF);
+  const sleep = options.sleep ?? defaultSleep;
+  const random = options.random ?? Math.random;
   const config = options.isolationLevel
     ? { isolationLevel: options.isolationLevel }
     : undefined;
 
   const attempt = async (
-    onRetry: (attempt: number, reason: TransactionRetryReason) => void,
+    onRetry: (
+      attempt: number,
+      reason: TransactionRetryReason,
+      backoffMs: number,
+    ) => void,
   ): Promise<T> => {
     let lastReason: TransactionRetryReason = 'serialization_failure';
     for (let index = 0; index < maxAttempts; index++) {
@@ -116,7 +162,17 @@ export async function runTransactionWithRetry<T>(
         lastReason = reason;
         Metrics.dbTransactionRetried(options.scope, reason);
         notify('onRetry', options.scope, reason);
-        onRetry(index + 1, reason);
+        const attemptNumber = index + 1;
+        const hasMoreAttempts = attemptNumber < maxAttempts;
+        const backoffMs =
+          hasMoreAttempts && backoff
+            ? computeTransactionRetryBackoffMs(attemptNumber, backoff, random)
+            : 0;
+        onRetry(attemptNumber, reason, backoffMs);
+        // Wait outside the rolled-back transaction so no DB locks or pool connections are held.
+        if (hasMoreAttempts && backoffMs > 0) {
+          await sleep(backoffMs);
+        }
       }
     }
     Metrics.dbTransactionExhausted(options.scope, lastReason);
@@ -132,11 +188,12 @@ export async function runTransactionWithRetry<T>(
     SPAN.dbTransaction,
     async (span) => {
       let retries = 0;
-      const result = await attempt((attemptNumber, reason) => {
+      const result = await attempt((attemptNumber, reason, backoffMs) => {
         retries += 1;
         span.addEvent('db.transaction.retry', {
           'orderflow.db.transaction.attempt': attemptNumber,
           'orderflow.db.transaction.retry_reason': reason,
+          'orderflow.db.transaction.backoff_ms': backoffMs,
         });
       });
       span.setAttribute('orderflow.db.transaction.retries', retries);

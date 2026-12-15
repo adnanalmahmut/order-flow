@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { serviceFromContainerName } from '../scripts/diagnostics.mjs';
 import {
+  collectExpirationDiagnosticsWithPool,
   evaluateBacklogDrainWithPool,
   evaluateFinancialAuditWithPool,
   evaluateInvariantsWithPool,
   evaluateSimulatorInvariantsWithPool,
   evaluateTerminalOutcomes,
+  formatBacklogDrainFailure,
 } from '../scripts/verify-invariants.mjs';
 
 function makeDrainRow(overrides = {}) {
@@ -615,4 +617,171 @@ test('evaluateFinancialAuditWithPool detects equal-count identity, scope, curren
   );
   assert.equal(strictReject.passed, false);
   assert.ok(strictReject.failures.some((f) => f.includes('captured_intent_not_captured_in_db=p_future')));
+});
+
+test('formatBacklogDrainFailure distinguishes drain timeout from unexpected terminal outcomes', () => {
+  const terminalDrain = {
+    drained: false,
+    reason: 'unexpected_terminal_outcomes',
+    drainMs: 1200,
+    remaining: 0,
+    terminalFailures: ['outbox_dead_lettered=5 (expected 0..0)'],
+    snapshot: { outbox_dead_lettered: 5 },
+  };
+  const msgTerminal = formatBacklogDrainFailure(terminalDrain, 60_000);
+  assert.match(msgTerminal, /reached zero active work/);
+  assert.match(msgTerminal, /deadLettered=5/);
+  assert.match(msgTerminal, /outbox_dead_lettered=5/);
+
+  const timeoutDrain = {
+    drained: false,
+    reason: 'drain_timeout',
+    drainMs: 60_050,
+    remaining: 9,
+    outboxActiveOrOverdue: 9,
+    snapshot: { outbox_dead_lettered: 0 },
+  };
+  const msgTimeout = formatBacklogDrainFailure(timeoutDrain, 60_000);
+  assert.match(msgTimeout, /did not drain within 60000ms/);
+  assert.match(msgTimeout, /remaining=9/);
+});
+
+test('collectExpirationDiagnosticsWithPool reports active, dead-lettered, consumer, checkout, reservation, and inventory data', async () => {
+  const pool = {
+    async query(sql) {
+      if (sql.includes('GROUP BY consumer, state')) {
+        return {
+          rows: [
+            {
+              consumer: 'checkout.expiration',
+              state: 'processing',
+              count: 2,
+              max_process_attempts: 3,
+              max_dispatch_attempts: 4,
+            },
+          ],
+        };
+      }
+      if (sql.includes("WHERE d.state IN ('pending', 'dispatching', 'dispatched', 'processing')")) {
+        return {
+          rows: [
+            {
+              delivery_id: 'del-active-1',
+              event_id: 'evt-1',
+              event_type: 'checkout.created.v1',
+              aggregate_id: 'chk-1',
+              consumer: 'checkout.expiration',
+              state: 'processing',
+              process_attempts: 3,
+              dispatch_attempts: 4,
+              generation: 6,
+              last_error_code: 'ConflictException',
+            },
+          ],
+        };
+      }
+      if (sql.includes("WHERE d.state = 'dead_lettered'")) {
+        return {
+          rows: [
+            {
+              delivery_id: 'del-dlq-1',
+              event_id: 'evt-2',
+              event_type: 'checkout.created.v1',
+              aggregate_id: 'chk-2',
+              consumer: 'checkout.expiration',
+              process_attempts: 5,
+              dispatch_attempts: 5,
+              generation: 10,
+              last_error_code: 'ConflictException',
+              dead_lettered_at: '2026-12-15T00:00:00.000Z',
+            },
+          ],
+        };
+      }
+      if (sql.includes('GROUP BY consumer')) {
+        return {
+          rows: [
+            {
+              consumer: 'checkout.expiration',
+              total: 60,
+              completed: 57,
+              dead_lettered: 1,
+              active: 2,
+              total_process_attempts: 14,
+              max_process_attempts: 5,
+              max_dispatch_attempts: 5,
+              error_codes: ['ConflictException'],
+            },
+          ],
+        };
+      }
+      if (sql.includes('expired_checkouts') && sql.includes('pending_checkouts')) {
+        return {
+          rows: [
+            {
+              expired_checkouts: 59,
+              pending_checkouts: 1,
+              confirmed_checkouts: 0,
+              cancelled_checkouts: 0,
+            },
+          ],
+        };
+      }
+      if (sql.includes('released_reservations')) {
+        return {
+          rows: [
+            {
+              released_reservations: 59,
+              held_reservations: 1,
+              consumed_reservations: 0,
+            },
+          ],
+        };
+      }
+      if (sql.includes('negative_or_over_reserved')) {
+        return {
+          rows: [
+            {
+              negative_or_over_reserved: 0,
+              reserved_ledger_mismatches: 0,
+              missing_or_mismatched_reservations: 0,
+              duplicate_checkout_idempotency: 0,
+              duplicate_payments_per_checkout: 0,
+              duplicate_refunds_per_payment: 0,
+              confirmed_without_applied_payment: 0,
+              duplicate_or_missing_reservation_events: 0,
+              payment_compensation_or_amount_mismatches: 0,
+            },
+          ],
+        };
+      }
+      if (sql.includes('outbox_dispatching')) {
+        return { rows: [makeDrainRow({ outbox_processing: 2, outbox_dead_lettered: 1 })] };
+      }
+      return {
+        rows: [
+          {
+            confirmed_checkouts: 0,
+            pending_checkouts: 1,
+            cancelled_checkouts: 0,
+            expired_checkouts: 59,
+          },
+        ],
+      };
+    },
+  };
+
+  const diag = await collectExpirationDiagnosticsWithPool(pool, { windowMinutes: 10 });
+  assert.equal(diag.remainingActiveDeliveries.count, 2);
+  assert.equal(diag.deadLetteredDeliveries.count, 1);
+  assert.equal(diag.deadLetteredDeliveries.items[0].last_error_code, 'ConflictException');
+  assert.equal(diag.consumerSummary[0].consumer, 'checkout.expiration');
+  assert.equal(diag.consumerSummary[0].maxProcessAttempts, 5);
+  assert.deepEqual(diag.consumerSummary[0].errorCodes, ['ConflictException']);
+  assert.equal(diag.expiredCheckoutCount, 59);
+  assert.equal(diag.releasedReservationCount, 59);
+  assert.equal(diag.inventoryConsistency.checks.negative_or_over_reserved, 0);
+  assert.equal(diag.inventoryConsistency.checks.reserved_ledger_mismatches, 0);
+  assert.equal(diag.inventoryConsistency.passed, false);
+  assert.ok(diag.inventoryConsistency.failures.some((f) => f.includes('outbox_dead_lettered=1')));
 });

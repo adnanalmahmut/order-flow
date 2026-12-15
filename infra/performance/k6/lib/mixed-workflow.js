@@ -60,7 +60,9 @@ export function executeMixedCommerceIteration(
         expectedStatuses: [200],
       });
       const ok = check(res, { 'mixed public products 200': validPage });
-      recordWorkflowOutcome(workflowLabel, ok ? 'browse' : 'error', Date.now() - started);
+      const durationMs = Date.now() - started;
+      recordWorkflowOutcome(workflowLabel, ok ? 'browse' : 'error', durationMs);
+      return { ok, durationMs };
     } else if (roll < 40) {
       const product = pickProduct(manifest, slot);
       const res = apiRequest(config, 'GET', `/api/v1/products/${product.id}`, {
@@ -68,7 +70,9 @@ export function executeMixedCommerceIteration(
         expectedStatuses: [200],
       });
       const ok = check(res, { 'mixed product detail 200': (r) => r.status === 200 });
-      recordWorkflowOutcome(workflowLabel, ok ? 'browse' : 'error', Date.now() - started);
+      const durationMs = Date.now() - started;
+      recordWorkflowOutcome(workflowLabel, ok ? 'browse' : 'error', durationMs);
+      return { ok, durationMs };
     } else {
       const term = pickSearchTerm(manifest, slot);
       const store = pickStore(manifest, slot);
@@ -82,9 +86,10 @@ export function executeMixedCommerceIteration(
         },
       );
       const ok = check(res, { 'mixed store search 200': validPage });
-      recordWorkflowOutcome(workflowLabel, ok ? 'search' : 'error', Date.now() - started);
+      const durationMs = Date.now() - started;
+      recordWorkflowOutcome(workflowLabel, ok ? 'search' : 'error', durationMs);
+      return { ok, durationMs };
     }
-    return;
   }
 
   if (roll < 75) {
@@ -103,7 +108,9 @@ export function executeMixedCommerceIteration(
       const ok =
         check(cartRes, { 'mixed customer cart 200': validCart }) &&
         check(ordersRes, { 'mixed customer checkouts 200': validPage });
-      recordWorkflowOutcome(workflowLabel, ok ? 'auth_read' : 'error', Date.now() - started);
+      const durationMs = Date.now() - started;
+      recordWorkflowOutcome(workflowLabel, ok ? 'auth_read' : 'error', durationMs);
+      return { ok, durationMs };
     } else {
       const ordRes = apiRequest(
         config,
@@ -128,9 +135,10 @@ export function executeMixedCommerceIteration(
       const ok =
         check(ordRes, { 'mixed merchant orders 200': validPage }) &&
         check(invRes, { 'mixed merchant inventory 200': validPage });
-      recordWorkflowOutcome(workflowLabel, ok ? 'auth_read' : 'error', Date.now() - started);
+      const durationMs = Date.now() - started;
+      recordWorkflowOutcome(workflowLabel, ok ? 'auth_read' : 'error', durationMs);
+      return { ok, durationMs };
     }
-    return;
   }
 
   if (roll < 90) {
@@ -143,8 +151,9 @@ export function executeMixedCommerceIteration(
       expectedStatuses: [200],
     });
     if (!check(putRes, { 'mixed cart put 200': validCart })) {
-      recordWorkflowOutcome(workflowLabel, 'error', Date.now() - started);
-      return;
+      const durationMs = Date.now() - started;
+      recordWorkflowOutcome(workflowLabel, 'error', durationMs);
+      return { ok: false, durationMs };
     }
     const quoteRes = apiRequest(config, 'POST', '/api/v1/checkout/quote', {
       route: 'POST /api/v1/checkout/quote',
@@ -161,8 +170,9 @@ export function executeMixedCommerceIteration(
     const ok =
       check(quoteRes, { 'mixed quote eligible': (r) => r.status === 200 && eligibleQuote(safeJson(r)) }) &&
       check(clearRes, { 'mixed cart clear 200': validCart });
-    recordWorkflowOutcome(workflowLabel, ok ? 'cart_quote' : 'error', Date.now() - started);
-    return;
+    const durationMs = Date.now() - started;
+    recordWorkflowOutcome(workflowLabel, ok ? 'cart_quote' : 'error', durationMs);
+    return { ok, durationMs };
   }
 
   // 10%: Checkout (7% checkout-only single/multi-store, 3% checkout + payment + capture)
@@ -171,8 +181,9 @@ export function executeMixedCommerceIteration(
     ? pickMultiStoreProducts(manifest, slot, 2)
     : [pickProduct(manifest, slot)];
 
-  runPurchase(config, customer, products, workflowLabel, {
+  const ok = runPurchase(config, customer, products, workflowLabel, {
     pay: roll >= 97,
     stores: isMultiStore ? 2 : 1,
   });
+  return { ok, durationMs: Date.now() - started };
 }
