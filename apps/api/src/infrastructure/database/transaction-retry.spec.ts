@@ -11,6 +11,7 @@ import { SPAN, withSpan } from '../observability/telemetry.tracing.js';
 import type { Database } from './database.types.js';
 import {
   afterCommit,
+  computeTransactionRetryBackoffMs,
   registerTransactionRetryObserver,
   runTransactionWithRetry,
 } from './transaction-retry.js';
@@ -110,6 +111,102 @@ describe('runTransactionWithRetry', () => {
       exhaustedMessage: 'x',
     });
     expect(ended).toHaveLength(0);
+  });
+
+  it('rethrows non-retryable errors immediately without retrying or sleeping', async () => {
+    const boom = new Error('constraint violation');
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const db = {
+      transaction: vi.fn().mockRejectedValue(boom),
+    } as unknown as Database;
+
+    await expect(
+      runTransactionWithRetry(db, async () => 'never', {
+        scope: 'messaging',
+        exhaustedMessage: 'retry',
+        sleep,
+      }),
+    ).rejects.toThrow(boom);
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('computes bounded exponential backoff with full jitter', () => {
+    const policy = { initialDelayMs: 15, maxDelayMs: 50 };
+    expect(computeTransactionRetryBackoffMs(1, policy, () => 0)).toBe(0);
+    expect(computeTransactionRetryBackoffMs(1, policy, () => 1)).toBe(15);
+    expect(computeTransactionRetryBackoffMs(2, policy, () => 1)).toBe(30);
+    expect(computeTransactionRetryBackoffMs(3, policy, () => 1)).toBe(50);
+    expect(computeTransactionRetryBackoffMs(8, policy, () => 0.5)).toBe(25);
+    expect(
+      computeTransactionRetryBackoffMs(
+        1,
+        { initialDelayMs: 0, maxDelayMs: 50 },
+        () => 1,
+      ),
+    ).toBe(0);
+  });
+
+  it('waits outside failed transactions with bounded jittered backoff and skips sleep on final exhaustion', async () => {
+    const events: string[] = [];
+    let attempt = 0;
+    const db = {
+      transaction: vi.fn(async () => {
+        attempt += 1;
+        events.push(`tx:${attempt}:start`);
+        if (attempt < 4) {
+          events.push(`tx:${attempt}:reject`);
+          throw { code: attempt === 2 ? '40P01' : '40001' };
+        }
+        events.push(`tx:${attempt}:commit`);
+        return 'ok';
+      }),
+    } as unknown as Database;
+    const sleep = vi.fn(async (ms: number) => {
+      events.push(`sleep:${ms}`);
+    });
+
+    const result = await runTransactionWithRetry(db, async () => 'ok', {
+      scope: 'messaging',
+      exhaustedMessage: 'retry',
+      maxAttempts: 5,
+      backoff: { initialDelayMs: 15, maxDelayMs: 40 },
+      random: () => 0.5,
+      sleep,
+    });
+
+    expect(result).toBe('ok');
+    expect(events).toEqual([
+      'tx:1:start',
+      'tx:1:reject',
+      'sleep:8',
+      'tx:2:start',
+      'tx:2:reject',
+      'sleep:15',
+      'tx:3:start',
+      'tx:3:reject',
+      'sleep:20',
+      'tx:4:start',
+      'tx:4:commit',
+    ]);
+
+    const exhaustedSleep = vi.fn().mockResolvedValue(undefined);
+    const alwaysFailDb = {
+      transaction: vi.fn().mockRejectedValue({ code: '40P01' }),
+    } as unknown as Database;
+    await expect(
+      runTransactionWithRetry(alwaysFailDb, async () => 'never', {
+        scope: 'messaging',
+        exhaustedMessage: 'exhausted',
+        maxAttempts: 3,
+        backoff: { initialDelayMs: 10, maxDelayMs: 50 },
+        random: () => 1,
+        sleep: exhaustedSleep,
+      }),
+    ).rejects.toThrow(new ConflictException('exhausted'));
+    expect(exhaustedSleep).toHaveBeenCalledTimes(2);
+    expect(exhaustedSleep).toHaveBeenNthCalledWith(1, 10);
+    expect(exhaustedSleep).toHaveBeenNthCalledWith(2, 20);
   });
 
   describe('afterCommit', () => {

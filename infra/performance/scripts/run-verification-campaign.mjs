@@ -158,6 +158,8 @@ async function sampleSoakTelemetry(env) {
 function compactRun(runId, res) {
   return {
     runId,
+    rate: res.report.workload?.rate ?? null,
+    workload: res.report.workload ?? null,
     passed: res.report.passed,
     acceptance: res.report.acceptance,
     exitCode: res.report.exitCode,
@@ -165,6 +167,7 @@ function compactRun(runId, res) {
     latencyMs: res.report.k6Summary?.latencyMs ?? null,
     outcomes: res.report.k6Summary?.outcomes ?? null,
     thresholdFailures: res.report.k6Summary?.thresholdFailures ?? [],
+    spikePhases: res.report.k6Summary?.spikePhases ?? null,
     containerStats: res.report.containerStats?.perService ?? null,
     perContainerStats: res.report.containerStats?.perContainer ?? null,
     pgStatDelta: res.report.pgStatDelta ?? null,
@@ -177,12 +180,17 @@ function compactRun(runId, res) {
 async function runLoggedK6(opts) {
   try {
     const res = await runK6Scenario(opts);
-    return { scenario: opts.scenario, ...compactRun(res.runId, res) };
+    return {
+      scenario: opts.scenario,
+      rate: opts.rate ? Number(opts.rate) : null,
+      ...compactRun(res.runId, res),
+    };
   } catch (err) {
     const fallback = resolve(REPO_ROOT, `.perf-results/${opts.runId}/report.json`);
     const partial = existsSync(fallback) ? JSON.parse(readFileSync(fallback, 'utf8')) : null;
     return {
       scenario: opts.scenario,
+      rate: opts.rate ? Number(opts.rate) : null,
       runId: opts.runId,
       ...(partial ? compactRun(opts.runId, { report: partial }) : {}),
       passed: false,
@@ -213,6 +221,7 @@ export async function runVerificationCampaign(options = {}) {
     startedAt: new Date().toISOString(),
     topology: DEFAULT_VERIFIED_TOPOLOGY,
     observability: env.PERF_OBSERVABILITY === 'true',
+    failureReason: null,
     smoke: null,
     rateLimit: null,
     sustainable: [],
@@ -224,9 +233,10 @@ export async function runVerificationCampaign(options = {}) {
   const persist = () => writeFileSync(summaryPath, JSON.stringify(summary, null, 2));
   const shouldRun = (name) => !options.only || options.only.has(name);
 
-  // Ensure stack runs with the verified 2 API + 2 Worker topology
-  await stackCommand('down', [], baseEnvOverrides);
-  await stackCommand('up', [], baseEnvOverrides);
+  try {
+    // Ensure stack runs with the verified 2 API + 2 Worker topology
+    await stackCommand('down', [], baseEnvOverrides);
+    await stackCommand('up', [], baseEnvOverrides);
 
   if (shouldRun('smoke')) {
     console.log('\n=== Step 1: Smoke + Normal Rate-Limit Policy Verification ===');
@@ -313,6 +323,7 @@ export async function runVerificationCampaign(options = {}) {
           drainBacklog: s.write,
           drainTimeoutMs: 60_000,
           verifyInvariants: s.write,
+          exploratoryOverload: true,
           resetPgStats: true,
           envOverrides: baseEnvOverrides,
         }),
@@ -335,6 +346,7 @@ export async function runVerificationCampaign(options = {}) {
       drainBacklog: true,
       drainTimeoutMs: 60_000,
       verifyInvariants: true,
+      exploratoryOverload: true,
       resetPgStats: true,
       envOverrides: baseEnvOverrides,
     });
@@ -458,18 +470,30 @@ export async function runVerificationCampaign(options = {}) {
     summary.correctness.duplicateEvents = dup.dupReport;
     persist();
 
-    const exp = await runExpirationBurstCampaign({
-      runId: `${options.campaignId}__checkout-expiration-burst`,
-      envOverrides: baseEnvOverrides,
-    });
-    summary.correctness.expirationBurst = exp.expReport;
-    persist();
+    try {
+      const exp = await runExpirationBurstCampaign({
+        runId: `${options.campaignId}__checkout-expiration-burst`,
+        envOverrides: baseEnvOverrides,
+      });
+      summary.correctness.expirationBurst = exp.expReport;
+    } catch (err) {
+      if (err?.expReport) {
+        summary.correctness.expirationBurst = err.expReport;
+      }
+      throw err;
+    } finally {
+      persist();
+    }
   }
-
-  summary.acceptance = evaluateCampaign(summary, options);
-  summary.finishedAt = new Date().toISOString();
-  persist();
-  console.log(`\nVerification campaign summary written to ${summaryPath}`);
+  } catch (err) {
+    summary.failureReason = err instanceof Error ? err.message : String(err);
+    throw err;
+  } finally {
+    summary.acceptance = evaluateCampaign(summary, options);
+    summary.finishedAt = new Date().toISOString();
+    persist();
+    console.log(`\nVerification campaign summary written to ${summaryPath}`);
+  }
   requireAcceptance(summary.acceptance);
   return { summaryPath, summary };
 }

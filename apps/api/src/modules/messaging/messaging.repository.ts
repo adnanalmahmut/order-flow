@@ -6,7 +6,10 @@ import type {
   DatabaseExecutor,
   DatabaseTransaction,
 } from '../../infrastructure/database/database.types.js';
-import { serializable } from '../../infrastructure/database/serializable.js';
+import {
+  runTransactionWithRetry,
+  type TransactionRetryOptions,
+} from '../../infrastructure/database/transaction-retry.js';
 import {
   inboxMessages,
   outboxDeadLetterAudits,
@@ -32,6 +35,20 @@ export interface ClaimedOutboxDelivery {
   event: OutboxEventRow;
 }
 
+/**
+ * Messaging transactions use READ COMMITTED with explicit row-level locks
+ * (`FOR UPDATE` / `FOR UPDATE SKIP LOCKED`), generation CAS predicates, and the
+ * `inbox_messages (consumer, event_id)` primary key (`ON CONFLICT DO NOTHING`)
+ * instead of SERIALIZABLE SSI, avoiding cross-delivery predicate lock aborts
+ * while preserving at-least-once relay and exactly-once consumer semantics.
+ */
+export const MESSAGING_TRANSACTION_RETRY_POLICY = {
+  scope: 'messaging',
+  exhaustedMessage: 'Concurrent change; retry the request',
+  maxAttempts: 5,
+  backoff: { initialDelayMs: 15, maxDelayMs: 250 },
+} as const satisfies TransactionRetryOptions;
+
 @Injectable()
 export class MessagingRepository {
   constructor(
@@ -54,7 +71,11 @@ export class MessagingRepository {
   transactionWithRetry<T>(
     work: (tx: DatabaseTransaction) => Promise<T>,
   ): Promise<T> {
-    return serializable(this.db, work, 'messaging');
+    return runTransactionWithRetry(
+      this.db,
+      work,
+      MESSAGING_TRANSACTION_RETRY_POLICY,
+    );
   }
 
   async insertEventAndDeliveries(
@@ -175,8 +196,12 @@ export class MessagingRepository {
     dbNow: Date,
   ): Promise<string[]> {
     if (entries.length === 0) return [];
+    // Lock multi-row outbox_deliveries updates in deterministic ID order.
+    const sorted = [...entries].sort((a, b) =>
+      a.deliveryId < b.deliveryId ? -1 : a.deliveryId > b.deliveryId ? 1 : 0,
+    );
     const values = sql.join(
-      entries.map(
+      sorted.map(
         (entry) =>
           sql`(${entry.deliveryId}::uuid, ${entry.expectedGeneration}::integer, ${entry.leaseUntil}::timestamptz)`,
       ),

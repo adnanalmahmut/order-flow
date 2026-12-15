@@ -349,8 +349,16 @@ export async function runK6Scenario(options = {}) {
     k6Result.status === 0 && acceptance.passed &&
     (drainResult === null || drainResult.drained === true) &&
     (invariantCheck === null || invariantCheck.passed === true);
+  const thresholdOnlyExit = k6Result.status === 0 || k6Result.status === 99;
   const completedCleanly =
     passed ||
+    (options.exploratoryOverload === true &&
+      thresholdOnlyExit &&
+      k6Summary !== null &&
+      k6Summary.scenario === scenario &&
+      k6Summary.runId === runId &&
+      (drainResult === null || drainResult.drained === true) &&
+      (invariantCheck === null || invariantCheck.passed === true)) ||
     (options.deferAcceptanceToChaosRunner === true && k6Summary !== null &&
       (drainResult === null || drainResult.drained === true) &&
       (invariantCheck === null || invariantCheck.passed === true));
@@ -359,6 +367,7 @@ export async function runK6Scenario(options = {}) {
     schemaVersion: 1,
     runId,
     scenario,
+    workload,
     exitCode: k6Result.status ?? 1,
     passed,
     acceptance,
@@ -399,6 +408,7 @@ export async function runK6Scenario(options = {}) {
           latencyMs: k6Summary.latencyMs,
           outcomes: k6Summary.outcomes,
           thresholdFailures: k6Summary.thresholdFailures,
+          spikePhases: k6Summary.spikePhases ?? null,
         }
       : null,
   };

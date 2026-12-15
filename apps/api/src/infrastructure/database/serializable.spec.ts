@@ -35,4 +35,23 @@ describe('serializable', () => {
     await expect(serializable(db, async () => 'never')).rejects.toThrow(boom);
     expect(transaction).toHaveBeenCalledTimes(1);
   });
+
+  it('passes serializable isolation level to every retry attempt', async () => {
+    const transaction = vi
+      .fn()
+      .mockRejectedValueOnce({ code: '40001' })
+      .mockResolvedValueOnce('ok');
+    const db = { transaction } as unknown as Database;
+
+    await expect(serializable(db, async () => 'ok', 'custom')).resolves.toBe(
+      'ok',
+    );
+    expect(transaction).toHaveBeenCalledTimes(2);
+    expect(transaction.mock.calls[0]![1]).toEqual({
+      isolationLevel: 'serializable',
+    });
+    expect(transaction.mock.calls[1]![1]).toEqual({
+      isolationLevel: 'serializable',
+    });
+  });
 });

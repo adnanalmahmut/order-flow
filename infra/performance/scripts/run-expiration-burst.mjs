@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,37 @@ import {
 import { runK6Scenario } from './run-k6.mjs';
 import { runSeed } from './seed.mjs';
 import { getComposeArgs, waitForPerfStackReady } from './stack.mjs';
-import { verifyDatabaseInvariants, waitForBacklogDrain } from './verify-invariants.mjs';
+import {
+  collectExpirationDiagnosticsWithPool,
+  formatBacklogDrainFailure,
+  verifyDatabaseInvariants,
+  waitForBacklogDrain,
+} from './verify-invariants.mjs';
+
+function captureWorkerLogs(env, outputPath) {
+  try {
+    const ids = execFileSync(
+      'docker',
+      [...getComposeArgs(env), 'ps', '-q', 'perf-worker'],
+      { cwd: REPO_ROOT, env: { ...process.env, ...env }, encoding: 'utf8' },
+    )
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean);
+    const chunks = [];
+    for (const id of ids) {
+      const logs = execFileSync('docker', ['logs', '--tail', '500', id], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+      });
+      chunks.push(`=== worker ${id} ===\n${logs}`);
+    }
+    writeFileSync(outputPath, chunks.join('\n'));
+    return outputPath;
+  } catch {
+    return null;
+  }
+}
 
 function recreateAppContainers(env) {
   const args = [
@@ -80,7 +110,7 @@ export async function runExpirationBurstCampaign(options = {}) {
       scenario: 'checkout-expiration-burst',
       dataset: 'standard',
       runId,
-      vus: '12',
+      vus: String(options.vus ?? 12),
       iterations: String(targetCount),
       resetPgStats: true,
       envOverrides: ttlOverrides,
@@ -103,21 +133,13 @@ export async function runExpirationBurstCampaign(options = {}) {
         if (expiredCount >= targetCount) break;
         await new Promise((r) => setTimeout(r, 1_000));
       }
-      if (expiredCount < targetCount) {
-        throw new Error(
-          `Timed out waiting for ${targetCount} checkouts to expire (got ${expiredCount})`,
-        );
-      }
+      const expirationTimedOut = expiredCount < targetCount;
 
+      const drainTimeoutMs = Number(options.drainTimeoutMs ?? 60_000);
       const drain = await waitForBacklogDrain({
-        timeoutMs: 60_000,
+        timeoutMs: drainTimeoutMs,
         envOverrides: ttlOverrides,
       });
-      if (!drain.drained) {
-        throw new Error(
-          `Expiration burst backlog did not drain within 60s: ${JSON.stringify(drain)}`,
-        );
-      }
 
       const { rows: latenessRows } = await pool.query(`
         SELECT
@@ -132,23 +154,87 @@ export async function runExpirationBurstCampaign(options = {}) {
           AND created_at > now() - interval '10 minutes'
       `);
 
+      const diagnostics = await collectExpirationDiagnosticsWithPool(pool, {
+        windowMinutes: 10,
+      });
       const invariants = await verifyDatabaseInvariants({
         envOverrides: ttlOverrides,
+        allowFailure: true,
       });
 
+      let failureReason = null;
+      let failureMessage = null;
+      if (expirationTimedOut) {
+        failureReason = 'expiration_timeout';
+        failureMessage = `Timed out waiting for ${targetCount} checkouts to expire (got ${expiredCount})`;
+      } else if (!drain.drained) {
+        failureReason =
+          drain.reason === 'unexpected_terminal_outcomes'
+            ? diagnostics.deadLetteredDeliveries.count > 0
+              ? 'dead_lettered_deliveries'
+              : 'unexpected_terminal_outcomes'
+            : (drain.reason ?? 'drain_timeout');
+        failureMessage = formatBacklogDrainFailure(drain, drainTimeoutMs);
+      } else if (diagnostics.deadLetteredDeliveries.count > 0) {
+        failureReason = 'dead_lettered_deliveries';
+        failureMessage = `Expiration burst produced ${diagnostics.deadLetteredDeliveries.count} dead-lettered delivery(ies)`;
+      } else if (!invariants.passed) {
+        failureReason = 'invariants_failed';
+        failureMessage = `Database invariant verification failed: ${invariants.failures.join(', ')}`;
+      }
+
+      const passed = failureReason === null;
+      const workerLogsPath = passed
+        ? null
+        : captureWorkerLogs(
+            burstEnv,
+            resolve(k6Res.runDir, 'worker-logs.txt'),
+          );
+
       const expReport = {
-        schemaVersion: 1,
+        schemaVersion: 2,
         runId,
+        passed,
+        failureReason,
+        failureMessage,
         targetCount,
+        expiredCheckoutCount: diagnostics.expiredCheckoutCount,
+        releasedReservationCount: diagnostics.releasedReservationCount,
+        actualDrainMs: drain.drainMs,
         latenessSeconds: latenessRows[0],
         drain,
+        diagnostics,
         invariants,
+        workerLogsPath,
         k6Summary: k6Res.report.k6Summary,
       };
       writeFileSync(
         resolve(k6Res.runDir, 'expiration-burst-report.json'),
         JSON.stringify(expReport, null, 2),
       );
+
+      if (!passed) {
+        const summary = {
+          failureReason,
+          failureMessage,
+          remainingActiveDeliveries: diagnostics.remainingActiveDeliveries.count,
+          deadLetteredDeliveries: diagnostics.deadLetteredDeliveries.count,
+          expiredCheckoutCount: diagnostics.expiredCheckoutCount,
+          releasedReservationCount: diagnostics.releasedReservationCount,
+          inventoryConsistent: diagnostics.inventoryConsistency.passed,
+          actualDrainMs: drain.drainMs,
+          consumers: diagnostics.consumerSummary,
+          reportPath: resolve(k6Res.runDir, 'expiration-burst-report.json'),
+        };
+        const err = new Error(
+          `Expiration burst failed (${failureReason}): ${failureMessage} | diagnostics=${JSON.stringify(summary)}`,
+        );
+        err.expReport = expReport;
+        err.runDir = k6Res.runDir;
+        err.runId = runId;
+        throw err;
+      }
+
       return { runId, runDir: k6Res.runDir, expReport };
     } finally {
       await pool.end();
